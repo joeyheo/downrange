@@ -1,0 +1,178 @@
+# Satellite: orbit console
+# Simulated satellite in a 500 km orbit, sped up 60 times.
+# Page 1 is the whole picture on one screen. The later pages are detail.
+# Page 1 is three stacks of boxes, each sized to its contents. The order below is what
+# places them: each widget goes in the first free spot, reading left to right, top down.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+# Twelve columns need about 1,100 points. Narrower than that, the page drops columns and reflows.
+min_column_width = 84.0
+
+# The clock strip under the top bar. Add or remove clocks with "clocks" in the workstation.
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "vehicle"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Orbit"
+columns = 12
+# Half-height rows, so a box can be sized to what is in it.
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  channel = "eps.mode"
+  title = "Power mode"
+  span = [3, 2]
+
+  [[page.widget]]
+  kind = "globe"
+  title = "Orbit (3-D)"
+  lat = "nav.lat"
+  lon = "nav.lon"
+  alt = "nav.alt_km"
+  span = [6, 9]
+  quat = ["att.qw", "att.qx", "att.qy", "att.qz"]
+
+  [[page.widget]]
+  kind = "attitude"
+  title = "Attitude (3-D)"
+  model = "satellite"
+  span = [3, 6]
+  quat = ["att.qw", "att.qx", "att.qy", "att.qz"]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Spacecraft"
+  channels = ["eps.eclipse", "nav.alt_km", "nav.speed", "eps.vbat", "eps.i_solar", "eps.solar_power", "eps.panel_temp", "att.off_nadir"]
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 2]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Raw telemetry"
+  channels = ["nav.*", "att.*"]
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Battery"
+  channels = ["eps.vbat"]
+  window_s = 600.0
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "map"
+  title = "Ground track"
+  lat = "nav.lat"
+  lon = "nav.lon"
+  span = [6, 7]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Panel temperature"
+  channels = ["eps.panel_temp"]
+  window_s = 600.0
+  span = [3, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Solar power"
+  channels = ["eps.solar_power"]
+  window_s = 600.0
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pointing error"
+  channels = ["att.off_nadir"]
+  window_s = 600.0
+  span = [3, 3]
+
+[[page]]
+name = "Trends"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Position"
+  channels = ["nav.x", "nav.y", "nav.z"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Altitude and radius"
+  channels = ["nav.alt_km", "nav.radius"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Speed"
+  channels = ["nav.speed"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Power"
+  channels = ["eps.vbat", "eps.i_solar", "eps.solar_power"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Panel temperature"
+  channels = ["eps.panel_temp"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pointing error"
+  channels = ["att.off_nadir"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "nav"
+  channels = ["nav.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "att"
+  channels = ["att.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "eps"
+  channels = ["eps.*"]
+  span = [4, 6]

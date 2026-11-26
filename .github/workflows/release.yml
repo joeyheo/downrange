@@ -1,0 +1,119 @@
+# Builds unsigned archives for the three desktop platforms and attaches them to a GitHub
+# pre-release, with SHA-256 sums.
+#
+# A release happens when the version in Cargo.toml changes on main. The workflow creates the
+# tag v<version> at that commit and the pre-release with it. Nobody has to push a tag by hand.
+# Pushing a tag v* yourself, or running this by hand for an existing tag, still works.
+#
+# Each platform must pass its own build, tests and offline demo before its archive is made.
+# A release that already has all its archives is left alone.
+name: release
+on:
+  push:
+    tags: ["v*"]
+    # Pushes to main used to start this too. They no longer do: the account has no Actions
+    # budget, and a merge should not start jobs. A tag or a manual run still works.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, for example v0.2.0-alpha.1
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      ref: ${{ steps.plan.outputs.ref }}
+      build: ${{ steps.plan.outputs.build }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decide what to release
+        id: plan
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then tag="${{ github.event.inputs.tag }}"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then tag="$GITHUB_REF_NAME"
+          else tag="v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"; fi
+          # Sources come from the tag when it exists, otherwise from this commit, which becomes the tag.
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then ref="$tag"; else ref="$GITHUB_SHA"; fi
+          have=$(gh release view "$tag" --json assets -q '.assets | length' 2>/dev/null || echo 0)
+          build=true
+          if [ "$GITHUB_REF_TYPE" != "tag" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ] && [ "$have" -ge 6 ]; then build=false; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"; echo "ref=$ref" >> "$GITHUB_OUTPUT"; echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "tag $tag, sources $ref, $have assets already there, build=$build"
+          git checkout --detach "$ref"
+      - name: The tag must match the version in Cargo.toml
+        if: steps.plan.outputs.build == 'true'
+        shell: bash
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          [ "v$v" = "${{ steps.plan.outputs.tag }}" ] || { echo "tag ${{ steps.plan.outputs.tag }} but Cargo.toml says $v"; exit 1; }
+      - name: No blocking item may be open in RELEASE_CHECKLIST.toml
+        if: steps.plan.outputs.build == 'true'
+        shell: bash
+        run: |
+          open=$(awk '/^\[\[item\]\]/{id="";cls="";st=""} /^id = /{id=$3} /^class = /{cls=$3} /^status = /{st=$3; if (cls=="\"blocking\"" && st!="\"done\"") print id}' RELEASE_CHECKLIST.toml)
+          if [ -n "$open" ]; then echo "blocking items still open:"; echo "$open"; exit 1; fi
+          grep -q '^ready_to_tag = true' RELEASE_CHECKLIST.toml || { echo "ready_to_tag is not true"; exit 1; }
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          grep -q "^version = \"$v\"" RELEASE_CHECKLIST.toml || { echo "RELEASE_CHECKLIST.toml is for another version"; exit 1; }
+      - name: Create the pre-release, and the tag with it, if they are not there yet
+        if: steps.plan.outputs.build == 'true'
+        shell: bash
+        run: |
+          tag="${{ steps.plan.outputs.tag }}"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "${{ steps.plan.outputs.ref }}" --prerelease --title "Downrange $tag" --notes-file RELEASE_NOTES.md
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x86_64 }
+          - { os: macos-latest, name: macos-arm64 }
+          - { os: windows-latest, name: windows-x86_64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # What ships carries no debug information, symbol names or source paths.
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_STRIP: "symbols"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Build, test, offline demo
+        shell: bash
+        run: scripts/validate-platform.sh || { cat validation-*.txt; exit 1; }
+      - name: Assemble archive and upload
+        shell: bash
+        run: |
+          dir="downrange-${TAG}-${{ matrix.name }}"
+          mkdir -p "$dir/bin"
+          ext=""; [ "${{ runner.os }}" = "Windows" ] && ext=".exe"
+          for b in downrange downranged downrange-gen downrange-ui downrange-flight-demo downrange-bench downrange-soak downrange-plugin-demo downrange-feed downrange-update; do
+            if [ -f "target/release/$b$ext" ]; then cp "target/release/$b$ext" "$dir/bin/"; else echo "note: $b is not in this version"; fi
+          done
+          cp -r README.md CHANGELOG.md RELEASE_NOTES.md LICENSE LICENSING.md COMMERCIAL.md THIRD-PARTY-NOTICES.txt SECURITY.md missions examples docs "$dir/"
+          # Working papers stay in the repository: briefs, audits and release assessments.
+          rm -rf "$dir/docs/briefs" "$dir/docs/audit" "$dir/docs/release"
+          cp validation-*.txt "$dir/"
+          if [ "${{ runner.os }}" = "Windows" ]; then archive="$dir.zip"; 7z a "$archive" "$dir"; else archive="$dir.tar.gz"; tar czf "$archive" "$dir"; fi
+          if command -v sha256sum >/dev/null; then sha256sum "$archive"; else shasum -a 256 "$archive"; fi > "SHA256SUMS-${{ matrix.name }}.txt"
+          cat "SHA256SUMS-${{ matrix.name }}.txt"
+          gh release upload "$TAG" "$archive" "SHA256SUMS-${{ matrix.name }}.txt" --clobber --repo "$GITHUB_REPOSITORY"

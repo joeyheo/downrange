@@ -1,0 +1,264 @@
+# Survey drone: ground station.
+# A simulated quadcopter mapping a field near Davis, California: arm, take off, a lawnmower
+# pattern at 60 m for the camera, return home, land. A new flight every 10 minutes, in real
+# time.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+# Twelve columns need about 1,100 points. Narrower than that, the page drops columns and reflows.
+min_column_width = 84.0
+
+# Time. T-0 is takeoff: planned 65 s into each run, moved to the moment the autopilot reports
+# TAKEOFF. California keeps Pacific Time, UTC-8 in winter.
+[time]
+t0 = 65.0
+t0_when = "status.mode == TAKEOFF"
+period_s = 600.0
+site_zone = "PST"
+site_utc_offset_h = -8.0
+
+# The planned sequence, in seconds from T-0. Each step starts when its condition first holds,
+# or on time if it has none. The timeline shows all of it before it happens.
+[[sequence]]
+name = "Preflight"
+at = -65.0
+[[sequence]]
+name = "Arm"
+at = -5.0
+when = "status.mode == ARMED"
+[[sequence]]
+name = "Takeoff"
+at = 0.0
+when = "status.mode == TAKEOFF"
+[[sequence]]
+name = "Survey"
+at = 20.5
+when = "status.mode == MISSION"
+[[sequence]]
+name = "Return home"
+at = 296.5
+when = "status.mode == RTL"
+[[sequence]]
+name = "Land"
+at = 328.5
+when = "status.mode == LAND"
+[[sequence]]
+name = "Down"
+at = 376.5
+duration_s = 60.0
+when = "status.mode == DISARMED"
+
+# The clock strip under the top bar. Add or remove clocks with "clocks" in the workstation.
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "site"
+[[clock]]
+kind = "met"
+label = "FLIGHT TIME"
+[[clock]]
+kind = "next"
+[[clock]]
+kind = "since"
+step = "Takeoff"
+label = "AIRBORNE"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Flight"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  title = "Flight mode"
+  channel = "status.mode"
+  span = [3, 2]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Aircraft"
+  channels = ["att.roll", "att.pitch", "att.heading", "pos.height", "pos.ground_speed", "pos.climb", "pos.sats"]
+  span = [3, 5]
+  at = [0, 2]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Battery and link"
+  channels = ["status.battery", "status.current", "status.used", "status.remaining", "status.rc_rssi"]
+  span = [3, 4]
+  at = [0, 7]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 5]
+  at = [0, 11]
+
+  [[page.widget]]
+  kind = "map"
+  title = "Survey area near Davis, California"
+  lat = "pos.lat"
+  lon = "pos.lon"
+  tiles = "tiles"
+  centre = [38.5313, -121.788]
+  radius_m = 300.0
+  span = [6, 8]
+  at = [3, 0]
+
+  [[page.widget]]
+  kind = "timeline"
+  title = "Mission"
+  channel = "status.mode"
+  x_range = [-65.0, 535.0]
+  span = [6, 3]
+  at = [3, 8]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Height above home"
+  channels = ["pos.height"]
+  x_range = [-65.0, 535.0]
+  min = 0.0
+  max = 80.0
+  span = [6, 5]
+  at = [3, 11]
+
+  [[page.widget]]
+  kind = "horizon"
+  title = "Attitude"
+  angles = ["att.roll", "att.pitch", "att.heading"]
+  span = [3, 5]
+  at = [9, 0]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Battery remaining"
+  channels = ["status.remaining"]
+  x_range = [-65.0, 535.0]
+  min = 0.0
+  max = 100.0
+  span = [3, 4]
+  at = [9, 5]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Current"
+  channels = ["status.current"]
+  x_range = [-65.0, 535.0]
+  min = 0.0
+  max = 40.0
+  span = [3, 4]
+  at = [9, 9]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "RC signal"
+  channels = ["status.rc_rssi"]
+  x_range = [-65.0, 535.0]
+  min = -100.0
+  max = -30.0
+  span = [3, 3]
+  at = [9, 13]
+
+[[page]]
+name = "Trends"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Roll and pitch"
+  channels = ["att.roll", "att.pitch"]
+  x_range = [-65.0, 535.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Heading"
+  channels = ["att.heading"]
+  x_range = [-65.0, 535.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Ground speed and climb"
+  channels = ["pos.ground_speed", "pos.climb"]
+  x_range = [-65.0, 535.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Battery voltage"
+  channels = ["status.battery"]
+  x_range = [-65.0, 535.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Used"
+  channels = ["status.used"]
+  x_range = [-65.0, 535.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Satellites"
+  channels = ["pos.sats"]
+  x_range = [-65.0, 535.0]
+  values = true
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "att and pos"
+  channels = ["att.*", "pos.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "status"
+  channels = ["status.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "clock"
+  title = "Clocks"
+  span = [4, 2]
+
+# The procedure panel. A step with `after` or `when` ticks itself; the rest are ticked by hand.
+[[procedure]]
+text = "Area clear, observer in place"
+[[procedure]]
+text = "Battery full and seated"
+channel = "status.battery"
+[[procedure]]
+text = "GPS locked with 10 or more satellites"
+channel = "pos.sats"
+when = "pos.sats >= 10"
+[[procedure]]
+text = "Armed"
+after = "Arm"
+[[procedure]]
+text = "Survey started, camera triggering"
+after = "Survey"
+[[procedure]]
+text = "Home and landed"
+channel = "status.remaining"
+after = "Down"

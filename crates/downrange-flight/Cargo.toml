@@ -1,0 +1,16 @@
+[package]
+name = "downrange-flight"
+description = "Downrange rocket module: 1-D flight simulator, vertical Kalman filter, phase detection, apogee prediction, innovation monitor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# Not on crates.io yet. Nothing here has a stable API.
+publish = false
+
+[dependencies]
+
+[[bin]]
+name = "downrange-flight-demo"
+path = "src/bin/demo.rs"

@@ -1,0 +1,31 @@
+Downrange platform validation
+date:    2026-11-23T22:16:04Z
+system:  Linux vm 6.18.44-fc-v726 #1 SMP PREEMPT_DYNAMIC @0 x86_64 x86_64 x86_64 GNU/Linux
+rustc:   rustc 1.97.0 (2d8144b78 2026-07-07)
+cargo:   cargo 1.97.0 (c980f4866 2026-06-30)
+commit:  not a git checkout
+
+PASS  clean build, release, whole workspace (1 s)
+PASS  unit and integration tests (20 s)
+PASS  clippy, warnings are errors (0 s)
+PASS  every binary reports its version (0 s)
+PASS  offline demo, headless: generator, daemon, recording, analysis, verify (6 s)
+PASS  the injected fault was detected (0 s)
+PASS  recording file permissions are owner-writable (0 s)
+PASS  a second run refuses to overwrite the recording (0 s)
+PASS  replay to end, daemon exits cleanly (0 s)
+PASS  export to CSV and JSON (0 s)
+PASS  benchmark smoke, w1b, 10 s (10 s)
+
+w1b, 10 s:
+      "dropped_decoder_queue": 0,
+      "dropped_recorder_queue": 0,
+      "frames_received": 10200,
+      "frames_sent": 10200,
+      "lost_before_daemon": 0,
+        "max": 474.792,
+        "p50": 31.743,
+        "p99": 86.015
+
+automated: 11 passed, 0 failed
+interactive UI: NOT YET CHECKED. Run scripts/validate-platform.sh --ui

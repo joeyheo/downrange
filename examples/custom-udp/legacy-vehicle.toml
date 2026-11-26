@@ -1,0 +1,113 @@
+# An existing flight computer that knows nothing about Downrange.
+#
+# It already sends two packed C structs over UDP, little-endian, no padding:
+#
+#   struct nav {            // 22 bytes, 50 Hz
+#       uint8_t  id;        // 0x10
+#       uint32_t ms;        // milliseconds since boot
+#       float    alt_m;
+#       float    vel_mps;
+#       int16_t  accel_mg[3];
+#       uint8_t  state;
+#       uint16_t crc;       // their own checksum, ignored here
+#   };
+#   struct pwr {            // 10 bytes, 2 Hz
+#       uint8_t  id;        // 0x20
+#       uint32_t ms;
+#       uint16_t bus_mv;
+#       int16_t  bus_ma;
+#       int8_t   temp_c;
+#   };
+#
+# This file is everything Downrange needs. The flight software is not touched.
+#
+#   downranged run --mission examples/custom-udp/legacy-vehicle.toml --record legacy.mcap
+#   python3 examples/custom-udp/sender.py
+#   downrange-ui
+
+downrange_schema = 2
+
+[mission]
+name = "legacy-vehicle"
+
+[link]
+udp = "127.0.0.1:48620"
+framing = "raw"              # the datagram is the packet; no Downrange header
+raw_id_offset = 0            # byte 0 says which packet it is
+time_wrap_bits = 32          # their millisecond counter is a uint32
+                             # (declared here so a wrap is not mistaken for a reboot)
+
+[store]
+retention_s = 3600
+
+[[packet]]
+id = 0x10
+name = "nav"
+rate_hz = 50
+  [[packet.field]]
+  name = "id"
+  type = "u8"
+  [[packet.field]]
+  name = "ms"
+  type = "u32"
+  unit = "ms"
+  time = "ms"                # this field is the vehicle timestamp
+  [[packet.field]]
+  name = "alt"
+  type = "f32"
+  unit = "m"
+  [[packet.field]]
+  name = "vel"
+  type = "f32"
+  unit = "m/s"
+  [[packet.field]]
+  name = "ax"
+  type = "i16"
+  scale = 0.00980665         # milli-g to m/s^2
+  unit = "m/s^2"
+  frame = "body"
+  [[packet.field]]
+  name = "ay"
+  type = "i16"
+  scale = 0.00980665
+  unit = "m/s^2"
+  frame = "body"
+  [[packet.field]]
+  name = "az"
+  type = "i16"
+  scale = 0.00980665
+  unit = "m/s^2"
+  frame = "body"
+  [[packet.field]]
+  name = "state"
+  type = "u8"
+  [[packet.field]]
+  name = "crc"
+  type = "u16"
+
+[[packet]]
+id = 0x20
+name = "pwr"
+rate_hz = 2
+  [[packet.field]]
+  name = "id"
+  type = "u8"
+  [[packet.field]]
+  name = "ms"
+  type = "u32"
+  unit = "ms"
+  time = "ms"
+  [[packet.field]]
+  name = "bus"
+  type = "u16"
+  scale = 0.001
+  unit = "V"
+  [[packet.field]]
+  name = "current"
+  type = "i16"
+  scale = 0.001
+  unit = "A"
+  [[packet.field]]
+  name = "temp"
+  type = "i8"
+  unit = "degC"

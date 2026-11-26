@@ -1,0 +1,132 @@
+# Mission schema for the Downrange demo satellite: `downrange-gen --scenario orbit`.
+# A circular 500 km orbit at 51.64 degrees. One orbit takes 94.6 minutes, so run the generator
+# with --speed 60 to watch one in about a minute and a half.
+#
+# This file shows the schema-2 features: bit fields, state names, limits and derived channels.
+
+downrange_schema = 2
+
+[mission]
+name = "demo-orbit"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 262144
+retention_s = 12000          # a little over two orbits
+memory_budget_mb = 128
+
+# 1 Hz. Position in the Earth-fixed frame.
+[[packet]]
+id = 1
+name = "nav"
+rate_hz = 1
+  [[packet.field]]
+  name = "lat"
+  type = "i32"
+  scale = 1e-7
+  unit = "deg"
+  frame = "geocentric"
+  [[packet.field]]
+  name = "lon"
+  type = "i32"
+  scale = 1e-7
+  unit = "deg"
+  [[packet.field]]
+  name = "alt_km"
+  type = "f32"
+  unit = "km"
+  limit = { alarm_low = 250.0, warn_low = 400.0 }
+  [[packet.field]]
+  name = "x"
+  type = "f32"
+  unit = "km"
+  frame = "ecef"
+  [[packet.field]]
+  name = "y"
+  type = "f32"
+  unit = "km"
+  frame = "ecef"
+  [[packet.field]]
+  name = "z"
+  type = "f32"
+  unit = "km"
+  frame = "ecef"
+  [[packet.field]]
+  name = "speed"
+  type = "f32"
+  unit = "km/s"
+
+# 5 Hz. Attitude quaternion, body to Earth-fixed, scalar first.
+[[packet]]
+id = 2
+name = "att"
+rate_hz = 5
+  [[packet.field]]
+  name = "qw"
+  type = "f32"
+  [[packet.field]]
+  name = "qx"
+  type = "f32"
+  [[packet.field]]
+  name = "qy"
+  type = "f32"
+  [[packet.field]]
+  name = "qz"
+  type = "f32"
+
+# 1 Hz. Power and thermal.
+[[packet]]
+id = 3
+name = "eps"
+rate_hz = 1
+  [[packet.field]]
+  name = "vbat"
+  type = "u16"
+  scale = 0.001
+  unit = "V"
+  limit = { alarm_low = 7.0, warn_low = 7.4, persist = 5, hysteresis = 0.05 }
+  [[packet.field]]
+  name = "i_solar"
+  type = "i16"
+  scale = 0.001
+  unit = "A"
+  [[packet.field]]
+  name = "panel_temp"
+  type = "i16"
+  scale = 0.01
+  unit = "degC"
+  limit = { alarm_low = -60.0, warn_low = -30.0, warn_high = 55.0, alarm_high = 80.0, persist = 5, hysteresis = 1.0 }
+  # One status byte, read as two bit fields.
+  [[packet.field]]
+  name = "eclipse"
+  type = "u8"
+  bits = [0, 1]
+  states = { "0" = "SUN", "1" = "ECLIPSE" }
+  [[packet.field]]
+  name = "mode"
+  type = "u8"
+  at = 6
+  bits = [1, 2]
+  states = { "0" = "SAFE", "1" = "NOMINAL", "2" = "PAYLOAD" }
+
+[[derived]]
+name = "nav.radius"
+expr = "sqrt(nav.x^2 + nav.y^2 + nav.z^2)"
+unit = "km"
+
+[[derived]]
+name = "eps.solar_power"
+expr = "eps.vbat * eps.i_solar"
+unit = "W"
+
+# Angle of the body z axis away from nadir, from the quaternion and the position.
+[[derived]]
+name = "att.off_nadir"
+expr = "deg(acos(clamp(-((2*(att.qx*att.qz + att.qw*att.qy))*nav.x + (2*(att.qy*att.qz - att.qw*att.qx))*nav.y + (1 - 2*(att.qx^2 + att.qy^2))*nav.z) / nav.radius, -1, 1)))"
+unit = "deg"
+limit = { warn_high = 5.0, alarm_high = 15.0, persist = 3 }

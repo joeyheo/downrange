@@ -1,0 +1,6 @@
+# Downrange workspace. `downrange open <this folder>` reads it. docs/18-workspaces.md
+downrange_workspace = 1
+name = "Survey drone"
+about = "A simulated quadcopter mapping a field: takeoff, survey pattern, return, landing."
+# Simulated data for this template. Delete this line when you connect your own.
+simulator = "drone"

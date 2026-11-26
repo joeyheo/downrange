@@ -1,0 +1,188 @@
+name: ci
+# Manual only. Nothing here runs on a push: the account has no Actions budget. The same
+# checks are run locally before a merge: fmt, clippy -D warnings, the full test suite.
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Every cargo command uses --locked: CI builds exactly what Cargo.lock says, or fails.
+# The cache (Swatinem/rust-cache) only holds compiled dependencies keyed on Cargo.lock and the
+# toolchain. A cold cache gives the same result, only slower.
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --release --workspace --all-targets --locked -- -D warnings
+
+  # Build, test and run the offline demo on each desktop platform. The report is uploaded so the
+  # support matrix in docs/08-evaluation-guide.md can point at evidence.
+  platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Build, test, offline demo, replay, export
+        shell: bash
+        run: scripts/validate-platform.sh
+      - name: Report
+        if: always()
+        shell: bash
+        run: cat validation-*.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-${{ matrix.os }}
+          path: validation-*.txt
+
+  # Does the workstation start on the runner's own window system and GPU backend?
+  # Informational: hosted runners have unusual graphics stacks, and a pass here is not a
+  # substitute for a person looking at the window.
+  ui-alive:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --workspace --locked
+      - shell: bash
+        run: scripts/ui-alive.sh ui-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-alive-${{ matrix.os }}
+          path: ui-out
+
+  # The declared minimum supported Rust version must really build the workspace.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --workspace --locked
+
+  # The static browser version: the engine as WebAssembly plus the page. Built on every push so
+  # it keeps compiling. The folder is kept as an artifact; any static host can serve it.
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/build-site.sh
+      - name: The engine stays small and imports nothing
+        run: |
+          size=$(stat -c %s site-dist/downrange.wasm)
+          echo "downrange.wasm: $size bytes"
+          test "$size" -lt 2000000
+          # No imports means the engine cannot call out of its sandbox at all.
+          python3 - <<'PY'
+          import sys
+          data = open('site-dist/downrange.wasm', 'rb').read()
+          assert data[:4] == b'\0asm', 'not a wasm file'
+          pos = 8
+          while pos < len(data):
+              sec = data[pos]; pos += 1
+              n = shift = 0
+              while True:
+                  b = data[pos]; pos += 1
+                  n |= (b & 0x7f) << shift; shift += 7
+                  if not b & 0x80: break
+              if sec == 2:
+                  sys.exit('downrange.wasm has an import section')
+              pos += n
+          print('no import section')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: downrange-site
+          path: site-dist/
+          include-hidden-files: true
+
+  # Licences, security advisories, banned crates (no HTTP or TLS client may enter the tree).
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --locked
+
+  # Build and run with no network beyond loopback: receive, record, analyse, serve, replay, export.
+  airgap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fetch --locked
+      # sudo drops the environment, and rustup needs to know where its toolchains are.
+      - run: sudo env "PATH=$PATH" "HOME=$HOME" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" scripts/airgap-test.sh
+
+  # Mutation fuzzing on stable, half a million inputs per parser. See docs/10-fuzzing.md.
+  fuzz-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release --locked -p downranged --test fuzz_smoke --test fuzz_recording
+        env:
+          DOWNRANGE_FUZZ_ITERS: 500000
+
+  # The workstation on a virtual display against live telemetry. A crash test, not a pixel comparison.
+  # Screenshots are uploaded for a human to look at.
+  ui-smoke:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y xvfb imagemagick libegl1 libgl1-mesa-dri mesa-vulkan-drivers libxkbcommon-x11-0
+      - run: scripts/ui-smoke.sh ui-shots || { echo "--- ui.log"; cat ui-shots/ui.log; echo "--- daemon.log"; tail -n 5 ui-shots/daemon.log; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-screenshots
+          path: ui-shots
+
+  # Short benchmark and soak smoke runs. They check the harnesses still work, not the numbers.
+  bench-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run --release --locked -p downranged --bin downrange-bench -- --workload w1b --seconds 5
+      - run: cargo run --release --locked -p downranged --bin downrange-bench -- --workload w3 --seconds 5
+      - run: cargo run --release --locked -p downranged --bin downrange-soak -- --seconds 240 --out soak-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: soak-smoke
+          path: soak-out

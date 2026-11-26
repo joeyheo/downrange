@@ -1,0 +1,32 @@
+name: Feedback
+description: What you tried, what worked, what didn't, what you wish it did.
+labels: [feedback]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What were you trying to do?
+      description: For example "watch our test stand's pressures live" or "replay last Saturday's flight log".
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: What worked, what confused you, where you gave up. Screenshots help a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: wish
+    attributes:
+      label: What would make it useful for you?
+  - type: dropdown
+    id: use
+    attributes:
+      label: What do you work on?
+      options: [Hobby or amateur rocketry, University team, Startup or company, Research lab, Drones or robotics, Something else]
+  - type: input
+    id: system
+    attributes:
+      label: Computer and Downrange version
+      description: "For example: Windows 11, Downrange 0.2.0-alpha.2. The version is on the start screen."

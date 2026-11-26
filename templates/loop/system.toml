@@ -1,0 +1,324 @@
+# System definition for the demo circulation loop. See docs/14-system-definition.md.
+#
+# What the machine is. Not how it is drawn (that is in a layout file) and not how its telemetry
+# is packed (that is in missions/demo-loop.toml). Diagrams, monitors and requirements all read
+# this one file.
+
+downrange_system = 1
+
+[system]
+id = "demo-loop"
+name = "Circulation loop"
+revision = "A"
+description = "Water loop with one centrifugal pump. Simulated by downrange-gen --scenario loop."
+
+# ------------------------------------------------------------------ components
+
+[[component]]
+id = "LOOP"
+type = "subsystem"
+name = "Hydraulic loop"
+
+[[component]]
+id = "TK1"
+type = "tank"
+name = "Reservoir"
+parent = "LOOP"
+  [[component.port]]
+  id = "out"
+  medium = "liquid"
+  [[component.port]]
+  id = "ret"
+  medium = "liquid"
+  [[component.measurement]]
+  role = "level"
+  channel = "loop.tank_level"
+  unit = "%"
+  [[component.measurement]]
+  role = "temperature"
+  channel = "loop.fluid_temp"
+  unit = "degC"
+
+[[component]]
+id = "P1"
+type = "pump"
+name = "Circulation pump"
+parent = "LOOP"
+provenance = "Pump constant from the simulator source, apps/downrange-gen/src/looprig.rs"
+  [component.params]
+  k_q = 0.01          # L/min per rpm
+  [[component.port]]
+  id = "in"
+  medium = "liquid"
+  [[component.port]]
+  id = "out"
+  medium = "liquid"
+  [[component.port]]
+  id = "shaft"
+  medium = "mechanical"
+  [[component.measurement]]
+  role = "speed"
+  channel = "loop.pump_speed"
+  unit = "rpm"
+
+[[component]]
+id = "M1"
+type = "motor"
+name = "Pump motor"
+  [component.params]
+  i0 = 0.4            # A at standstill
+  k_i = 1.1e-10       # A per rpm^3
+  [[component.port]]
+  id = "shaft"
+  medium = "mechanical"
+  [[component.port]]
+  id = "supply"
+  medium = "electrical"
+  [[component.measurement]]
+  role = "current"
+  channel = "loop.motor_current"
+  unit = "A"
+
+[[component]]
+id = "PS1"
+type = "source"
+name = "24 V supply"
+  [[component.port]]
+  id = "out"
+  medium = "electrical"
+
+[[component]]
+id = "FT1"
+type = "sensor"
+name = "Flow meter"
+parent = "LOOP"
+  [[component.port]]
+  id = "in"
+  medium = "liquid"
+  [[component.port]]
+  id = "out"
+  medium = "liquid"
+  [[component.measurement]]
+  role = "flow"
+  channel = "flow.q"
+  unit = "L/min"
+
+[[component]]
+id = "V1"
+type = "valve"
+name = "Throttle valve"
+parent = "LOOP"
+  [component.params]
+  r = 0.2             # kPa per (L/min)^2, the whole loop's loss with the valve as set
+  [[component.port]]
+  id = "in"
+  medium = "liquid"
+  [[component.port]]
+  id = "out"
+  medium = "liquid"
+
+[[component]]
+id = "PDT1"
+type = "sensor"
+name = "Differential pressure, across the pump"
+parent = "LOOP"
+  [[component.measurement]]
+  role = "differential_pressure"
+  channel = "loop.dp"
+  unit = "kPa"
+
+[[component]]
+id = "C1"
+type = "controller"
+name = "Speed controller"
+  [[component.port]]
+  id = "drive"
+  medium = "signal"
+  [[component.measurement]]
+  role = "state"
+  channel = "loop.state"
+
+# ------------------------------------------------------------------ connections
+# The liquid path is a loop: tank, pump, flow meter, valve, tank. That is the point of it.
+
+[[connection]]
+id = "L1"
+kind = "material"
+from = "TK1.out"
+to = "P1.in"
+
+[[connection]]
+id = "L2"
+kind = "material"
+from = "P1.out"
+to = "FT1.in"
+
+[[connection]]
+id = "L3"
+kind = "material"
+from = "FT1.out"
+to = "V1.in"
+
+[[connection]]
+id = "L4"
+kind = "material"
+from = "V1.out"
+to = "TK1.ret"
+
+[[connection]]
+id = "S1"
+kind = "mechanical"
+from = "M1.shaft"
+to = "P1.shaft"
+
+[[connection]]
+id = "E1"
+kind = "electrical"
+from = "PS1.out"
+to = "M1.supply"
+
+[[connection]]
+id = "D1"
+kind = "logical"
+from = "C1"
+to = "M1"
+
+[[connection]]
+id = "D2"
+kind = "logical"
+from = "PDT1"
+to = "P1"
+
+# ------------------------------------------------------------------ model-based checks
+# Each compares one channel with what a static model says it should read. The model only holds
+# once the pump speed is steady, so every check is gated on the speed rate.
+
+[[check]]
+id = "flow-model"
+description = "Flow follows pump speed: Q = k_q * n"
+component = "P1"
+observed = "flow.q"
+expected = "param.k_q * loop.pump_speed"
+when = "loop.pump_speed > 300 and abs(loop.speed_rate) < 25"
+sigma_measurement = 0.15
+sigma_model = 0.25
+threshold = 4.0
+persist = 10
+hysteresis = 1.0
+
+[[check]]
+id = "flow-drift"
+description = "The same model, summed, to find a slow shift before it crosses the threshold"
+method = "cusum"
+component = "P1"
+observed = "flow.q"
+expected = "param.k_q * loop.pump_speed"
+when = "loop.pump_speed > 300 and abs(loop.speed_rate) < 25"
+sigma_measurement = 0.15
+sigma_model = 0.25
+slack = 1.0
+threshold = 40.0
+persist = 1
+
+[[check]]
+id = "dp-model"
+description = "Pressure loss follows flow squared: dp = r * Q^2"
+component = "V1"
+observed = "loop.dp"
+expected = "param.r * flow.q ^ 2"
+when = "loop.pump_speed > 300 and abs(loop.speed_rate) < 25"
+sigma_measurement = 0.4
+sigma_model = 2.0
+threshold = 4.0
+persist = 10
+hysteresis = 1.0
+
+[[check]]
+id = "current-model"
+description = "Motor current follows speed cubed: I = i0 + k_i * n^3"
+component = "M1"
+observed = "loop.motor_current"
+expected = "param.i0 + param.k_i * loop.pump_speed ^ 3"
+when = "loop.pump_speed > 300 and abs(loop.speed_rate) < 25"
+sigma_measurement = 0.01
+sigma_model = 0.03
+threshold = 4.0
+persist = 10
+hysteresis = 1.0
+
+[[check]]
+id = "flow-frozen"
+description = "A live flow meter is never exactly still while the pump runs"
+method = "frozen"
+component = "FT1"
+observed = "flow.q"
+when = "loop.pump_speed > 300"
+window_s = 1.0
+min_change = 0.001
+
+[[check]]
+id = "flow-missing"
+description = "The flow meter reports 50 times a second"
+method = "missing"
+component = "FT1"
+observed = "flow.q"
+window_s = 0.5
+
+# ------------------------------------------------------------------ requirements
+# Evaluated against a recording: downranged evaluate <file.mcap> --system <this file>
+
+[[requirement]]
+id = "REQ-LOOP-001"
+text = "Differential pressure shall stay below 150 kPa throughout the run."
+kind = "within"
+component = "PDT1"
+channel = "loop.dp"
+unit = "kPa"
+max = 150.0
+
+[[requirement]]
+id = "REQ-LOOP-002"
+text = "After the pump is commanded on, flow shall be within 1 L/min of 12 L/min from 6 s later, for 10 s."
+kind = "settles"
+component = "FT1"
+channel = "flow.q"
+unit = "L/min"
+trigger = "loop.state == 1"
+target = 12.0
+tolerance = 1.0
+settle_s = 6.0
+hold_s = 10.0
+
+[[requirement]]
+id = "REQ-LOOP-003"
+text = "The flow meter shall report without a gap longer than 0.2 s."
+kind = "coverage"
+component = "FT1"
+channel = "flow.q"
+max_gap_s = 0.2
+
+[[requirement]]
+id = "REQ-LOOP-004"
+text = "The loop shall be observed running."
+kind = "state_observed"
+component = "C1"
+channel = "loop.state"
+value = 1.0
+
+[[requirement]]
+id = "REQ-LOOP-005"
+text = "Measured flow shall agree with the pump model: no flow-model event."
+kind = "no_event"
+component = "P1"
+check = "flow-model"
+
+[[requirement]]
+id = "REQ-LOOP-006"
+text = "Fluid temperature shall stay between 15 and 45 degC while the pump runs."
+kind = "within"
+component = "TK1"
+channel = "loop.fluid_temp"
+unit = "degC"
+min = 15.0
+max = 45.0
+when = "loop.state == 1"

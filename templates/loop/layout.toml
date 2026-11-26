@@ -1,0 +1,189 @@
+# Pump loop: model-monitored console
+# Simulated circulation loop checked against its model, with a flow-meter fault at T+50 s.
+# Page 1 is the whole picture on one screen. The later pages are detail.
+# Page 1 is three stacks of boxes, each sized to its contents. The order below is what
+# places them: each widget goes in the first free spot, reading left to right, top down.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+# Twelve columns need about 1,100 points. Narrower than that, the page drops columns and reflows.
+min_column_width = 84.0
+
+# The clock strip under the top bar. Add or remove clocks with "clocks" in the workstation.
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "local"
+[[clock]]
+kind = "run"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Loop"
+columns = 12
+# Half-height rows, so a box can be sized to what is in it.
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  channel = "loop.state"
+  title = "State"
+  span = [3, 2]
+
+  [[page.widget]]
+  kind = "system"
+  title = "Circulation loop"
+  system = "system.toml"
+  span = [6, 9]
+    [page.widget.place]
+    LOOP = [86.0, 2.0]
+    TK1 = [8.0, 8.0]
+    P1 = [34.0, 8.0]
+    FT1 = [60.0, 8.0]
+    V1 = [60.0, 34.0]
+    PDT1 = [34.0, 34.0]
+    M1 = [34.0, 58.0]
+    PS1 = [8.0, 58.0]
+    C1 = [60.0, 58.0]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Tank level"
+  channels = ["loop.tank_level"]
+  window_s = 120.0
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Loop"
+  channels = ["loop.pump_speed", "flow.q", "loop.dp", "loop.motor_current", "loop.tank_level", "loop.fluid_temp", "loop.hydraulic_power", "loop.speed_rate"]
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Fluid temperature"
+  channels = ["loop.fluid_temp"]
+  window_s = 120.0
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 2]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Motor current"
+  channels = ["loop.motor_current"]
+  window_s = 120.0
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Hydraulic power"
+  channels = ["loop.hydraulic_power"]
+  window_s = 120.0
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Flow"
+  channels = ["flow.q"]
+  window_s = 120.0
+  span = [6, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pressure across the pump"
+  channels = ["loop.dp"]
+  window_s = 120.0
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Speed rate"
+  channels = ["loop.speed_rate"]
+  window_s = 120.0
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pump speed"
+  channels = ["loop.pump_speed"]
+  window_s = 120.0
+  span = [6, 3]
+
+[[page]]
+name = "Trends"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Flow"
+  channels = ["flow.q"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pump speed and its rate"
+  channels = ["loop.pump_speed", "loop.speed_rate"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pressure across the pump"
+  channels = ["loop.dp"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Motor current"
+  channels = ["loop.motor_current"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Hydraulic power"
+  channels = ["loop.hydraulic_power"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Tank level and fluid temperature"
+  channels = ["loop.tank_level", "loop.fluid_temp"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "loop"
+  channels = ["loop.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "flow"
+  channels = ["flow.*"]
+  span = [4, 6]

@@ -1,0 +1,93 @@
+# The circulation-loop console: a diagram drawn from the system definition, measured values
+# beside what the model expects, the checks' statistics, and the events they raise.
+#   downrange demo --scenario loop
+# or by hand, from the repository root:
+#   downranged run --mission missions/demo-loop.toml --system systems/demo-loop.system.toml
+#   downrange-gen --scenario loop --loop-fault flow-bias=1.5@50
+#   downrange-ui --layout examples/layouts/loop-console.layout.toml --page Loop
+# The diagram's positions are here. What the components are is in the system file.
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+min_column_width = 100.0
+
+[[page]]
+name = "Loop"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "system"
+  title = "Circulation loop"
+  system = "../../systems/demo-loop.system.toml"
+  span = [7, 6]
+    [page.widget.place]
+    LOOP = [86.0, 2.0]
+    TK1 = [8.0, 8.0]
+    P1 = [34.0, 8.0]
+    FT1 = [60.0, 8.0]
+    V1 = [60.0, 34.0]
+    PDT1 = [34.0, 34.0]
+    M1 = [34.0, 58.0]
+    PS1 = [8.0, 58.0]
+    C1 = [60.0, 58.0]
+
+  [[page.widget]]
+  kind = "value"
+  channel = "loop.state"
+  title = "State"
+  span = [2, 1]
+
+  [[page.widget]]
+  kind = "stat"
+  channel = "loop.pump_speed"
+  decimals = 0
+  span = [3, 1]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Flow: measured"
+  channels = ["flow.q"]
+  values = true
+  span = [5, 2]
+  window_s = 60.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pressure across the pump"
+  channels = ["loop.dp"]
+  values = true
+  span = [5, 2]
+  window_s = 60.0
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [5, 1]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Motor current"
+  channels = ["loop.motor_current"]
+  values = true
+  span = [4, 2]
+  window_s = 60.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Speed and its rate of change"
+  channels = ["loop.pump_speed", "loop.speed_rate"]
+  values = true
+  span = [4, 2]
+  window_s = 60.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Hydraulic power and fluid temperature"
+  channels = ["loop.hydraulic_power", "loop.fluid_temp"]
+  values = true
+  span = [4, 2]
+  window_s = 60.0

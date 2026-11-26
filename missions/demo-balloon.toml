@@ -1,0 +1,81 @@
+# Mission schema for the Downrange demo high-altitude balloon: `downrange-gen --scenario balloon`.
+# Released near Hancock, Maryland, up to about 31 km, down under a parachute.
+
+downrange_schema = 2
+
+[mission]
+name = "demo-balloon"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 262144
+retention_s = 14400
+memory_budget_mb = 128
+
+[[packet]]
+id = 1
+name = "gps"
+rate_hz = 1
+  [[packet.field]]
+  name = "lat"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "lon"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "alt"
+  type = "f32"
+  unit = "m"
+  [[packet.field]]
+  name = "vspeed"
+  type = "f32"
+  unit = "m/s"
+  [[packet.field]]
+  name = "ground_speed"
+  type = "f32"
+  unit = "m/s"
+  [[packet.field]]
+  name = "sats"
+  type = "u8"
+  limit = { alarm_low = 4.0, warn_low = 6.0, persist = 3 }
+
+[[packet]]
+id = 2
+name = "sensors"
+rate_hz = 1
+  [[packet.field]]
+  name = "pressure"
+  type = "f32"
+  unit = "hPa"
+  [[packet.field]]
+  name = "outside"
+  type = "f32"
+  unit = "degC"
+  [[packet.field]]
+  name = "inside"
+  type = "f32"
+  unit = "degC"
+  limit = { alarm_low = -20.0, warn_low = -10.0 }
+  [[packet.field]]
+  name = "battery"
+  type = "f32"
+  unit = "V"
+  limit = { alarm_low = 6.6, warn_low = 7.0, persist = 3 }
+  [[packet.field]]
+  name = "rssi"
+  type = "f32"
+  unit = "dBm"
+  limit = { alarm_low = -120.0, warn_low = -110.0, persist = 5 }
+  [[packet.field]]
+  name = "state"
+  type = "u8"
+  states = { "0" = "GROUND", "1" = "ASCENT", "2" = "DESCENT", "3" = "LANDED" }

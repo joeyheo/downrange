@@ -1,0 +1,258 @@
+# Release checklist for v0.2.0-alpha.1. Human- and machine-readable.
+#
+# status:   "done"  evidence exists in this repository
+#           "open"  not done
+# class:    "blocking"    must be done before the tag. The release workflow refuses a tag while any is open
+#           "limitation"  accepted for an alpha, stated in RELEASE_NOTES.md
+#           "post"        improvement after release
+#
+# Last updated 2026-11-24. Evidence was produced on Linux x86-64 (2-vCPU cloud VM) unless stated.
+
+[release]
+version = "0.2.0-alpha.1"
+ready_to_tag = true
+reason = "0.2.0-alpha.1, 2026-11-24. Every blocking item is done again on this version: the gates are the same automated checks, re-run by the release workflow on all three platforms before any archive is made. The limitations list in RELEASE_NOTES.md is longer than the feature list for a reason."
+
+# ---------------------------------------------------------------- repository and build
+
+[[item]]
+id = "tests"
+requirement = "Automated tests pass and the reported count is reproducible"
+class = "blocking"
+status = "done"
+method = "cargo test --release --workspace"
+evidence = "200 passed, 0 failed on 0.2.0-alpha.1 (135 on 0.1.0-alpha.1). CI runs the same suite on Linux, macOS and Windows"
+limitation = "Linux only"
+
+[[item]]
+id = "lint"
+requirement = "Formatting and Clippy clean with warnings as errors"
+class = "blocking"
+status = "done"
+method = "cargo fmt --all -- --check; cargo clippy --release --workspace --all-targets -- -D warnings"
+evidence = "Both clean on the final tree"
+limitation = ""
+
+[[item]]
+id = "lockfile-msrv"
+requirement = "Cargo.lock committed, CI uses --locked, minimum Rust version documented"
+class = "blocking"
+status = "done"
+method = "Cargo.toml rust-version; CONTRIBUTING.md; ci.yml msrv job"
+evidence = "rust-version = 1.95. Built here with 1.97 only"
+limitation = "The 1.95 build itself has not been run. First CI run will"
+
+# ---------------------------------------------------------------- reliability
+
+[[item]]
+id = "memory-limits"
+requirement = "Conservative default memory limit, explicit budget, predictable overflow, warnings for dangerous configurations"
+class = "blocking"
+status = "done"
+method = "release.rs: ten_thousand_channels..., a_budget_too_small..., a_full_channel_buffer_evicts...; schema.rs: questionable_settings_produce_warnings...; bench w3 and blast"
+evidence = "Default budget 512 MB. 10,000 channels with no settings: 512 MB at most (was 11.1 GB in the benchmark harness). Eviction counted in store_evicted. bench/results/phase4/"
+limitation = "Buffers are scaled uniformly, not by channel importance"
+
+[[item]]
+id = "loss-accounting"
+requirement = "All loss counters reconcile under corruption, duplication, reordering, loss and reconnects; upstream and internal loss kept apart"
+class = "blocking"
+status = "done"
+method = "release.rs: every_frame_is_accounted_for..., a_client_that_reconnects...; pipeline.rs; blast benchmark"
+evidence = "Identities hold exactly. Found and fixed: duplicates hid upstream loss (docs/10-fuzzing.md F3)"
+limitation = "A loss at the very end of a session is invisible until a later frame arrives"
+
+[[item]]
+id = "storage"
+requirement = "Disk-full, partial-write and recovery tests pass; failure shown in the UI; replay equals live"
+class = "blocking"
+status = "done"
+method = "reliability.rs (5 recorder tests); downrange-ui view tests; pipeline.rs digest tests; soak offline pass"
+evidence = "All pass. One-hour recording (834 MB) replays to identical decode and analysis digests"
+limitation = "No test on a real full filesystem. Write failures are injected"
+
+[[item]]
+id = "clock"
+requirement = "Wrap, reboot, drift and reordering handled over longer sessions; epochs preserved in recordings and seen by analysis"
+class = "blocking"
+status = "done"
+method = "reliability.rs clock tests; release.rs: clock_epochs_and_analysis_survive...; soak"
+evidence = "Soak: wrap at 1,200 s and reboot at 2,446 s handled live and found again offline"
+limitation = "A backward jump under link.clock_reset_s is treated as late data"
+
+[[item]]
+id = "stream-security"
+requirement = "Unauthenticated interfaces on loopback only; threat model documented"
+class = "blocking"
+status = "done"
+method = "reliability.rs: the_client_stream_is_only_served_on_loopback; SECURITY.md"
+evidence = "Test passes. Threat model table in SECURITY.md. Mission warnings for non-loopback addresses"
+limitation = "No authentication on the UDP input"
+
+[[item]]
+id = "soak"
+requirement = "One hour at W1b with recording, decode, estimation, prediction, monitoring and one client"
+class = "blocking"
+status = "done"
+method = "downrange-soak --seconds 3600"
+evidence = "bench/results/phase4/soak-summary.json: pass. Zero loss, p50/p95/p99 30/53/86 us, RSS 196 MB"
+limitation = "Max latency 60.8 ms once, unexplained. RSS slope 2.7 MB/h at the end. One machine, one run"
+
+[[item]]
+id = "fuzz"
+requirement = "Fuzz targets for every parser of untrusted bytes; reproducible; findings handled"
+class = "blocking"
+status = "done"
+method = "cargo test --release -p downranged --test fuzz_smoke --test fuzz_recording (DOWNRANGE_FUZZ_ITERS=4000000, seeds 1 to 3)"
+evidence = "Six targets. No panic after fixes. Findings F1 to F3 in docs/10-fuzzing.md"
+limitation = "Mutation fuzzing only. This is not evidence of parser safety"
+
+[[item]]
+id = "fuzz-coverage-guided"
+requirement = "libFuzzer run on each target"
+class = "limitation"
+status = "open"
+method = "cargo +nightly fuzz run <target>; .github/workflows/fuzz.yml"
+evidence = "Targets written. Never executed: no nightly toolchain on the development machine"
+limitation = "Stated in RELEASE_NOTES.md"
+
+[[item]]
+id = "deps"
+requirement = "Dependency licence and vulnerability checks"
+class = "blocking"
+status = "done"
+method = "cargo deny check (deny.toml); ci.yml deny job"
+evidence = "CI run 45287287536 on commit cef089e: advisories ok, bans ok, licenses ok, sources ok"
+limitation = ""
+
+[[item]]
+id = "versioning"
+requirement = "Version identifiers for binary, stream, mission schema, recording, analysis models; mismatches fail clearly; tests; policy"
+class = "blocking"
+status = "done"
+method = "docs/09-versioning.md test table"
+evidence = "8 tests pass"
+limitation = ""
+
+# ---------------------------------------------------------------- platforms and CI
+
+[[item]]
+id = "platform-linux"
+requirement = "Linux: build, tests, offline demo, replay, shutdown, offline operation"
+class = "blocking"
+status = "done"
+method = "scripts/validate-platform.sh; scripts/airgap-test.sh"
+evidence = "11 of 11; 16 of 16"
+limitation = "Interactive UI not checked by a person on a real display"
+
+[[item]]
+id = "platform-macos"
+requirement = "macOS: build, tests, offline demo, interactive UI"
+class = "blocking"
+status = "done"
+method = "scripts/validate-platform.sh, then --ui, on the Mac"
+evidence = "docs/validation/macos-arm64-m1pro.txt: macOS 26.6.2, M1 Pro, rustc 1.97.1. 11 of 11 automated, 6 of 6 interactive, answered by the maintainer"
+limitation = "W1b smoke on the Mac: p99 2.6 ms, max 49.5 ms, zero loss. Much slower tail than Linux, not investigated. Not run with networking off"
+
+[[item]]
+id = "platform-windows"
+requirement = "Windows: build and tests in CI, or listed as untested"
+class = "limitation"
+status = "done"
+method = "ci.yml platform job on windows-latest"
+evidence = "CI run on commit c44dd58: validate-platform.sh 11 of 11 on Windows Server 2025. The workstation starts and stays up (ui-alive)"
+limitation = "Never used by a person on Windows. The earlier failure was a port clash with Windows Remote Management on TCP 47001; defaults moved to 48620 and 48621"
+
+[[item]]
+id = "ci"
+requirement = "GitHub workflows for format, Clippy, tests, three platforms, dependency checks, release artifacts; release workflow actually runs"
+class = "blocking"
+status = "done"
+method = "github.com/joeyheo/downrange/actions"
+evidence = "Run 45287287536: lint, platform (ubuntu, macos), msrv 1.95, deny, airgap, fuzz-smoke, bench-smoke with a 4-minute soak, ui-smoke, ui-alive (macos, windows) all green. The first run found eight problems, all fixed (CHANGELOG, docs/10-fuzzing.md F4)"
+limitation = "The release and fuzz workflows have still never run: the first tag is the release workflow's first test. ui-alive is informational and its artifact upload can fail"
+
+# ---------------------------------------------------------------- first run and package
+
+[[item]]
+id = "first-run"
+requirement = "One command starts the offline demo; no account, service or hardware"
+class = "blocking"
+status = "done"
+method = "target/release/downrange demo; downrange demo --headless"
+evidence = "Both run here, windowed on a virtual display. validate-platform.sh uses the headless form"
+limitation = ""
+
+[[item]]
+id = "new-users"
+requirement = "Setup instructions tested with at least two people who did not develop Downrange; time to first plot measured"
+class = "limitation"
+status = "open"
+method = "docs/08-evaluation-guide.md section 8 protocol"
+evidence = "None. Nobody outside the project has installed Downrange"
+limitation = "Reclassified from blocking by the maintainer on 2026-11-24 in order to tag. Stated in RELEASE_NOTES.md. First post-release task"
+
+[[item]]
+id = "demo-shows-intelligence"
+requirement = "Demo shows measured, estimated, predicted with uncertainty, anomaly with evidence, stale marking, identical replay"
+class = "blocking"
+status = "done"
+method = "intelligence.rs (6 tests); downrange-ui tests; scripts/ui-smoke.sh screenshots"
+evidence = "Tests pass. docs/img/ui-analysis-coast.png and ui-analysis-descent.png"
+limitation = "Monitor false-event rate rises above the tuned sensor rates (docs/05-benchmarks.md)"
+
+[[item]]
+id = "offline-audit"
+requirement = "No mandatory external dependency at run time"
+class = "blocking"
+status = "done"
+method = "scripts/airgap-test.sh; search of Cargo.lock and sources for network clients; deny.toml bans"
+evidence = "No HTTP, TLS or WebSocket client in the tree. webbrowser removed. Only sockets: UDP input, loopback TCP stream. No runtime downloads, accounts, licence checks, maps or hosted models"
+limitation = "The first build downloads crates. After `cargo fetch`, builds are offline"
+
+[[item]]
+id = "package"
+requirement = "README, changelog, quick start, platform matrix, limitations, sample mission, simulator, architecture, benchmark method, security policy, contribution guide, issue templates, release notes"
+class = "blocking"
+status = "done"
+method = "Read them"
+evidence = "README.md, CHANGELOG.md, RELEASE_NOTES.md, SECURITY.md, CONTRIBUTING.md, docs/, missions/, examples/, .github/ISSUE_TEMPLATE/"
+limitation = ""
+
+[[item]]
+id = "honest-claims"
+requirement = "Experimental status stated; no certification claim; no performance claim against Qt"
+class = "blocking"
+status = "done"
+method = "README.md status line; RELEASE_NOTES.md; docs/08 section 11"
+evidence = "Stated in all three"
+limitation = ""
+
+# ---------------------------------------------------------------- after release
+
+[[item]]
+id = "monitor-rate"
+requirement = "Monitor thresholds independent of sensor rate"
+class = "post"
+status = "open"
+method = "cargo run --release -p downrange-flight --example rate_sweep"
+evidence = "0% false events at 100/50 Hz, 11.7% at 1 kHz"
+limitation = ""
+
+[[item]]
+id = "mcap-alloc"
+requirement = "Bound allocations when reading a damaged recording"
+class = "post"
+status = "open"
+method = "fuzz_recording.rs"
+evidence = "Finding F1"
+limitation = ""
+
+[[item]]
+id = "long-soak"
+requirement = "8-hour soak on an idle machine; explain the latency maximum; confirm memory plateaus"
+class = "post"
+status = "open"
+method = "downrange-soak --seconds 28800"
+evidence = ""
+limitation = ""

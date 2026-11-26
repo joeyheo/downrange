@@ -1,0 +1,66 @@
+# libFuzzer targets. Not part of the main workspace: they need a nightly toolchain and cargo-fuzz.
+#
+#   cargo install cargo-fuzz
+#   cargo +nightly fuzz run wire -- -max_total_time=3600
+#
+# See docs/10-fuzzing.md.
+[package]
+name = "downrange-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+downranged = { path = "../apps/downranged" }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "wire"
+path = "fuzz_targets/wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "raw"
+path = "fuzz_targets/raw.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "datagrams"
+path = "fuzz_targets/datagrams.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mission"
+path = "fuzz_targets/mission.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stream"
+path = "fuzz_targets/stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recording"
+path = "fuzz_targets/recording.rs"
+test = false
+doc = false
+bench = false
+

@@ -1,0 +1,125 @@
+# Mission schema for the Downrange demo engine test stand: `downrange-gen --scenario stand`.
+# One simulated hot-fire sequence every 60 s. See examples/layouts/stand-console.layout.toml
+# for the schematic (P&ID) page that goes with it.
+
+downrange_schema = 2
+
+[mission]
+name = "demo-stand"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 262144
+retention_s = 900
+memory_budget_mb = 128
+
+[[packet]]
+id = 1
+name = "prop"
+rate_hz = 20
+  [[packet.field]]
+  name = "lox_tank_p"
+  type = "f32"
+  unit = "kPa"
+  limit = { warn_high = 2600.0, alarm_high = 2900.0 }
+  [[packet.field]]
+  name = "fuel_tank_p"
+  type = "f32"
+  unit = "kPa"
+  limit = { warn_high = 2600.0, alarm_high = 2900.0 }
+  [[packet.field]]
+  name = "lox_level"
+  type = "f32"
+  unit = "%"
+  limit = { alarm_low = 5.0, warn_low = 30.0 }
+  [[packet.field]]
+  name = "fuel_level"
+  type = "f32"
+  unit = "%"
+  limit = { alarm_low = 5.0, warn_low = 30.0 }
+  [[packet.field]]
+  name = "chamber_p"
+  type = "f32"
+  unit = "kPa"
+  limit = { warn_high = 1650.0, alarm_high = 1800.0, persist = 3 }
+  [[packet.field]]
+  name = "thrust"
+  type = "f32"
+  unit = "N"
+  # One status byte, six valves.
+  [[packet.field]]
+  name = "press_valve"
+  type = "u8"
+  bits = [0, 1]
+  states = { "0" = "CLOSED", "1" = "OPEN" }
+  [[packet.field]]
+  name = "lox_mv"
+  type = "u8"
+  at = 24
+  bits = [1, 1]
+  states = { "0" = "CLOSED", "1" = "OPEN" }
+  [[packet.field]]
+  name = "fuel_mv"
+  type = "u8"
+  at = 24
+  bits = [2, 1]
+  states = { "0" = "CLOSED", "1" = "OPEN" }
+  [[packet.field]]
+  name = "purge_valve"
+  type = "u8"
+  at = 24
+  bits = [3, 1]
+  states = { "0" = "CLOSED", "1" = "OPEN" }
+  [[packet.field]]
+  name = "vent_valve"
+  type = "u8"
+  at = 24
+  bits = [4, 1]
+  states = { "0" = "CLOSED", "1" = "OPEN" }
+  [[packet.field]]
+  name = "igniter"
+  type = "u8"
+  at = 24
+  bits = [5, 1]
+  states = { "0" = "OFF", "1" = "ON" }
+  [[packet.field]]
+  name = "state"
+  type = "u8"
+  states = { "0" = "SAFE", "1" = "PRESS", "2" = "CHILL", "3" = "FIRE", "4" = "SHUTDOWN", "5" = "PURGE" }
+
+[[packet]]
+id = 2
+name = "temps"
+rate_hz = 5
+  [[packet.field]]
+  name = "nozzle"
+  type = "i16"
+  scale = 0.1
+  unit = "degC"
+  limit = { warn_high = 820.0, alarm_high = 900.0 }
+  [[packet.field]]
+  name = "lox_line"
+  type = "i16"
+  scale = 0.1
+  unit = "degC"
+
+# Computed in the daemon, replayed exactly.
+[[derived]]
+name = "prop.impulse"
+expr = "integral(prop.thrust)"
+unit = "N*s"
+
+[[derived]]
+name = "prop.chamber_rate"
+expr = "ema(rate(prop.chamber_p), 0.2)"
+unit = "kPa/s"
+
+[[derived]]
+name = "prop.tank_dp"
+expr = "prop.lox_tank_p - prop.fuel_tank_p"
+unit = "kPa"

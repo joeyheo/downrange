@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Commercial licence or support
+    url: https://github.com/joeyheo/downrange/blob/main/COMMERCIAL.md
+    about: For organisations that need a licence without AGPL terms, support, or integration help.
+  - name: Security problem
+    url: https://github.com/joeyheo/downrange/blob/main/SECURITY.md
+    about: Please don't report security problems in public issues.

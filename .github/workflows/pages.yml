@@ -1,0 +1,62 @@
+name: pages
+# Builds the website (website/, the docs, and the browser version at /try/) and publishes it to
+# GitHub Pages at https://joeyheo.github.io/downrange/.
+#
+# Runs when something the site is made from changes on main, or by hand from the Actions tab.
+# Actions minutes are free for public repositories.
+#
+# Before the first run: repository Settings, Pages, Source: "GitHub Actions".
+on:
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+      - "docs/**"
+      - "*.md"
+      - "Cargo.toml"
+      - "site/**"
+      - "apps/downranged/web/**"
+      - "crates/downrange-wasm/**"
+      - "crates/downrange-setup/**"
+      - "scripts/build-site.sh"
+      - "scripts/build-website.py"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: The browser version, served at /try/
+        run: scripts/build-site.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The website and docs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pip install -r website/requirements.txt
+          python3 scripts/build-website.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site-out
+      - id: deploy
+        uses: actions/deploy-pages@v4

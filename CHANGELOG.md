@@ -1,0 +1,268 @@
+# Changelog
+
+Versions before 1.0 may change the mission file, the recording layout and the client stream. Each such change is listed here.
+
+## Unreleased
+
+### Changed
+- Renamed from VECTRA to Downrange, because Vectra AI already uses that name for software. The programs are now `downrange`, `downranged`, `downrange-ui`, `downrange-gen`, `downrange-feed`, `downrange-update` and `downrange-app`; the crates, the environment variables (`DOWNRANGE_*`) and the version keys at the top of each file (`downrange_schema`, `downrange_layout`, `downrange_workspace`, `downrange_system`) follow. Files with the old `vectra_*` keys still load.
+- One set of fonts in the app and on the website: Inter for text, IBM Plex Mono for numbers and code, Funnel Display for the name. All three under the SIL Open Font License, built in.
+- The website is redesigned around a pixel drawing of a launch site at dawn, where a rocket lifts off every 26 seconds and the status bar at the bottom counts down to it. It says how to connect real data: a log file, a serial port or text stream, or binary packets over UDP.
+- Plots: the unit sits over the value axis instead of down its side, there are no axis titles (the ticks read T-15, T+0), the value axis is as narrow as its numbers, there are more value labels, and only labelled grid lines are drawn.
+
+### Added
+- Operate and analyze modes. Operating (the default), plots don't zoom, pan or scroll, 3-D views don't turn, and pages fit the window without scrolling. Analyzing gives back the shared time cursor, turning views and the time range.
+- Plots say what they show: "time from T-0" on the time axis, the unit on the value axis, round tick steps, limit lines with their values, a dot and the newest value at the end of the trace, and the sequence's steps as dotted lines. The time axis is fixed relative to T-0 (`x_range`) or fills from the left and then moves on. The value scale is `min`/`max`, or grows to fit the run and never shrinks back within it. `log = true` for a logarithmic scale.
+- Hold (Space, or the button in the tab row) freezes every page at that instant: plots, values, the sequence, the mission clocks and the procedure's values. Telemetry is still received and recorded, and the limit band stays live.
+- T-0 and a planned sequence in the layout (`[time]`, `[[sequence]]`): T-0 planned, or moved to the moment a condition such as `prop.state == FIRE` first holds; steps that start on time or on a condition; built-in holds; runs that repeat.
+- The `timeline` widget shows the whole sequence before it happens, with names and planned times, a line at now moving along it, how late or early each step really started, and what the state channel did underneath.
+- Clocks: a strip under the top bar and a `clock` widget, with UTC, local, site, mission (T-/T+), L-time, T-time, vehicle, next step, time since a step, time in step, data age and run time. Add, remove, rename and reorder them in the clocks window; they are saved with the layout. `docs/20-operations-time.md`.
+- Procedure steps that tick themselves, when a step of the sequence starts (`after`) or when a condition first holds (`when`), with the mission time. A hand step left unticked when a later step has happened is marked.
+- New widgets: `horizon` (attitude indicator with pitch ladder, bank scale and heading tape) and `sky` (azimuth and elevation over a ground station).
+- Maps with satellite imagery: `tiles`, `centre` and `radius_m` on a `map` widget draw imagery tiles kept in the workspace, at a fixed scale, with range rings, a scale bar, north and the credit. `scripts/fetch-tiles.py` and `scripts/fetch-template-tiles.sh` download them once; nothing is fetched while Downrange runs. Packaged builds carry the templates' tiles in `share/tiles` when they have been fetched.
+- The sounding rocket template plays a real flight: Prometheus, Western Engineering Rocketry Team, Spaceport America Cup 2022, from its TeleMega log (`downrange-gen --scenario flight`, data from RocketPy, MIT). It adds 30 s on the pad, vertical speed from height, and a simulated attitude, and the mission file says so.
+- Four new templates and simulators: CubeSat ground pass (`pass`), thermal vacuum test (`tvac`), high-altitude balloon (`balloon`) and survey drone (`drone`). Every template now has a sequence, clocks and a self-ticking procedure.
+- The start screen shows each template as a picture; clicking one shows it large before it is opened. Three steps at the top say what to do first.
+- A website, https://joeyheo.github.io/downrange/: home page, downloads, use cases, the docs from `docs/` and the top-level files, and the browser version at `/try/`. Source in `website/`, built by `scripts/build-website.py`, published by the `pages` workflow when the site's sources change on `main`.
+- New screenshots of all four templates, CSV import, replay, limits, procedures, edit mode, the outdoor preset and the browser console, in `docs/img/` and the README.
+
+### Fixed
+- Pausing could show the view a moment back from where it was stopped, as reported. The plots page relied on egui_plot's remembered bounds while paused; it now sets the view from the moment of the hold every frame, and dashboard pages hold too. Checked by two screenshots 5 s apart while held: the pages are identical.
+- A sped-up simulator or replay was reported as a vehicle clock running 900% fast, as a warning. It is now said plainly, as information.
+- Pages made by `downrange import` dropped to 9 columns on a 1600-pixel window and left a gap on the right. They now keep all 12, like the templates (`min_column_width = 84`).
+- With large text (the outdoor preset), a table split into two columns could draw names on top of values. It now stays in one column until both fit, and cuts a name short rather than overlap.
+- `docs/12-dashboards.md` still described dragging as swapping widgets.
+
+## 0.3.0-alpha.1: first public preview
+
+### Changed
+- Open source: AGPL-3.0-only, with a commercial licence on the side (`LICENSING.md`, `COMMERCIAL.md`). Templates, examples, sample missions and systems are MIT. Enterprise code, when there is any, goes in `ee/` under `ee/LICENSE`. Contributors sign `CLA.md`. Replaces the closed-source licence from the same day.
+
+### Added
+- Downloadable builds: `scripts/package.sh linux|windows|macos` makes the archives, with a double-click starter (`Start Downrange.exe`, `Downrange.app`, `start-downrange`) and a `README.txt` that says how to get past the unsigned-app warnings.
+- `downrange-app`: the starter. On Windows it runs with no console window.
+- Feedback: a button in the console and a link on the start screen open the GitHub issue page. Issue forms for feedback and bugs. Nothing is sent by the app.
+- An About section (start screen and view window) with the copyright, the AGPL notice and a link to the source.
+- `scripts/history-scan.sh` looks through the git history for secrets before the repository goes public.
+
+## Controls (was branch `phase13-controls`)
+
+Not released. Tests ran on Linux only. Each of the three was also tried once in a real window on Linux under a virtual display: limits changed with the daemon running, the replay buttons clicked, a widget dragged and the layout saved. Not tried on macOS or Windows.
+
+### Added
+- Limits apply while running. The daemon re-reads `limits.toml` every 0.4 s. `downrange open` always passes the file, even before it exists.
+- Replay controls in the window: pause, 0.25x to 16x, skip ahead 10 s or 60 s. Forward only. The window writes a small control file that the daemon reads (`DOWNRANGE_REPLAY_CONTROL`).
+- Edit mode: drop a widget on any grid cell and it stays there. Saved as `at = [column, row]` on the widget. Layout files without `at` read as before; `downrange_layout` stays 1.
+
+### Changed
+- CI no longer runs on push. It is manual only (`workflow_dispatch`). The checks are run locally before a merge.
+
+## Unreleased: licence (branch `phase12-licence`)
+
+### Changed
+- Downrange is no longer offered under MIT or Apache-2.0. It is free to use under LICENSE.md, a draft that a lawyer has not reviewed. The source stays private. File formats and interfaces may be implemented by anyone; the `examples` folder is MIT. docs/19-licensing.md.
+- Release and container builds are stripped of debug information and symbols.
+- Release archives carry LICENSE.md and THIRD-PARTY-NOTICES.txt.
+
+## Unreleased: display changes from HMI research (branch `phase11-hmi`)
+
+Not released. docs/research/operator-displays.md, second pass, says what was read.
+
+### Changed
+- A value inside its limits is drawn in plain text colour. Amber and red are the only colours on a healthy page. Lamps stay green when good. `[ui] quiet = false` or the view window turns this off.
+- Table rows for channels with limits draw a range bar: the bands and a marker at the value.
+- Tables show four significant figures unless the widget sets `decimals`.
+- With nothing out of limits, the alarm list shows the channels nearest to a limit.
+
+## Unreleased: no wasted space in the templates (branch `phase10-density`)
+
+Not released.
+
+### Changed
+- Tables grow their text to fill their box, up to twice the base size, in place of leaving the lower half blank. They also follow the text-size setting now.
+- A state or value fills its box by height and width.
+- A schematic scales to what is drawn in it, not to its declared grid.
+- A narrow plot with several lines names them in one line along its top edge. The legend box, which sat on the data, is kept for wide plots.
+- Template first pages use half-height rows so each box is sized to its contents. A test checks every cell of the page is covered.
+
+## Unreleased: changes from the first users' feedback (branch `phase9-feedback`)
+
+Not released.
+
+### Added
+- Line thickness for plots: `[ui] line_width`, 0.5 to 6, and a slider in the view window.
+- Viewing presets in the view window: outdoors (light, larger text, thick lines), wall screen, desk.
+- An alarm band across the top of the window whenever a channel is out of limits: red for alarm, amber for warning, with the channel, value and level. It goes when the condition clears.
+- A limits window: warning and alarm levels per channel, saved to `limits.toml` in the workspace. The daemon takes `--limits <file>`; `downrange open` passes it. Applies when the workspace is reopened.
+- A procedure panel: steps to tick off, each stamped with vehicle time, optionally showing a channel's value. Steps are saved in the layout file (`[[procedure]]`), so the next person gets the same list.
+
+### Changed
+- The four templates' first pages are three columns: state, a dense status table and two trends on the left; the big view in the middle; alarms, a trend and raw telemetry on the right. The row of large lamps is gone; those values are rows in the status table.
+
+### Fixed
+- A display unit that the channel's unit can't be converted to now says so in the widget editor.
+- Two labels in the plots page showed code text.
+- The recorder now corrects its counts before it reports FAILED, so a reader never sees the failed state with unsynced frames still counted as recorded.
+- The full-disk test required the file to hold exactly the frames the recorder claimed. On macOS CI the last chunk reached the file before the sync failed, so the file held more. The promise is one-way (nothing claimed that can't be read) and the test now checks that.
+
+### Not changed
+- Dragging a widget in edit mode still swaps it with the one it is dropped on. Free placement was asked for and is not done.
+
+## Unreleased: workspaces, complete templates, live input, updates (branch `phase8-app`)
+
+Not released. See docs/18-workspaces.md.
+
+### Added
+- Start screen: `downrange` with no arguments shows recent workspaces, the templates, a blank workspace in edit mode, and updates. A dropped folder opens; a dropped CSV is imported.
+- Workspaces: a folder with `mission.toml`, `layout.toml`, and optional `workspace.toml`, `system.toml` and recordings. `downrange new`, `downrange open` reads all of it.
+- Four built-in templates, one per scenario. Page 1 of each is the whole picture: state, headline values, a 3-D or diagram view, plots, limit lamps, alarms. docs/research/operator-displays.md says why.
+- `[input]` in `workspace.toml`: serial, TCP, UDP or a growing file; CSV, JSON or name=value lines; a time column; names to rename. `downrange open --live` starts the reader.
+- `downrange-feed --format kv` and `--map <name>=<field>`.
+- `downrange-update` and `downrange update`: check, install with checksum and version checks, rollback. Only when asked; uses the system's curl. Not a signature check.
+
+## Unreleased: first-run setup and the web versions
+
+On `main`, not in a release. The version is still 0.2.0-alpha.1. See docs/16-first-run.md.
+
+### Added
+- `downrange import <file.csv>` / `downranged import`: reads a CSV data log or a CSV table of fields and writes a project folder with a proposed mission file, dashboard pages, a report of every guess with its reason, and for a data log the rows as a recording. Rules only; the same file gives the same proposal.
+- Page templates: Overview, Trends, All channels, Fluids, Flight, Power, Alarms. Built only from channels that exist. `--pages` picks them.
+- `downrange-feed`: reads CSV or JSON lines from standard input, a growing file, TCP, UDP or a serial device and sends them to the daemon as frames. Serial is untested on hardware.
+- Browser console: `--web` on `downranged run` and `downranged replay`, `downranged web`, `downrange web`, `downrange open <dir> --web`. Loopback only, no login, read-only. Draws value, stat, bar, gauge, light, table, plot, alarms and text widgets from the same layout file as the desktop. Runs the import flow in the page. See docs/adr/019-browser-console.md.
+- `downrange open <project dir>`: replay a project's recording, or with `--live` listen and record.
+- New crate `downrange-setup`: CSV reading, inference, templates, text-to-frame packing.
+- `scripts/web-smoke.py`: drives the setup flow in headless Chromium. Not in CI.
+- A static web version: `scripts/build-site.sh` builds `site-dist/`, six files, 1.3 MB. The import, dashboards, limits and replay with pause, speed and seek run in the visitor's tab as WebAssembly (new crate `downrange-wasm`). No server; the engine module has no imports. Not hosted yet. See docs/17-web-version.md.
+- CI job `site` builds that folder on every push, checks the module has no imports, and keeps it as the artifact `downrange-site`. Workflow `pages` publishes it to GitHub Pages when started by hand.
+- `scripts/site-smoke.py`: drives the static version in headless Chromium. Not in CI.
+- docs/briefs/phase7-full-web.md: the brief for bringing the rest of the workstation to the browser.
+
+### Changed
+- Suggested limits are never active. They are comments in the proposed mission file.
+
+### Fixed
+- The latency histogram's top bucket overflowed in debug builds.
+
+## Unreleased: system model and model-based monitoring
+
+On `main`, not in a release. The version is still 0.2.0-alpha.1.
+
+### Added
+- System definition files (`downrange_system = 1`): components, typed ports, connections by kind, telemetry bindings with unit checks. `downranged system check`. See docs/14-system-definition.md.
+- Model-based checks from the system definition: residual, CUSUM, frozen, missing, with mode and data-freshness gating, and suspects narrowed by the other checks. See docs/15-model-based-monitoring.md.
+- Requirements evaluation: `downranged evaluate <file.mcap>`, four outcomes, JSON evidence, exit code 2 on a failure.
+- `--system <file>` on `downranged run` and the offline commands. The system definition is recorded with the run.
+- System diagram widget (`kind = "system"`) with an editor: palette, drag, port connections, bindings, duplicate, delete, undo and redo.
+- Circulation-loop simulator with six faults: `downrange-gen --scenario loop --loop-fault ...`, `missions/demo-loop.toml`, `systems/demo-loop.system.toml`, `downrange demo --scenario loop`.
+- `examples/publish`: a 30-line Python publisher and its mission file.
+- Interaction tests that drive the diagram editor with pointer and key events.
+- Derived channels can be analysis inputs.
+
+### Fixed
+- Schematic symbols showed a valve as open from data of any age. Older than 2 s is now "don't know".
+- Camera HTTP header lines are read with an 8 kB ceiling.
+- The daemon keeps at most 4,096 monitor events.
+
+## 0.2.0-alpha.1 (2026-11-24)
+
+The customization release: mission schema 2, dashboards, plug-ins, schematics, cameras, branding.
+
+### Added
+- Mission schema 2. Field calibration by polynomial or lookup table, per-field byte order, bit fields, byte offsets, named states. See docs/11-mission-file.md.
+- Derived channels: `[[derived]]` with an expression over other channels. Stateless, so replay reproduces them exactly.
+- Limits and alarms: warning and alarm bands per channel with persistence and hysteresis, evaluated in the daemon. `downranged verify --alarms` prints the log from a recording.
+- Dashboards: pages of widgets generated from the mission or read from a layout file. Widgets: value, gauge, light, table, plot, alarms, attitude, map, trajectory, globe, text. See docs/12-dashboards.md.
+- World map with a built-in coastline (Natural Earth 1:110m, public domain), 3-D trajectory, 3-D attitude and globe views. All offline.
+- Light theme. `downrange-ui --theme light`, or the toggle in the top bar.
+- Orbit scenario: `downrange-gen --scenario orbit`, `missions/demo-orbit.toml`, `downrange demo --scenario orbit`.
+- `downranged report <file.mcap> --out report.html`: a self-contained HTML flight report with inline SVG plots. `--template` takes your own HTML with placeholders.
+- Functions with memory in derived channels: rate, delta, prev, integral, ema, mean, peak, valley, rising, count. Stepped on vehicle time, identical on replay. A derived channel using one may read one channel.
+- Analysis plug-ins: `module = "external"`, `plugin = "<name>"` in the mission, `--plugin <name>=<command>` on the daemon. JSON lines over stdin and stdout. See docs/13-plugins.md. `downrange-plugin-demo` and `examples/plugins/apogee_watch.py` are the references.
+- Workstation: pop any dashboard page out into its own window; `[[window]]` in a layout opens windows at start.
+- Workstation: edit mode (E). Add, drag, resize, reconfigure and delete widgets; add, rename and delete pages.
+- Workstation: several `--connect` flags for several vehicles; `vehicle = "..."` on a widget.
+- Workstation: your own 3-D model (`.stl`, `.obj`) in the attitude widget.
+- Workstation: `[ui]` table and a view window (V): hide bars and banners, scale, text size, fonts, colours, spacing, language. `--kiosk`, `--lang`, `--size`, F11.
+- Workstation: Korean interface language for the dashboard pages and editors.
+- Workstation: pages reflow to the window width; minimum window 640 x 420, maximum 7680 x 4320.
+- Widgets: stat, bar, timeline. Plots: shared time cursor and time range, limit bands, limit-change and event markers.
+- Example layouts in `examples/layouts`, an example model in `examples/models`.
+- Schematic (P&ID) widget: tank, valve, pump, engine, pipe, sensor and label items bound to channels. Read-only.
+- Camera widget: MJPEG over HTTP or a rewritten image file, read on its own thread, marked FROZEN when frames stop. Loopback only unless `--allow-remote-cameras`.
+- `[brand]` in a layout: name, logo and accent colour replace Downrange's in the window.
+- `downrange_layout = 1`: layout files now carry a format version. A newer one is refused with a reason.
+- Paths in a layout file are relative to the file.
+- Plots: `values = true` lists channels and newest values beside the plot. `decimals` on value widgets.
+- Test-stand scenario: `downrange-gen --scenario stand`, `missions/demo-stand.toml`, `downrange demo --scenario stand`, `examples/layouts/stand-console.layout.toml`.
+- A new default dark theme: darker background, hairline panel borders, small-capital titles.
+- Headless container image on GitHub Packages (`ghcr.io/joeyheo/downrange`), built and smoke-tested by a new `package` workflow.
+- Release archives per platform are now published as a GitHub pre-release.
+
+### Breaking
+- Client stream protocol 3 -> 4: HELLO carries channel kind, expression, states and limits; new ALARMS message; health has alarm counters. A protocol-3 client is refused with a message naming both versions.
+- Mission schema 1 -> 2. Schema 1 files still load unchanged.
+
+### Fixed
+- Health queue depths could read zero while a frame was between two threads. A frame now counts as queued before it counts as received, and as dequeued only when fully handled. A test that waited on "queues empty" failed once on Windows CI because of this.
+- Release workflow: the checksum step failed on every platform because it listed archive types that platform does not produce.
+
+## 0.1.0-alpha.1 (2026-11-24)
+
+First public alpha. For evaluation and development. Not for operating a vehicle.
+Validated on Linux x86-64. See docs/08-evaluation-guide.md for the state of other platforms.
+
+### Added
+- **`downrange` launcher.** `downrange demo`, `downrange run --mission ...`, `downrange replay <file>` start the daemon and the workstation together and stop them together. They remain separate processes.
+- **Version numbers** for the mission schema (`downrange_schema = 1`), the recording format, the stream protocol and the analysis models, with `--version` on every binary. Policy in docs/09-versioning.md.
+- **Mission warnings.** The daemon logs settings that are legal but risky: a budget that scaled the buffers, retention without packet rates, a non-loopback telemetry port, a very large budget, a missing schema version.
+- **Counters.** `store_evicted` (samples overwritten in memory, which is retention and not loss), `seq_dup` (duplicate frames), p95 latency, analysis latency and analysis call time percentiles.
+- **`downrange-soak`.** Long-running test of the full live path with analysis, a clock wrap and a vehicle reboot. Writes a time series and a summary.
+- **Fuzzing.** Six fuzz entry points, libFuzzer targets in `fuzz/`, and a mutation test that runs on stable. `deny.toml` for licence, advisory and banned-crate checks.
+- **Scripts.** `scripts/validate-platform.sh` produces a validation report for a platform. `scripts/ui-alive.sh` checks the workstation starts.
+- **CI.** Platform validation on Linux, macOS and Windows, minimum Rust version, `cargo-deny`, fuzz smoke test, soak smoke test. Release workflow builds draft archives with checksums.
+
+### Changed
+- Default memory budget for channel buffers is 512 MB (was 1,024 MB). The benchmark harness now uses the same default instead of no limit.
+- A budget too small to give every channel its minimum buffer is an error when the mission loads.
+- The recording reader returns an error on a file that makes the MCAP library panic.
+- The workstation no longer links the `webbrowser` crate.
+
+### Fixed
+- **Duplicate frames hid upstream loss.** `seq_lost` subtracted every late frame from the gap count, so a duplicated frame cancelled a lost one. Late frames are now matched against the sequence numbers actually missing.
+
+- A mission file with `store.capacity` below 64 and `store.retention_s` set no longer panics the loader.
+- Windows: a datagram larger than the receive buffer is counted as oversize instead of as a socket error.
+
+### Breaking
+- **Default ports are now UDP 48620 and TCP 48621** (were 47000 and 47001). Windows Remote Management listens on TCP 47001, so on Windows the daemon could not bind it and the launcher talked to WinRM instead. The launcher now waits for a Downrange HELLO, not just an open port.
+- Stream protocol 3. Health has new fields; protocol 2 clients are refused with a message naming both versions.
+- Recordings carry `recording_format = 1`. Older recordings still read.
+
+## 0.1.0-dev.1 (developer preview, never tagged)
+
+Tested on Linux x86-64 only. See docs/08-evaluation-guide.md for the support matrix.
+
+### Added
+- **Live analysis.** The estimator, apogee predictor and innovation monitor run inside `downranged` on live telemetry, on their own thread behind a bounded queue. Results are streamed to clients and recomputed identically on replay.
+- **Client stream protocol 2.** New message kinds for estimated series (3) and for predictions, monitor events and phase transitions (4). `HELLO` describes the analysis module, its components and its assumptions.
+- **Workstation.** Estimate overlay with 2-sigma band, predicted apogee, monitor event markers, an analysis panel with evidence and candidate explanations, a separate list for computed series.
+- **Mission file.** `[analysis]` section; `rate_hz` per packet; `store.retention_s` and `store.memory_budget_mb`; `link.time_wrap_bits`, `link.clock_reset_s`; `link.framing = "raw"` with `raw_id_offset` and per-field `time` for systems that already send their own packets.
+- **Vehicle clock handling.** Counter wrap, clock reset (new epoch, no daemon restart) and drift reporting.
+- **Recorder.** Explicit FAILED state, unsynced frames counted as lost on failure, automatic resume in a new segment file.
+- **`downranged export`.** CSV per packet, plus estimates, predictions, transitions and events.
+- **Scripts.** `scripts/demo.sh`, `scripts/airgap-test.sh`, `scripts/ui-smoke.sh`.
+- **Examples.** A legacy vehicle that sends its own UDP structs; a Python client using only the standard library.
+
+### Changed
+- Channel buffers allocate on first use and are sized per channel. A 10,000-channel mission no longer costs gigabytes at startup.
+- The client stream is refused on any non-loopback address.
+- JSON numbers round-trip exactly (`serde_json` `float_roundtrip`).
+- `Message::Hello` is boxed; `DecodeCore::handle` takes the receive time; `verify` returns the analysis state. (Rust API.)
+
+### Breaking
+- Protocol 1 clients cannot read a protocol 2 daemon.
+- `downranged run --tcp 0.0.0.0:...` now fails.
+
+## 0.0.1
+
+First vertical slice: UDP in, raw MCAP recording, schema-driven decode, bounded store, TCP stream, egui workstation, replay, and the flight analysis as a command-line tool.

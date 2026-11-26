@@ -1,0 +1,16 @@
+[package]
+name = "downrange-setup"
+description = "Downrange first-run setup: read a CSV, propose a mission file and dashboards, turn text lines into frames"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# Not on crates.io yet. Nothing here has a stable API.
+publish = false
+
+[dependencies]
+downrange-core = { path = "../downrange-core" }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true

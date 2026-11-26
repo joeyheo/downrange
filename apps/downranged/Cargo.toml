@@ -1,0 +1,25 @@
+[package]
+name = "downranged"
+description = "Downrange headless telemetry daemon: receive, record, decode, serve, replay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# Not on crates.io yet. Nothing here has a stable API.
+publish = false
+
+[dependencies]
+downrange-core = { path = "../../crates/downrange-core" }
+downrange-flight = { path = "../../crates/downrange-flight" }
+downrange-setup = { path = "../../crates/downrange-setup" }
+toml = { workspace = true }
+mcap = { version = "0.26", default-features = false }
+socket2 = "0.6"
+ctrlc = "3"
+serde = { workspace = true }
+serde_json.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+downrange-gen = { path = "../downrange-gen" }

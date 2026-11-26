@@ -1,0 +1,81 @@
+# Builds the headless container image and pushes it to GitHub Packages (ghcr.io/<owner>/downrange).
+# It shows up under "Packages" on the repository page.
+#
+#   on a tag v*            -> :<version> and :latest, built from that tag
+#   on a push to main      -> :edge from main. If the version in Cargo.toml has no image yet, this
+#                             commit is also pushed as :<version> and :latest. That is the commit the
+#                             release workflow tags, so the image and the archives match.
+#   by hand (Actions tab)  -> any tag you name
+#
+# The image is smoke-tested before it is pushed: the offline demo must find the injected fault.
+name: package
+on:
+  push:
+    tags: ["v*"]
+    # Pushes to main used to start this too. They no longer do: the account has no Actions
+    # budget, and a merge should not start jobs. A tag or a manual run still works.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build, for example v0.1.0-alpha.1
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      # The Dockerfile comes from the commit that started the workflow.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decide what to build
+        id: plan
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          builds=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            builds="${{ github.event.inputs.tag }}"
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            builds="${GITHUB_REF_NAME}"
+          else
+            builds="main"
+            version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+            if ! docker manifest inspect "$image:$version" >/dev/null 2>&1; then
+              echo "release=$version" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          echo "builds=$builds" >> "$GITHUB_OUTPUT"
+          echo "Will build: $builds"
+      - name: Build, test, push
+        shell: bash
+        run: |
+          image="${{ steps.plan.outputs.image }}"
+          newest=$(git tag -l 'v*' --sort=-v:refname | head -n 1)
+          for ref in ${{ steps.plan.outputs.builds }}; do
+            rm -rf src && git worktree prune && git worktree add --detach src "$ref"
+            # Sources at the requested ref, Dockerfile from this commit.
+            cp Dockerfile .dockerignore src/
+            if [ "$ref" = "main" ]; then version="edge"; else version="${ref#v}"; fi
+            docker build --build-arg "VERSION=$version" -t "$image:$version" src
+            echo "--- smoke test: offline demo with no network"
+            out=$(docker run --rm --network none "$image:$version")
+            echo "$out" | tail -n 12
+            echo "$out" | grep -q '"events":1,' || { echo "the demo did not report the injected fault"; exit 1; }
+            docker run --rm --network none "$image:$version" downranged --version
+            docker push "$image:$version"
+            release="${{ steps.plan.outputs.release }}"
+            if [ "$ref" = "main" ] && [ -n "$release" ]; then
+              for t in "$release" latest; do docker tag "$image:edge" "$image:$t" && docker push "$image:$t"; done
+            fi
+            if [ "$ref" = "$newest" ] && [ "$ref" != "main" ]; then
+              docker tag "$image:$version" "$image:latest" && docker push "$image:latest"
+            fi
+            git worktree remove --force src
+          done

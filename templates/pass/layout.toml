@@ -1,0 +1,261 @@
+# CubeSat ground pass: station console.
+# A simulated 3U CubeSat at 520 km going over a university ground station on 437.2 MHz. The
+# station's own telemetry comes all the time; the satellite's beacon only while it is locked.
+# One pass every 20 minutes of vehicle time, played 10 times faster than real time, so the
+# mission clocks below run 10 times faster than the wall clock. A real orbit gives a few
+# passes a day.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+# Twelve columns need about 1,100 points. Narrower than that, the page drops columns and reflows.
+min_column_width = 84.0
+
+# Time. T-0 is acquisition of signal (AOS): planned 249.5 s into each run, moved to the
+# moment the receiver first hears the satellite.
+[time]
+t0 = 249.5
+t0_when = "station.link == SEARCHING"
+period_s = 1200.0
+
+# The planned sequence, in seconds from T-0. Each step starts when its condition first holds,
+# or on time if it has none. The timeline shows all of it before it happens.
+[[sequence]]
+name = "Antenna to AOS point"
+at = -240.0
+[[sequence]]
+name = "AOS"
+at = 0.0
+when = "station.link == SEARCHING"
+[[sequence]]
+name = "Lock"
+at = 70.5
+when = "station.link == LOCKED"
+[[sequence]]
+name = "Highest point"
+at = 350.5
+[[sequence]]
+name = "Loss of lock"
+at = 630.5
+when = "station.link == SEARCHING"
+[[sequence]]
+name = "LOS"
+at = 701.0
+duration_s = 30.0
+when = "station.link == NO SIGNAL"
+[[sequence]]
+name = "Pass report"
+at = 731.0
+duration_s = 180.0
+
+# The clock strip under the top bar. Add or remove clocks with "clocks" in the workstation.
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "met"
+label = "FROM AOS"
+[[clock]]
+kind = "next"
+[[clock]]
+kind = "since"
+step = "Lock"
+label = "SINCE LOCK"
+[[clock]]
+kind = "dwell"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Pass"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  title = "Receiver"
+  channel = "station.link"
+  span = [3, 2]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Satellite beacon"
+  channels = ["beacon.battery", "beacon.solar", "beacon.temp_obc", "beacon.temp_batt", "beacon.mode", "beacon.frames"]
+  span = [3, 5]
+  at = [0, 2]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Station"
+  channels = ["station.az", "station.el", "station.range", "station.range_rate", "station.doppler", "station.rssi", "station.snr"]
+  span = [3, 5]
+  at = [0, 7]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 4]
+  at = [0, 12]
+
+  [[page.widget]]
+  kind = "sky"
+  title = "Sky over the station"
+  angles = ["station.az", "station.el"]
+  span = [6, 8]
+  at = [3, 0]
+
+  [[page.widget]]
+  kind = "timeline"
+  title = "Pass"
+  channel = "station.link"
+  x_range = [-250.0, 950.0]
+  span = [6, 3]
+  at = [3, 8]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Received signal"
+  channels = ["station.rssi"]
+  x_range = [-250.0, 950.0]
+  min = -130.0
+  max = -80.0
+  span = [6, 5]
+  at = [3, 11]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Elevation"
+  channels = ["station.el"]
+  x_range = [-250.0, 950.0]
+  min = 0.0
+  max = 90.0
+  span = [3, 4]
+  at = [9, 0]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Range"
+  channels = ["station.range"]
+  x_range = [-250.0, 950.0]
+  min = 0.0
+  max = 3000.0
+  span = [3, 4]
+  at = [9, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Doppler at 437.2 MHz"
+  channels = ["station.doppler"]
+  x_range = [-250.0, 950.0]
+  min = -12000.0
+  max = 12000.0
+  span = [3, 4]
+  at = [9, 8]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Satellite battery"
+  channels = ["beacon.battery"]
+  x_range = [-250.0, 950.0]
+  min = 6.5
+  max = 8.5
+  span = [3, 4]
+  at = [9, 12]
+
+[[page]]
+name = "Trends"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Elevation and azimuth"
+  channels = ["station.el", "station.az"]
+  x_range = [-250.0, 950.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Range rate"
+  channels = ["station.range_rate"]
+  x_range = [-250.0, 950.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Signal to noise"
+  channels = ["station.snr"]
+  x_range = [-250.0, 950.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Solar current"
+  channels = ["beacon.solar"]
+  x_range = [-250.0, 950.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Temperatures"
+  channels = ["beacon.temp_obc", "beacon.temp_batt"]
+  x_range = [-250.0, 950.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Frames received"
+  channels = ["beacon.frames"]
+  x_range = [-250.0, 950.0]
+  values = true
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "station"
+  channels = ["station.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "beacon"
+  channels = ["beacon.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "clock"
+  title = "Clocks"
+  span = [4, 2]
+
+# The procedure panel. A step with `after` or `when` ticks itself; the rest are ticked by hand.
+[[procedure]]
+text = "Pass predicted from a fresh TLE"
+[[procedure]]
+text = "Antenna parked at the AOS azimuth"
+channel = "station.az"
+[[procedure]]
+text = "Satellite above the horizon"
+after = "AOS"
+[[procedure]]
+text = "Receiver locked, beacon decoding"
+channel = "beacon.frames"
+after = "Lock"
+[[procedure]]
+text = "Battery above 7.2 V"
+channel = "beacon.battery"
+[[procedure]]
+text = "Loss of signal. Write the pass report"
+after = "LOS"

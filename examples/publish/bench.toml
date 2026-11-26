@@ -1,0 +1,37 @@
+# Mission file for examples/publish/downrange_publish.py: a simulated thermal bench at 20 Hz.
+# One packet, three fields, in the order the Python script packs them ("<ffB").
+
+downrange_schema = 2
+
+[mission]
+name = "thermal-bench"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[[packet]]
+id = 1
+name = "bench"
+rate_hz = 20
+  [[packet.field]]
+  name = "plate_temp"
+  type = "f32"
+  unit = "degC"
+  limit = { warn_high = 50.0, alarm_high = 60.0 }
+  [[packet.field]]
+  name = "supply"
+  type = "f32"
+  unit = "V"
+  limit = { alarm_low = 11.0, warn_low = 11.5 }
+  [[packet.field]]
+  name = "heater"
+  type = "u8"
+  states = { "0" = "OFF", "1" = "ON" }
+
+[[derived]]
+name = "bench.heating_rate"
+expr = "ema(rate(bench.plate_temp), 1.0)"
+unit = "degC/s"

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:image" content="{{site}}img/template-stand.png">
+<meta name="theme-color" content="#2340b8">
+<link rel="icon" href="{{root}}assets/mark.svg" type="image/svg+xml">
+<link rel="preload" href="{{root}}assets/fonts/funnel-display-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{{root}}assets/fonts/inter-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{root}}assets/site.css">
+<script src="{{root}}assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="band" role="note">
+  <div class="wrap">
+    <strong>pre-release</strong>
+    <span>v{{version}}. An early preview, not certified for flight.</span>
+    <a href="{{issues}}">Tell us what breaks</a>
+  </div>
+</div>
+<header class="top">
+  <div class="wrap">
+    <a class="mark" href="{{root}}"><img src="{{root}}assets/mark.svg" alt="" width="30" height="30">downrange</a>
+    <button class="menu" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav id="nav" aria-label="Main">
+      <a href="{{root}}use-cases/"{{cur_use}}>Use cases</a>
+      <a href="{{root}}docs/"{{cur_docs}}>Docs</a>
+      <a href="{{repo}}">GitHub</a>
+      <a class="cta" href="{{root}}download/"{{cur_download}}>Download</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+{{body}}
+</main>
+<footer class="foot">
+  <div class="wrap cols">
+    <div>
+      <a class="mark" href="{{root}}"><img src="{{root}}assets/mark.svg" alt="" width="30" height="30">downrange</a>
+      <p>Mission control and telemetry for rockets, satellites, test stands and anything else that sends data. Runs offline, on your own computer.</p>
+      <p>Open source under the GNU AGPL v3. Templates and examples are MIT.</p>
+    </div>
+    <div>
+      <h4>Get it</h4>
+      <ul>
+        <li><a href="{{root}}download/">Download</a></li>
+        <li><a href="{{root}}try/">Try in your browser</a></li>
+        <li><a href="{{releases}}">All releases</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Learn</h4>
+      <ul>
+        <li><a href="{{root}}docs/">Documentation</a></li>
+        <li><a href="{{root}}use-cases/">Use cases</a></li>
+        <li><a href="{{root}}docs/operations-time/">T-0 and clocks</a></li>
+        <li><a href="{{root}}docs/release-notes/">Release notes</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Project</h4>
+      <ul>
+        <li><a href="{{repo}}">Source code</a></li>
+        <li><a href="{{issues}}">Feedback and bugs</a></li>
+        <li><a href="{{root}}docs/contributing/">Contributing</a></li>
+        <li><a href="{{root}}docs/commercial/">Commercial licence</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="statusbar">
+    <div class="wrap">
+      <span class="name">[downrange]</span>
+      <a href="{{root}}docs/">0:docs</a>
+      <a href="{{root}}download/">1:download</a>
+      <a href="{{repo}}">2:source</a>
+      <span id="statusclock" aria-hidden="true"></span>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

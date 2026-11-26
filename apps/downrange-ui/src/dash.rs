@@ -1,0 +1,3429 @@
+//! Dashboard pages: draws the widgets a `Layout` describes.
+//!
+//! Everything is drawn with lines, circles and text through egui's painter. The 3-D views are
+//! projected in `downrange_ui::geo`, in plain code, so there is no GPU scene, no shader and no map
+//! tile server. The only map data is the coastline built into the binary.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::RwLock;
+
+use downrange_core::decimate;
+use downrange_core::ipc::Hello;
+use downrange_core::limits::{self, LimitSpec};
+use downrange_ui::geo::{self, Camera, MapView, V3};
+use downrange_ui::i18n::tr;
+use downrange_ui::layout::{self, Kind, Page, UiSettings, Widget};
+use downrange_ui::link::Model;
+use downrange_ui::mesh::{self, Mesh};
+use downrange_ui::ops;
+use downrange_ui::view::{self, STALE_US};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use egui_plot::{GridMark, HLine, Line, LineStyle, Plot, PlotBounds, PlotPoint, Points, Text, VLine};
+
+static LIGHT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_light(on: bool) {
+    LIGHT.store(on, Relaxed);
+}
+
+pub fn is_light() -> bool {
+    LIGHT.load(Relaxed)
+}
+
+/// Colours for the current theme. Status colours keep their meaning in both themes.
+#[derive(Clone, Copy)]
+pub struct Pal {
+    pub text: Color32,
+    pub dim: Color32,
+    pub good: Color32,
+    pub warn: Color32,
+    pub bad: Color32,
+    pub panel: Color32,
+    pub grid: Color32,
+    pub estimated: Color32,
+    pub track: Color32,
+    pub land: Color32,
+    pub background: Color32,
+    /// Highlights: the selected tab, sliders, flowing pipes. The brand's accent, or `track`.
+    pub accent: Color32,
+}
+
+/// What the layout's `[ui]` table sets, in the form the drawing code reads every frame.
+struct Style {
+    /// Colour overrides in the order of `layout::COLOR_NAMES`.
+    over: [Option<Color32>; 10],
+    accent: Option<Color32>,
+    series: Vec<Color32>,
+    text_scale: f32,
+    line_width: f32,
+    quiet: bool,
+    rounding: f32,
+    gap: f32,
+    titles: bool,
+    hints: bool,
+    min_column: f32,
+    max_column: f32,
+}
+
+static STYLE: RwLock<Style> = RwLock::new(Style {
+    over: [None; 10],
+    accent: None,
+    series: Vec::new(),
+    text_scale: 1.0,
+    line_width: 1.4,
+    quiet: true,
+    rounding: 6.0,
+    gap: 8.0,
+    titles: true,
+    hints: true,
+    min_column: 170.0,
+    max_column: 900.0,
+});
+
+/// Take the look from the layout's settings. Call after loading or changing them.
+pub fn restyle(ui: &UiSettings, brand: &layout::Brand) {
+    let rgb = |h: &String| layout::parse_hex(h).map(|c| Color32::from_rgb(c[0], c[1], c[2]));
+    let mut st = STYLE.write().unwrap();
+    st.accent = brand.accent.as_ref().and_then(rgb);
+    st.over = [None; 10];
+    for (k, name) in layout::COLOR_NAMES.iter().enumerate() {
+        st.over[k] = ui.colors.get(*name).and_then(rgb);
+    }
+    st.series = ui.series.iter().filter_map(rgb).collect();
+    st.text_scale = ui.text_scale;
+    st.line_width = ui.line_width;
+    st.quiet = ui.quiet;
+    st.rounding = ui.rounding;
+    st.gap = ui.gap;
+    st.titles = ui.titles;
+    st.hints = ui.hints;
+    st.min_column = ui.min_column_width;
+    st.max_column = ui.max_column_width;
+}
+
+/// Thickness for plotted data lines, from the layout's settings.
+pub fn line_width() -> f32 {
+    STYLE.read().unwrap().line_width
+}
+
+pub fn pal() -> Pal {
+    let mut p = if is_light() {
+        Pal {
+            text: Color32::from_rgb(30, 32, 36),
+            dim: Color32::from_rgb(120, 124, 130),
+            good: Color32::from_rgb(30, 130, 60),
+            warn: Color32::from_rgb(190, 120, 0),
+            bad: Color32::from_rgb(200, 40, 30),
+            panel: Color32::from_rgb(238, 239, 241),
+            grid: Color32::from_rgb(200, 203, 208),
+            estimated: Color32::from_rgb(60, 60, 60),
+            track: Color32::from_rgb(20, 100, 200),
+            land: Color32::from_rgb(110, 120, 110),
+            background: Color32::from_rgb(246, 247, 249),
+            accent: Color32::from_rgb(20, 100, 200),
+        }
+    } else {
+        Pal {
+            // A cool, low-glare dark: near-black background, panels one step up, hairline borders.
+            // Status colours are the brightest things on the screen, on purpose.
+            text: Color32::from_rgb(222, 227, 233),
+            dim: Color32::from_rgb(122, 133, 146),
+            good: Color32::from_rgb(64, 204, 140),
+            warn: Color32::from_rgb(245, 184, 61),
+            bad: Color32::from_rgb(255, 92, 87),
+            panel: Color32::from_rgb(19, 23, 29),
+            grid: Color32::from_rgb(42, 49, 58),
+            estimated: Color32::from_rgb(235, 238, 242),
+            track: Color32::from_rgb(77, 163, 255),
+            land: Color32::from_rgb(104, 128, 116),
+            background: Color32::from_rgb(11, 13, 17),
+            accent: Color32::from_rgb(77, 163, 255),
+        }
+    };
+    let st = STYLE.read().unwrap();
+    let slots = [
+        &mut p.text,
+        &mut p.dim,
+        &mut p.good,
+        &mut p.warn,
+        &mut p.bad,
+        &mut p.panel,
+        &mut p.grid,
+        &mut p.track,
+        &mut p.land,
+        &mut p.background,
+    ];
+    for (slot, over) in slots.into_iter().zip(st.over) {
+        if let Some(c) = over {
+            *slot = c;
+        }
+    }
+    p.accent = st.accent.unwrap_or(p.track);
+    p
+}
+
+const SERIES: [Color32; 6] = [
+    Color32::from_rgb(100, 170, 255),
+    Color32::from_rgb(240, 150, 70),
+    Color32::from_rgb(140, 200, 120),
+    Color32::from_rgb(200, 130, 220),
+    Color32::from_rgb(230, 200, 90),
+    Color32::from_rgb(110, 200, 200),
+];
+
+/// Colour of the k-th line or state.
+pub fn series_color(k: usize) -> Color32 {
+    let st = STYLE.read().unwrap();
+    if st.series.is_empty() {
+        SERIES[k % SERIES.len()]
+    } else {
+        st.series[k % st.series.len()]
+    }
+}
+
+fn level_color(level: u8) -> Color32 {
+    let p = pal();
+    match level {
+        limits::OK => p.good,
+        limits::WARN => p.warn,
+        _ => p.bad,
+    }
+}
+
+/// View state that must survive between frames.
+#[derive(Default)]
+pub struct DashState {
+    /// One camera per 3-D widget.
+    cameras: HashMap<(usize, usize), Camera>,
+    /// Vehicle time under the pointer in some plot, seconds. Every plot draws a line there.
+    hover: Option<f64>,
+    hover_next: Option<f64>,
+    /// Time range for every plot and timeline, seconds. None: each widget's own.
+    pub range_s: Option<f64>,
+    /// Loaded 3-D models by path. A failed load is kept so the file is not re-read every frame.
+    meshes: HashMap<String, Result<Mesh, String>>,
+    /// Widget being dragged in edit mode: (page key, index).
+    dragging: Option<(usize, usize)>,
+    /// System diagrams by (page key, widget index).
+    systems: HashMap<(usize, usize), crate::sysview::SysView>,
+    /// True while the page being drawn is in edit mode.
+    editing: bool,
+    /// Camera feeds, and the sources drawn this frame so unused feeds can be stopped.
+    pub feeds: Option<crate::camera::Cameras>,
+    cameras_used: Vec<String>,
+    /// Value range each plot has needed this run: (run, low, high). It only grows, so the
+    /// scale does not move while it is read.
+    yrange: HashMap<(usize, usize), (i64, f64, f64)>,
+    /// Map imagery: tiles by (folder, zoom, x, y), loaded once. None: no such tile on disk.
+    tiles: HashMap<(String, u32, u32, u32), Option<egui::TextureHandle>>,
+    tile_meta: HashMap<String, Option<TileMeta>>,
+}
+
+impl DashState {
+    pub fn with_cameras(cameras: crate::camera::Cameras) -> Self {
+        DashState {
+            feeds: Some(cameras),
+            ..Default::default()
+        }
+    }
+
+    /// Call once per frame before drawing any page.
+    pub fn begin_frame(&mut self) {
+        self.hover = self.hover_next.take();
+        if let Some(c) = &mut self.feeds {
+            c.keep_only(&self.cameras_used);
+        }
+        self.cameras_used.clear();
+    }
+
+    /// Forget a loaded model so the file is read again.
+    pub fn reload_model(&mut self, path: &str) {
+        self.meshes.remove(path);
+    }
+}
+
+/// A change to a page asked for in edit mode. The caller owns the layout and applies it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// Put widget `k` at this [column, row].
+    Pin(usize, [usize; 2]),
+    Move {
+        from: usize,
+        to: usize,
+    },
+    Remove(usize),
+    Span(usize, [usize; 2]),
+    Edit(usize),
+    Add,
+    /// A system diagram's component positions changed.
+    Place(usize, std::collections::BTreeMap<String, [f32; 2]>),
+}
+
+/// What the widgets need to read, gathered once per frame.
+pub struct Ctx<'a> {
+    pub m: &'a Model,
+    pub hello: &'a Hello,
+    index: HashMap<&'a str, usize>,
+    levels: HashMap<u16, u8>,
+    /// Newest vehicle time in the stream, microseconds.
+    pub now_us: i64,
+    /// Which connected vehicle this is, from 1.
+    pub number: usize,
+    /// The run's plan and clocks, and whether the console is operating or analysing.
+    pub ops: Option<&'a OpsCtx>,
+    /// The display is held at `now_us`: every widget shows the data as it was then, even
+    /// though newer data keeps arriving and being recorded.
+    pub held: bool,
+}
+
+impl<'a> Ctx<'a> {
+    pub fn new(m: &'a Model, hello: &'a Hello, number: usize) -> Self {
+        Ctx {
+            m,
+            hello,
+            index: hello.channels.iter().enumerate().map(|(i, c)| (c.name.as_str(), i)).collect(),
+            levels: m.alarms_active.iter().map(|a| (a.channel, a.level)).collect(),
+            now_us: m.health.t_vehicle_us as i64,
+            number,
+            ops: None,
+            held: false,
+        }
+    }
+
+    /// Newest sample of channel `i` that is on screen: the newest of all, or when the display
+    /// is held, the newest at or before the moment it was held.
+    fn at(&self, i: usize) -> Option<(i64, f64, u8)> {
+        let ring = self.m.rings.get(i)?;
+        if !self.held {
+            return ring.latest();
+        }
+        let k = ring.lower_bound(self.now_us.saturating_add(1));
+        if k <= ring.first() {
+            return None;
+        }
+        ring.get(k - 1)
+    }
+
+    /// Analysis mode: plots answer the pointer and 3-D views turn. Off while operating.
+    pub fn analyze(&self) -> bool {
+        self.ops.is_some_and(|o| o.analyze)
+    }
+
+    /// The planned sequence and T-0 of the run, if the console has one.
+    pub fn plan(&self) -> Option<&ops::Plan> {
+        self.ops.map(|o| &o.plan).filter(|p| p.has_t0() || !p.steps.is_empty())
+    }
+
+    /// Newest sample of a channel: its time, value and state name, for sequence conditions.
+    pub fn lookup(&self, name: &str) -> Option<(i64, f64, Option<String>)> {
+        let i = self.ch(name)?;
+        let (t, v, _) = self.at(i)?;
+        Some((t, v, self.hello.channels[i].state_name(v).map(str::to_string)))
+    }
+
+    fn ch(&self, name: &str) -> Option<usize> {
+        self.index.get(name).copied()
+    }
+
+    fn latest(&self, name: &str) -> Option<(i64, f64, u8)> {
+        self.ch(name).and_then(|i| self.at(i))
+    }
+
+    /// Newest (time, value, quality) of a channel by name.
+    pub fn sample(&self, name: &str) -> Option<(i64, f64, u8)> {
+        self.latest(name)
+    }
+
+    /// Limit level of a channel by name. OK if it has no limit or is not known.
+    pub fn limit_level(&self, name: &str) -> u8 {
+        self.ch(name).map_or(limits::OK, |i| self.level(i))
+    }
+
+    /// A channel's value as text, its unit, and the colour that says how far to trust it.
+    pub fn reading(&self, name: &str) -> (String, String, Color32) {
+        let s = shown(self, &Widget::new(Kind::Value), name);
+        (s.state.unwrap_or(s.text), s.unit, s.color)
+    }
+
+    /// Newest value of an estimated series by name, if it is fresh.
+    pub fn estimate(&self, series: &str) -> Option<f64> {
+        let i = self.hello.estimated.iter().position(|s| s.name == series)?;
+        let (t, v, _) = self.m.est_rings.get(i)?.latest()?;
+        (self.now_us - t <= STALE_US && v.is_finite()).then_some(v)
+    }
+
+    fn level(&self, i: usize) -> u8 {
+        self.levels.get(&(i as u16)).copied().unwrap_or(limits::OK)
+    }
+
+    /// (time, value) samples of a channel newer than `window_s` seconds, thinned to at most `max` points.
+    fn series(&self, name: &str, window_s: Option<f64>, max: usize) -> Vec<(i64, f64)> {
+        let Some(ring) = self.ch(name).and_then(|i| self.m.rings.get(i)) else {
+            return Vec::new();
+        };
+        let from = match window_s {
+            Some(w) => ring.lower_bound(self.now_us - (w * 1e6) as i64),
+            None => ring.first(),
+        };
+        let n = ring.head().saturating_sub(from) as usize;
+        let step = n.div_ceil(max.max(1)).max(1) as u64;
+        let mut out = Vec::with_capacity(n / step as usize + 2);
+        let mut i = from;
+        while i < ring.head() {
+            if let Some((t, v, _)) = ring.get(i) {
+                if self.held && t > self.now_us {
+                    break;
+                }
+                out.push((t, v));
+            }
+            i += step;
+        }
+        // Always end on the newest sample shown, so the marker is where the vehicle is.
+        if let Some((t, v, _)) = self.ch(name).and_then(|i| self.at(i)) {
+            if out.last().is_none_or(|l| l.0 != t) {
+                out.push((t, v));
+            }
+        }
+        out
+    }
+}
+
+/// Operations state the widgets read: the plan of the run, the console's clocks and its mode.
+/// The caller keeps one per vehicle and updates the plan every frame.
+#[derive(Default)]
+pub struct OpsCtx {
+    pub plan: ops::Plan,
+    pub clocks: Vec<ops::ClockSpec>,
+    /// Analysis mode. Off: everything on screen is fixed and only the data moves.
+    pub analyze: bool,
+    /// The display is held: no new telemetry is being shown.
+    pub paused: bool,
+    /// Vehicle time this run started, for the run clock.
+    pub run_started: Option<i64>,
+    /// When new telemetry last reached the screen, for the data-age clock.
+    pub last_data: Option<std::time::Instant>,
+}
+
+fn mono(size: f32) -> FontId {
+    FontId::monospace(size * STYLE.read().unwrap().text_scale)
+}
+fn prop(size: f32) -> FontId {
+    FontId::proportional(size * STYLE.read().unwrap().text_scale)
+}
+
+/// The vehicle a widget names: by number from 1, or by mission name.
+fn pick<'a, 'b>(cxs: &'b [Ctx<'a>], name: &str) -> Option<&'b Ctx<'a>> {
+    match name.trim().parse::<usize>() {
+        Ok(n) => cxs.iter().find(|c| c.number == n),
+        Err(_) => cxs.iter().find(|c| c.hello.mission.eq_ignore_ascii_case(name.trim())),
+    }
+}
+
+/// Draw one page. Scrolls vertically if the widgets need more room than the window has.
+///
+/// `cx` is the vehicle the page belongs to. `cxs` is every connected vehicle, for widgets that
+/// name another one. `page_key` must differ between pages and between windows.
+/// Returns the changes asked for in edit mode.
+pub fn page(ui: &mut egui::Ui, cxs: &[Ctx<'_>], cx: &Ctx<'_>, page: &Page, page_key: usize, edit: bool, state: &mut DashState) -> Vec<Action> {
+    let (gap, min_column, max_column) = {
+        let st = STYLE.read().unwrap();
+        (st.gap, st.min_column, st.max_column)
+    };
+    let mut actions = Vec::new();
+    state.editing = edit;
+    // Operating, the page fills the window exactly and never scrolls: every widget stays where
+    // the operator expects it. Editing or analysing, rows keep their set height and the page
+    // scrolls if it is taller than the window.
+    let locked = !edit && !cx.analyze();
+    let avail_h = ui.available_height();
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .scroll_source(if locked {
+            egui::scroll_area::ScrollSource::NONE
+        } else {
+            egui::scroll_area::ScrollSource::ALL
+        })
+        .scroll_bar_visibility(if locked {
+            egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+        } else {
+            egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+        })
+        .show(ui, |ui| {
+            let width = ui.available_width().max(1.0);
+            // Responsive: a narrow window gets fewer columns, a very wide one stops stretching.
+            let columns = page.fit_columns(width, gap, min_column);
+            let (cells, rows) = page.place_in(columns);
+            let fill = ((avail_h - gap * rows.saturating_sub(1) as f32) / rows.max(1) as f32).max(8.0);
+            let row_h = if edit {
+                page.row_height
+            } else if locked {
+                fill
+            } else {
+                fill.max(page.row_height)
+            };
+            let cell_w = ((width - gap * (columns as f32 - 1.0)) / columns as f32).clamp(1.0, max_column);
+            let used = cell_w * columns as f32 + gap * (columns as f32 - 1.0);
+            let left = ((width - used) / 2.0).max(0.0);
+            let total_h = rows as f32 * row_h + gap * rows.saturating_sub(1) as f32;
+            let (area, _) = ui.allocate_exact_size(Vec2::new(width, total_h.max(1.0)), Sense::hover());
+            let mut rects = Vec::with_capacity(cells.len());
+            for (k, (w, c)) in page.widgets.iter().zip(&cells).enumerate() {
+                let min = Pos2::new(
+                    area.min.x + left + c.col as f32 * (cell_w + gap),
+                    area.min.y + c.row as f32 * (row_h + gap),
+                );
+                let size = Vec2::new(
+                    c.cols as f32 * cell_w + gap * (c.cols as f32 - 1.0),
+                    c.rows as f32 * row_h + gap * (c.rows as f32 - 1.0),
+                );
+                let rect = Rect::from_min_size(min, size);
+                rects.push(rect);
+                if !ui.is_rect_visible(rect) {
+                    continue;
+                }
+                match w.vehicle.as_deref().map(|v| (v, pick(cxs, v))) {
+                    None => widget(ui, cx, w, rect, (page_key, k), state),
+                    Some((_, Some(other))) => widget(ui, other, w, rect, (page_key, k), state),
+                    Some((name, None)) => {
+                        let p = pal();
+                        ui.painter().rect_filled(rect, STYLE.read().unwrap().rounding, p.panel);
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            format!("vehicle '{name}' is not connected"),
+                            prop(12.0),
+                            p.warn,
+                        );
+                    }
+                }
+                if edit {
+                    edit_bar(ui, w, k, columns, rect, page_key, state, &mut actions);
+                }
+                if let Some(v) = state.systems.get_mut(&(page_key, k)).filter(|v| v.places_changed) {
+                    v.places_changed = false;
+                    actions.push(Action::Place(k, crate::sysview::places_of(v)));
+                }
+            }
+            if edit {
+                // Drop: the widget under the pointer when the drag ends takes the dragged one's place.
+                if let Some((key, from)) = state.dragging {
+                    if key == page_key {
+                        // Free placement: the widget goes to the grid cell under the pointer, wherever
+                        // that is, and the others flow around it. The outline shows where it will land.
+                        let pointer = ui.input(|i| i.pointer.interact_pos());
+                        let target = pointer.filter(|p| area.expand(40.0).contains(*p)).and_then(|p| {
+                            let span = page.widgets.get(from)?.span;
+                            let cols = span[0].clamp(1, columns);
+                            let col = (((p.x - area.min.x - left) / (cell_w + gap)).floor().max(0.0) as usize).min(columns - cols);
+                            let row = ((p.y - area.min.y) / (row_h + gap)).floor().max(0.0) as usize;
+                            let min = Pos2::new(area.min.x + left + col as f32 * (cell_w + gap), area.min.y + row as f32 * (row_h + gap));
+                            let size = Vec2::new(
+                                cols as f32 * cell_w + (cols as f32 - 1.0) * gap,
+                                span[1] as f32 * row_h + (span[1] as f32 - 1.0) * gap,
+                            );
+                            Some(([col, row], Rect::from_min_size(min, size)))
+                        });
+                        if let Some((_, outline)) = target {
+                            ui.painter()
+                                .rect_stroke(outline, 6.0, Stroke::new(2.0, pal().track), egui::StrokeKind::Inside);
+                        }
+                        if ui.input(|i| i.pointer.any_released()) {
+                            state.dragging = None;
+                            // Only when all the page's columns are showing: in a narrowed window
+                            // positions are not kept, so there is nothing to pin to.
+                            if let (Some((at, _)), true) = (target, columns == page.columns.clamp(1, 12)) {
+                                actions.push(Action::Pin(from, at));
+                            }
+                        }
+                    }
+                }
+                if ui.button(tr("add widget")).clicked() {
+                    actions.push(Action::Add);
+                }
+            }
+        });
+    actions
+}
+
+/// The strip of edit controls over a widget: drag handle, move, resize, edit, delete.
+#[allow(clippy::too_many_arguments)]
+fn edit_bar(ui: &mut egui::Ui, w: &Widget, k: usize, columns: usize, rect: Rect, page_key: usize, state: &mut DashState, actions: &mut Vec<Action>) {
+    let p = pal();
+    ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.0, p.dim), egui::StrokeKind::Inside);
+    let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 24.0));
+    ui.painter().rect_filled(bar, 6.0, p.grid);
+    // Whatever is left of the buttons is the drag handle.
+    let handle = Rect::from_min_max(bar.min, Pos2::new((bar.max.x - 190.0).max(bar.min.x + 20.0), bar.max.y));
+    let resp = ui.interact(handle, ui.scope_id().with(("drag", page_key, k)), Sense::drag());
+    if resp.drag_started() {
+        state.dragging = Some((page_key, k));
+    }
+    if resp.hovered() || state.dragging == Some((page_key, k)) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    ui.painter().with_clip_rect(handle).text(
+        handle.left_center() + Vec2::new(6.0, 0.0),
+        Align2::LEFT_CENTER,
+        format!("{}  {:?}", k + 1, w.kind).to_lowercase(),
+        FontId::proportional(11.0),
+        p.text,
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(bar.shrink2(Vec2::new(4.0, 2.0)))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    child.spacing_mut().item_spacing.x = 2.0;
+    let [cols, rows] = w.span;
+    if child.small_button("x").on_hover_text("Delete this widget").clicked() {
+        actions.push(Action::Remove(k));
+    }
+    if child.small_button(tr("edit")).on_hover_text("Change what this widget shows").clicked() {
+        actions.push(Action::Edit(k));
+    }
+    if child.small_button("h+").on_hover_text("Taller").clicked() && rows < 12 {
+        actions.push(Action::Span(k, [cols, rows + 1]));
+    }
+    if child.small_button("h-").on_hover_text("Shorter").clicked() && rows > 1 {
+        actions.push(Action::Span(k, [cols, rows - 1]));
+    }
+    if child.small_button("w+").on_hover_text("Wider").clicked() && cols < columns {
+        actions.push(Action::Span(k, [cols + 1, rows]));
+    }
+    if child.small_button("w-").on_hover_text("Narrower").clicked() && cols > 1 {
+        actions.push(Action::Span(k, [cols - 1, rows]));
+    }
+    if child.small_button(">").on_hover_text("Move later").clicked() {
+        actions.push(Action::Move { from: k, to: k + 1 });
+    }
+    if child.small_button("<").on_hover_text("Move earlier").clicked() && k > 0 {
+        actions.push(Action::Move { from: k, to: k - 1 });
+    }
+}
+
+fn default_title(w: &Widget) -> String {
+    match w.kind {
+        Kind::Value | Kind::Gauge | Kind::Light | Kind::Stat | Kind::Bar | Kind::Timeline => w.channel.clone().unwrap_or_default(),
+        Kind::Table | Kind::Plot => w.channels.join(", "),
+        Kind::Alarms => tr("Limits").into(),
+        Kind::Attitude => tr("Attitude").into(),
+        Kind::Map => tr("Ground track").into(),
+        Kind::Trajectory => tr("Trajectory").into(),
+        Kind::Globe => tr("Orbit").into(),
+        Kind::Camera => "Camera".into(),
+        Kind::Schematic | Kind::System => String::new(),
+        Kind::Text => String::new(),
+        Kind::Clock => String::new(),
+        Kind::Horizon => tr("Attitude").into(),
+        Kind::Sky => "Sky".into(),
+    }
+}
+
+fn widget(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, rect: Rect, key: (usize, usize), state: &mut DashState) {
+    let p = pal();
+    let (rounding, titles, hints) = {
+        let st = STYLE.read().unwrap();
+        (st.rounding, st.titles, st.hints)
+    };
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, rounding, p.panel);
+    painter.rect_stroke(rect, rounding, Stroke::new(1.0, p.grid), egui::StrokeKind::Inside);
+    let title = w.title.clone().unwrap_or_else(|| default_title(w));
+    // Small widgets give up their padding before they give up their content.
+    let mut body = rect.shrink(if rect.width() < 120.0 || rect.height() < 70.0 { 3.0 } else { 8.0 });
+    if titles && !title.is_empty() && w.kind != Kind::Text && body.height() > 44.0 {
+        // Small capitals in the dim colour: a label, not content.
+        painter.text(body.min, Align2::LEFT_TOP, title.to_uppercase(), prop(10.5), p.dim);
+        body.min.y += 18.0 * STYLE.read().unwrap().text_scale;
+    }
+    if body.width() < 8.0 || body.height() < 8.0 {
+        return;
+    }
+    match w.kind {
+        Kind::Value => value(&painter, cx, w, body),
+        Kind::Gauge => gauge(&painter, cx, w, body),
+        Kind::Light => light(&painter, cx, w, body),
+        Kind::Table => table(&painter, cx, w, body),
+        Kind::Alarms => alarms(&painter, cx, body),
+        Kind::Text => {
+            painter.text(
+                body.left_center(),
+                Align2::LEFT_CENTER,
+                w.text.as_deref().unwrap_or(""),
+                prop(18.0),
+                p.text,
+            );
+        }
+        Kind::Plot => plot(ui, cx, w, body, key, state),
+        Kind::Camera => camera(ui, w, body, state),
+        Kind::Schematic => schematic(&painter, cx, w, body),
+        Kind::System => {
+            let path = w.system.clone().unwrap_or_default();
+            let edit = state.editing;
+            let view = state
+                .systems
+                .entry(key)
+                .or_insert_with(|| crate::sysview::SysView::load(&path, w.place.clone()));
+            // In edit mode the widget's own bar sits on top: leave it room.
+            let area = if edit {
+                Rect::from_min_max(body.min + Vec2::new(0.0, 22.0), body.max)
+            } else {
+                body
+            };
+            crate::sysview::draw(ui, cx, area, edit, key, view);
+        }
+        Kind::Stat => stat(&painter, cx, w, body),
+        Kind::Bar => bar(&painter, cx, w, body),
+        Kind::Timeline => timeline(&painter, cx, w, body, if cx.analyze() { state.range_s } else { None }),
+        Kind::Map => map(ui, &painter, cx, w, body, state),
+        Kind::Clock => clocks(&painter, cx, w, body),
+        Kind::Horizon => horizon(&painter, cx, w, body),
+        Kind::Sky => sky(&painter, cx, w, body),
+        Kind::Attitude | Kind::Trajectory | Kind::Globe => {
+            // Fixed while operating. Analysing, drag turns the view and scroll zooms.
+            let id = ui.scope_id().with(("cam", key.0, key.1));
+            let resp = ui.interact(body, id, if cx.analyze() { Sense::drag() } else { Sense::hover() });
+            let cam = state.cameras.entry(key).or_insert_with(|| match w.kind {
+                Kind::Globe => Camera::new(-40.0, 25.0, 2.7),
+                Kind::Trajectory => Camera::new(-35.0, 22.0, 3.2),
+                _ => Camera::new(-30.0, 18.0, 4.2),
+            });
+            if resp.dragged() {
+                let d = resp.drag_delta();
+                cam.orbit(d.x as f64, d.y as f64);
+            }
+            if resp.hovered() && cx.analyze() {
+                let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+                if scroll != 0.0 {
+                    cam.zoom((1.0 - scroll as f64 * 0.002).clamp(0.8, 1.25), 1.6, 40.0);
+                }
+            }
+            let cam = *cam;
+            match w.kind {
+                Kind::Attitude => {
+                    let mesh = w.model.as_deref().filter(|m| is_model_file(m)).map(|path| {
+                        state
+                            .meshes
+                            .entry(path.to_string())
+                            .or_insert_with(|| mesh::load(std::path::Path::new(path)))
+                            .clone()
+                    });
+                    attitude(&painter, cx, w, body, cam, mesh)
+                }
+                Kind::Trajectory => trajectory(&painter, cx, w, body, cam),
+                _ => globe(&painter, cx, w, body, cam),
+            }
+            if hints && cx.analyze() && body.width() > 220.0 {
+                painter.text(body.right_top(), Align2::RIGHT_TOP, tr("drag to turn, scroll to zoom"), prop(10.0), p.dim);
+            }
+        }
+    }
+}
+
+/// What to show for one channel: text, unit, colour, and whether there is data at all.
+struct Shown {
+    text: String,
+    unit: String,
+    color: Color32,
+    value: Option<f64>,
+    state: Option<String>,
+    limit: Option<LimitSpec>,
+}
+
+fn shown(cx: &Ctx<'_>, w: &Widget, name: &str) -> Shown {
+    let p = pal();
+    let Some(i) = cx.ch(name) else {
+        return Shown {
+            text: "no such channel".into(),
+            unit: String::new(),
+            color: p.bad,
+            value: None,
+            state: None,
+            limit: None,
+        };
+    };
+    let info = &cx.hello.channels[i];
+    let Some((t, v, q)) = cx.at(i) else {
+        return Shown {
+            text: "no data".into(),
+            unit: info.unit.clone(),
+            color: p.dim,
+            value: None,
+            state: None,
+            limit: info.limit,
+        };
+    };
+    // Display unit: only if the conversion is known. Otherwise the channel's own unit, unchanged.
+    let (shown_v, unit) = match w
+        .unit
+        .as_deref()
+        .and_then(|to| layout::convert(v, &info.unit, to).map(|c| (c, to.to_string())))
+    {
+        Some(x) => x,
+        None => (v, info.unit.clone()),
+    };
+    let level = cx.level(i);
+    let color = match view::value_level(v, q, cx.now_us - t) {
+        view::Level::Bad => p.bad,
+        view::Level::Dim => p.dim,
+        // In range and quiet: plain text. Colour is kept for what needs attention.
+        _ if info.limit.is_some() && level == 0 && STYLE.read().unwrap().quiet => p.text,
+        _ if info.limit.is_some() => level_color(level),
+        view::Level::Warn => p.warn,
+        _ => p.text,
+    };
+    Shown {
+        text: match w.decimals {
+            Some(d) => format!("{shown_v:.*}", d.min(9) as usize),
+            None => view::format_value(shown_v).trim().to_string(),
+        },
+        unit,
+        color,
+        value: Some(v),
+        state: info.state_name(v).map(str::to_string),
+        limit: info.limit,
+    }
+}
+
+fn value(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+    let p = pal();
+    let s = shown(cx, w, w.channel.as_deref().unwrap_or(""));
+    // As large as the box allows, by height and by the width the text needs.
+    let longest = s.state.as_ref().map_or(s.text.len(), |n| n.len()).max(3) as f32;
+    let big = (r.height() * 0.62).min(r.width() / (longest * 0.62)).clamp(16.0, 110.0) / STYLE.read().unwrap().text_scale.max(1.0);
+    match &s.state {
+        Some(name) => {
+            painter.text(r.center(), Align2::CENTER_CENTER, name, prop(big * 0.9), s.color);
+            painter.text(r.center_bottom(), Align2::CENTER_BOTTOM, &s.text, mono(11.0), p.dim);
+        }
+        None => {
+            painter.text(r.center(), Align2::CENTER_CENTER, &s.text, mono(big), s.color);
+            painter.text(r.center_bottom(), Align2::CENTER_BOTTOM, &s.unit, prop(12.0), p.dim);
+        }
+    }
+}
+
+fn light(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+    let p = pal();
+    let s = shown(cx, w, w.channel.as_deref().unwrap_or(""));
+    let color = match (s.value, s.limit) {
+        (None, _) => p.dim,
+        // A lamp is the one place "good" is shown in colour: that is what a lamp is for.
+        (Some(_), Some(_)) if s.color == p.text => p.good,
+        (Some(_), Some(_)) => s.color,
+        (Some(v), None) => {
+            if v != 0.0 && v.is_finite() {
+                p.good
+            } else {
+                p.grid
+            }
+        }
+    };
+    let radius = (r.height().min(r.width()) * 0.28).max(6.0);
+    let c = Pos2::new(r.center().x, r.center().y - 6.0);
+    painter.circle_filled(c, radius, color);
+    painter.circle_stroke(c, radius, Stroke::new(1.0, p.dim));
+    let label = s.state.unwrap_or(format!("{} {}", s.text, s.unit));
+    painter.text(r.center_bottom(), Align2::CENTER_BOTTOM, label.trim(), mono(11.0), p.dim);
+}
+
+fn arc(painter: &egui::Painter, c: Pos2, radius: f32, a0: f32, a1: f32, stroke: Stroke) {
+    let n = (((a1 - a0).abs() / 0.08).ceil() as usize).max(2);
+    let pts: Vec<Pos2> = (0..=n)
+        .map(|k| {
+            let a = a0 + (a1 - a0) * k as f32 / n as f32;
+            Pos2::new(c.x + radius * a.cos(), c.y - radius * a.sin())
+        })
+        .collect();
+    painter.add(egui::Shape::line(pts, stroke));
+}
+
+fn gauge(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+    let p = pal();
+    let s = shown(cx, w, w.channel.as_deref().unwrap_or(""));
+    // Dial range: given, or from the limit bands with a margin, or around the value.
+    let bands: Vec<f64> = s
+        .limit
+        .iter()
+        .flat_map(|l| [l.alarm_low, l.warn_low, l.warn_high, l.alarm_high])
+        .flatten()
+        .collect();
+    let (mut lo, mut hi) = match (bands.iter().copied().reduce(f64::min), bands.iter().copied().reduce(f64::max)) {
+        (Some(a), Some(b)) if b > a => {
+            // Limits on one side only: leave more room on the open side, where the value normally sits.
+            let l = s.limit.unwrap_or_default();
+            let low_only = l.warn_high.is_none() && l.alarm_high.is_none();
+            let high_only = l.warn_low.is_none() && l.alarm_low.is_none();
+            (
+                a - (b - a) * if high_only { 1.5 } else { 0.25 },
+                b + (b - a) * if low_only { 1.5 } else { 0.25 },
+            )
+        }
+        (Some(a), _) => (a - a.abs().max(1.0) * 0.5, a + a.abs().max(1.0) * 0.5),
+        _ => match s.value.filter(|v| v.is_finite()) {
+            Some(v) => (v - v.abs().max(1.0), v + v.abs().max(1.0)),
+            None => (0.0, 1.0),
+        },
+    };
+    // Keep the needle on the dial when a one-sided limit leaves the value outside the guessed range.
+    if let Some(v) = s.value.filter(|v| v.is_finite()) {
+        if w.min.is_none() && v < lo {
+            lo = v - (hi - v) * 0.1;
+        }
+        if w.max.is_none() && v > hi {
+            hi = v + (v - lo) * 0.1;
+        }
+    }
+    let lo = w.min.unwrap_or(lo);
+    let hi = w.max.unwrap_or(hi).max(lo + 1e-12);
+    let radius = (r.width() * 0.5).min(r.height() * 0.62).max(12.0) - 6.0;
+    let c = Pos2::new(r.center().x, r.min.y + radius + 6.0);
+    // 240 degree sweep, from lower left to lower right.
+    let (start, sweep) = (210f32.to_radians(), -240f32.to_radians());
+    let angle = |v: f64| start + sweep * (((v - lo) / (hi - lo)).clamp(0.0, 1.0) as f32);
+    let band = |a: f64, b: f64, color: Color32| {
+        if b > a {
+            arc(painter, c, radius, angle(a), angle(b), Stroke::new(5.0, color));
+        }
+    };
+    band(lo, hi, p.grid);
+    if let Some(l) = s.limit {
+        let (al, wl) = (l.alarm_low.unwrap_or(f64::NEG_INFINITY), l.warn_low.unwrap_or(f64::NEG_INFINITY));
+        let (wh, ah) = (l.warn_high.unwrap_or(f64::INFINITY), l.alarm_high.unwrap_or(f64::INFINITY));
+        band(wl.max(al).max(lo), wh.min(ah).min(hi), p.good.gamma_multiply(0.7));
+        band(al.max(lo), wl.min(hi), p.warn);
+        band(wh.max(lo), ah.min(hi), p.warn);
+        band(lo, al.min(hi), p.bad);
+        band(ah.max(lo), hi, p.bad);
+    }
+    if let Some(v) = s.value.filter(|v| v.is_finite()) {
+        let a = angle(v);
+        let tip = Pos2::new(c.x + (radius - 2.0) * a.cos(), c.y - (radius - 2.0) * a.sin());
+        painter.line_segment([c, tip], Stroke::new(2.0, s.color));
+        painter.circle_filled(c, 3.0, s.color);
+    }
+    let size = (radius * 0.34).clamp(11.0, 22.0);
+    let readout = if s.unit.is_empty() {
+        s.text.clone()
+    } else {
+        format!("{} {}", s.text, s.unit)
+    };
+    painter.text(Pos2::new(c.x, c.y + radius * 0.45), Align2::CENTER_CENTER, readout, mono(size), s.color);
+    let end = |a: f32| Pos2::new(c.x + (radius + 2.0) * a.cos(), c.y - (radius + 2.0) * a.sin() + 6.0);
+    painter.text(end(start), Align2::CENTER_TOP, view::format_value(lo).trim(), mono(9.0), p.dim);
+    painter.text(end(start + sweep), Align2::CENTER_TOP, view::format_value(hi).trim(), mono(9.0), p.dim);
+}
+
+fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+    let p = pal();
+    let names: Vec<String> = w
+        .channels
+        .iter()
+        .flat_map(|pat| {
+            let found = layout::expand(pat, cx.hello.channels.iter().map(|c| c.name.as_str()));
+            if found.is_empty() {
+                vec![pat.clone()]
+            } else {
+                found
+            }
+        })
+        .collect();
+    // Rows are as tall as the text needs, then grow to use the box: a table with room to
+    // spare gets larger text, not a blank lower half. Never more than twice the base size.
+    let ts = STYLE.read().unwrap().text_scale;
+    let base = 16.0 * ts;
+    let fit_base = ((r.height() / base).floor() as usize).max(1);
+    // Width one row needs at the base size: the longest name, a value and a unit. A monospace
+    // character is about 0.61 of the font size, 7.3 points at 12.
+    let longest = names
+        .iter()
+        .map(|n| n.split_once('.').map_or(n.len(), |(_, f)| f.len()))
+        .max()
+        .unwrap_or(8) as f32;
+    let need = (longest + 16.0) * 7.3 * ts;
+    // The part of a column left for text once the range bar, if any, has its share.
+    let text_part = |w: f32| if w > 240.0 { w - (w * 0.22).clamp(52.0, 120.0) } else { w };
+    // Two columns of rows when there are more channels than fit in one, and both columns
+    // have room for their text. With large text the second column waits for a wider box.
+    let cols = if names.len() > fit_base && text_part(r.width() / 2.0) >= need {
+        2
+    } else {
+        1
+    };
+    let per_col = names.len().div_ceil(cols).max(1);
+    let grow = (r.height() / (per_col as f32 * base)).clamp(1.0, 2.0);
+    let col_w = r.width() / cols as f32;
+    let grow = grow.min((text_part(col_w) / need).max(1.0));
+    // When width stops the text growing, spread the rows to use the height that is left.
+    let row_h = (r.height() / per_col as f32).clamp(base * grow, base * grow * 1.6);
+    let fit = ((r.height() / row_h).floor() as usize).max(1);
+    let (name_size, unit_size, unit_w) = (12.0 * grow, 11.0 * grow, 48.0 * grow * ts);
+    for (k, name) in names.iter().enumerate().take(fit * cols) {
+        let (col, row) = (k / fit, k % fit);
+        let x0 = r.min.x + col as f32 * col_w;
+        let y = r.min.y + row as f32 * row_h;
+        // Four significant figures: enough to act on, and the digits that only flicker are gone.
+        let first = shown(cx, &Widget::new(Kind::Value), name);
+        let mut plain = Widget::new(Kind::Value);
+        plain.decimals = w.decimals.or(first.value.map(|v| match v.abs() {
+            a if a >= 1000.0 => 0,
+            a if a >= 100.0 => 1,
+            a if a >= 10.0 => 2,
+            _ => 3,
+        }));
+        let s = shown(cx, &plain, name);
+        let short = name.split_once('.').map_or(name.as_str(), |(_, f)| f);
+        // The name never runs under the value: in a box too narrow for both, it is cut short.
+        let text_len = match &s.state {
+            Some(st) => st.chars().count(),
+            None => s.text.chars().count(),
+        } as f32;
+        let bar_space = if col_w > 240.0 { (col_w * 0.22).clamp(52.0, 120.0) } else { 0.0 };
+        let value_left = x0 + col_w - bar_space - unit_w - 6.0 - text_len * 7.3 * grow * ts - 6.0;
+        let name_clip = Rect::from_min_max(Pos2::new(x0, y), Pos2::new(value_left.max(x0 + 8.0), y + row_h));
+        painter
+            .with_clip_rect(name_clip.intersect(painter.clip_rect()))
+            .text(Pos2::new(x0, y), Align2::LEFT_TOP, short, mono(name_size), p.dim);
+        // Where the value sits against its limits, at a glance: a track, the normal band, the
+        // warning bands, and a marker. Only for channels that have limits, and only with room.
+        let bar_w = if col_w > 240.0 { (col_w * 0.22).clamp(52.0, 120.0) } else { 0.0 };
+        if let (true, Some(l), Some(v)) = (bar_w > 0.0, s.limit, s.value) {
+            let edges = [l.alarm_low, l.warn_low, l.warn_high, l.alarm_high];
+            let lo = edges.iter().flatten().fold(f64::MAX, |a, b| a.min(*b));
+            let hi = edges.iter().flatten().fold(f64::MIN, |a, b| a.max(*b));
+            // One-sided limits: the scale starts at zero, or at the value if it is below zero.
+            let (lo, hi) = if l.alarm_low.or(l.warn_low).is_none() {
+                (v.min(0.0).min(lo), hi)
+            } else if l.alarm_high.or(l.warn_high).is_none() {
+                (lo, v.max(hi))
+            } else {
+                (lo, hi)
+            };
+            let span = (hi - lo).abs().max(1e-9);
+            let (a, b) = (lo - 0.12 * span, hi + 0.12 * span);
+            let bar = Rect::from_min_size(Pos2::new(x0 + col_w - bar_w, y + row_h * 0.3), Vec2::new(bar_w - 4.0, row_h * 0.4));
+            let at = |q: f64| bar.min.x + (((q - a) / (b - a)).clamp(0.0, 1.0) as f32) * bar.width();
+            painter.rect_filled(bar, 2.0, p.grid);
+            let band = |from: f64, to: f64, c: Color32| {
+                if to > from {
+                    painter.rect_filled(Rect::from_min_max(Pos2::new(at(from), bar.min.y), Pos2::new(at(to), bar.max.y)), 0.0, c);
+                }
+            };
+            band(a, l.alarm_low.unwrap_or(a), p.bad.gamma_multiply(0.45));
+            band(
+                l.alarm_low.unwrap_or(a),
+                l.warn_low.unwrap_or(l.alarm_low.unwrap_or(a)),
+                p.warn.gamma_multiply(0.45),
+            );
+            band(
+                l.warn_high.unwrap_or(l.alarm_high.unwrap_or(b)),
+                l.alarm_high.unwrap_or(b),
+                p.warn.gamma_multiply(0.45),
+            );
+            band(l.alarm_high.unwrap_or(b), b, p.bad.gamma_multiply(0.45));
+            let x = at(v);
+            painter.line_segment(
+                [Pos2::new(x, bar.min.y - 2.0), Pos2::new(x, bar.max.y + 2.0)],
+                Stroke::new(2.5, if s.color == p.text { p.text } else { s.color }),
+            );
+        }
+        let col_w = col_w - bar_w;
+        let text = match &s.state {
+            Some(st) => st.clone(),
+            None => s.text.clone(),
+        };
+        painter.text(Pos2::new(x0 + col_w - unit_w - 6.0, y), Align2::RIGHT_TOP, text, mono(name_size), s.color);
+        painter.text(Pos2::new(x0 + col_w - unit_w, y), Align2::LEFT_TOP, &s.unit, mono(unit_size), p.dim);
+    }
+    if names.len() > fit * cols {
+        painter.text(
+            r.right_bottom(),
+            Align2::RIGHT_BOTTOM,
+            format!("+{} more", names.len() - fit * cols),
+            prop(10.0),
+            p.dim,
+        );
+    }
+}
+
+fn alarms(painter: &egui::Painter, cx: &Ctx<'_>, r: Rect) {
+    let p = pal();
+    let name = |ch: u16| cx.hello.channels.get(ch as usize).map_or("?", |c| c.name.as_str());
+    let unit = |ch: u16| cx.hello.channels.get(ch as usize).map_or("", |c| c.unit.as_str());
+    let mut y = r.min.y;
+    let limited = cx.hello.channels.iter().filter(|c| c.limit.is_some()).count();
+    if limited == 0 {
+        painter.text(r.min, Align2::LEFT_TOP, "This mission sets no limits.", prop(12.0), p.dim);
+        return;
+    }
+    if cx.m.alarms_active.is_empty() {
+        painter.text(
+            Pos2::new(r.min.x, y),
+            Align2::LEFT_TOP,
+            format!("All {limited} limited channels in range"),
+            prop(13.0),
+            p.good,
+        );
+        y += 20.0;
+        // With nothing wrong, the useful question is what is nearest to going wrong.
+        let mut near: Vec<(f64, String)> = Vec::new();
+        for c in cx.hello.channels.iter() {
+            let (Some(l), Some((_, v, _))) = (c.limit, cx.at(c.id as usize)) else {
+                continue;
+            };
+            if !v.is_finite() {
+                continue;
+            }
+            let edges = [
+                (l.warn_low, "warn below"),
+                (l.alarm_low, "alarm below"),
+                (l.warn_high, "warn above"),
+                (l.alarm_high, "alarm above"),
+            ];
+            let nearest = edges
+                .iter()
+                .filter_map(|(e, what)| e.map(|e| ((e - v).abs() / e.abs().max(1e-9), e, *what)))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((frac, edge, what)) = nearest {
+                near.push((
+                    frac,
+                    format!(
+                        "{:<14} {:>3.0}% to {what} {}",
+                        c.name.split_once('.').map_or(c.name.as_str(), |x| x.1),
+                        frac * 100.0,
+                        view::format_value(edge).trim().trim_end_matches('0').trim_end_matches('.')
+                    ),
+                ));
+            }
+        }
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if !near.is_empty() && y + 30.0 < r.max.y {
+            painter.text(Pos2::new(r.min.x, y), Align2::LEFT_TOP, "nearest to a limit", prop(10.5), p.dim);
+            y += 14.0;
+            for (frac, line) in near.iter() {
+                if y + 15.0 > r.max.y {
+                    break;
+                }
+                painter.text(
+                    Pos2::new(r.min.x, y),
+                    Align2::LEFT_TOP,
+                    line,
+                    mono(11.5),
+                    if *frac < 0.1 { p.warn } else { p.text },
+                );
+                y += 15.0;
+            }
+        }
+    }
+    for a in &cx.m.alarms_active {
+        if y + 16.0 > r.max.y {
+            break;
+        }
+        let live = cx.at(a.channel as usize).map_or(a.value, |l| l.1);
+        let text = format!(
+            "{:<5} {:<20} {} {}  since T+{:.2} s",
+            limits::level_name(a.level).to_uppercase(),
+            name(a.channel),
+            view::format_value(live).trim(),
+            unit(a.channel),
+            a.since_t_us as f64 * 1e-6
+        );
+        painter.text(Pos2::new(r.min.x, y), Align2::LEFT_TOP, text, mono(12.0), level_color(a.level));
+        y += 16.0;
+    }
+    y += 6.0;
+    painter.line_segment([Pos2::new(r.min.x, y), Pos2::new(r.max.x, y)], Stroke::new(1.0, p.grid));
+    y += 4.0;
+    // Newest change first.
+    for rec in cx.m.alarm_log.iter().rev() {
+        if y + 14.0 > r.max.y {
+            break;
+        }
+        let text = format!(
+            "T+{:>8.2}  {:<20} {} -> {}  at {} {}",
+            rec.t_us as f64 * 1e-6,
+            name(rec.channel),
+            limits::level_name(rec.from),
+            limits::level_name(rec.to),
+            view::format_value(rec.value).trim(),
+            unit(rec.channel)
+        );
+        painter.text(
+            Pos2::new(r.min.x, y),
+            Align2::LEFT_TOP,
+            text,
+            mono(11.0),
+            level_color(rec.to).gamma_multiply(0.85),
+        );
+        y += 14.0;
+    }
+}
+
+/// Where a time axis starts and ends, and what it counts from. Worked out once per frame
+/// from the data and the plan, never from the pointer: the axis does not move under the
+/// operator's hand.
+#[derive(Clone, Copy)]
+struct TimeAxis {
+    /// Ends of the axis, vehicle microseconds.
+    x0: i64,
+    x1: i64,
+    /// T-0, when the console has one: the axis then reads T- and T+ seconds.
+    origin: Option<i64>,
+    /// Length, seconds.
+    span: f64,
+    /// Which run of a repeating plan this is.
+    run: i64,
+}
+
+impl TimeAxis {
+    fn for_widget(cx: &Ctx<'_>, w: &Widget, window_override: Option<f64>, first_us: Option<i64>) -> TimeAxis {
+        let now = cx.now_us;
+        let plan = cx.plan();
+        let origin = plan.and_then(|p| p.t0_us(now));
+        let run = plan.map_or(0, |p| p.cycle_of(now));
+        if let (Some([a, b]), Some(o)) = (w.x_range, origin) {
+            if b > a && window_override.is_none() {
+                return TimeAxis {
+                    x0: o + (a * 1e6) as i64,
+                    x1: o + (b * 1e6) as i64,
+                    origin,
+                    span: b - a,
+                    run,
+                };
+            }
+        }
+        let window = window_override.or(w.window_s).unwrap_or(60.0).max(0.5);
+        let wus = (window * 1e6) as i64;
+        // Where this run's data begins: the plan's first step, else the oldest sample shown.
+        let start = plan
+            .and_then(|p| Some(p.t0_us(now)? + (p.steps.first().map_or(0.0, |s| s.at.min(0.0)) * 1e6) as i64))
+            .filter(|s| *s <= now)
+            .or(first_us)
+            .unwrap_or(now - wus);
+        // Fill from the left, then move on, as a strip chart does. The data never starts
+        // squashed against the right-hand edge of an empty plot.
+        let (x0, x1) = if now - start <= wus { (start, start + wus) } else { (now - wus, now) };
+        TimeAxis {
+            x0,
+            x1,
+            origin,
+            span: window,
+            run,
+        }
+    }
+
+    /// Plot x of a vehicle time: seconds from T-0, or vehicle seconds.
+    fn x(&self, t_us: i64) -> f64 {
+        (t_us - self.origin.unwrap_or(0)) as f64 * 1e-6
+    }
+
+    fn tick(&self, x: f64) -> String {
+        match self.origin {
+            Some(_) => ops::fmt_axis(x, self.span),
+            None if self.span > 1200.0 => format!("{:.0} min", x / 60.0),
+            None => format!("{x:.0} s"),
+        }
+    }
+}
+
+/// Grid lines at round steps, each one labelled: at least 56 points apart on a time axis and
+/// 19 on a value axis, so a plot of ordinary height has five to ten values up its side.
+fn round_marks(input: egui_plot::GridInput, time: bool) -> Vec<GridMark> {
+    let (lo, hi) = input.bounds;
+    let span = (hi - lo).abs().max(1e-12);
+    // The spacer is told the data size of 8 points.
+    let per_point = input.base_step_size / 8.0;
+    let (min_px, most) = if time { (56.0, 8.0) } else { (19.0, 10.0) };
+    let want = (per_point * min_px).max(span / most);
+    let major = if time {
+        [
+            0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0, 21600.0, 43200.0,
+            86400.0,
+        ]
+        .into_iter()
+        .find(|s| *s >= want)
+        .unwrap_or(86400.0)
+    } else {
+        let mag = 10f64.powf(want.log10().floor());
+        [1.0, 2.0, 2.5, 5.0, 10.0]
+            .into_iter()
+            .map(|k| k * mag)
+            .find(|s| *s >= want)
+            .unwrap_or(10.0 * mag)
+    };
+    // Only the labelled lines: a finer grid behind a small plot is clutter.
+    let mut out = Vec::new();
+    let mut k = (lo / major).ceil() as i64;
+    while (k as f64) * major <= hi + major * 1e-9 && out.len() < 200 {
+        let v = k as f64 * major;
+        out.push(GridMark {
+            value: if v.abs() < major * 1e-9 { 0.0 } else { v },
+            step_size: major,
+        });
+        k += 1;
+    }
+    out
+}
+
+/// A reading for a plot label: as many digits as a glance needs. 2269, 76.8, 0.452.
+fn plot_num(v: f64) -> String {
+    let a = v.abs();
+    if !v.is_finite() {
+        "--".into()
+    } else if a >= 1000.0 {
+        format!("{v:.0}")
+    } else if a >= 100.0 {
+        format!("{v:.1}")
+    } else if a >= 1.0 {
+        format!("{v:.2}")
+    } else {
+        short_num(v)
+    }
+}
+
+/// What a plot label says for a channel: its state name, or its value and unit.
+fn plot_reading(cx: &Ctx<'_>, w: &Widget, name: &str) -> String {
+    let s = shown(cx, w, name);
+    match (s.state, s.value) {
+        (Some(st), _) => st,
+        (None, Some(v)) if w.unit.is_none() => format!("{} {}", plot_num(v), s.unit),
+        _ => format!("{} {}", s.text.trim(), s.unit),
+    }
+}
+
+/// A number without trailing zeros: 1800, 0.45, 2.5e-5.
+fn short_num(v: f64) -> String {
+    if v != 0.0 && (v.abs() < 1e-3 || v.abs() >= 1e7) {
+        return format!("{v:.2e}");
+    }
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".into()
+    } else {
+        s.to_string()
+    }
+}
+
+/// A round step for about `n` divisions of `span`.
+fn nice_step(span: f64, n: f64) -> f64 {
+    let raw = (span / n).abs().max(1e-12);
+    let mag = 10f64.powf(raw.log10().floor());
+    let f = raw / mag;
+    mag * if f < 1.5 {
+        1.0
+    } else if f < 3.5 {
+        2.0
+    } else if f < 7.5 {
+        5.0
+    } else {
+        10.0
+    }
+}
+
+/// The value range a plot shows: fixed if the layout says so, otherwise what the data and
+/// the limits have needed so far this run, rounded out to whole steps. It only ever grows
+/// within a run, so the scale stays put while it is read.
+#[allow(clippy::too_many_arguments)]
+fn y_range(
+    cx: &Ctx<'_>,
+    w: &Widget,
+    names: &[String],
+    axis: &TimeAxis,
+    key: (usize, usize),
+    state: &mut DashState,
+    tf: &dyn Fn(f64) -> f64,
+) -> (f64, f64) {
+    if let (Some(a), Some(b)) = (w.min, w.max) {
+        if b > a {
+            return (tf(a), tf(b));
+        }
+    }
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for name in names {
+        let Some(i) = cx.ch(name) else { continue };
+        let Some(ring) = cx.m.rings.get(i) else { continue };
+        let from = ring.lower_bound(axis.x0);
+        let to = ring.lower_bound(cx.now_us.min(axis.x1).saturating_add(1));
+        let n = to.saturating_sub(from);
+        let step = (n / 4000).max(1);
+        let mut k = from;
+        while k < to {
+            if let Some((_, v, _)) = ring.get(k) {
+                let v = tf(v);
+                if v.is_finite() {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+            }
+            k += step;
+        }
+        // One channel: its limit lines belong on the scale too.
+        if names.len() == 1 {
+            if let Some(l) = cx.hello.channels[i].limit {
+                for v in [l.alarm_low, l.warn_low, l.warn_high, l.alarm_high].into_iter().flatten() {
+                    lo = lo.min(tf(v));
+                    hi = hi.max(tf(v));
+                }
+            }
+        }
+    }
+    if let Some(a) = w.min {
+        lo = tf(a);
+    }
+    if let Some(b) = w.max {
+        hi = tf(b);
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        return (0.0, 1.0);
+    }
+    if hi - lo < 1e-9 {
+        let pad = lo.abs().max(1.0) * 0.1;
+        lo -= pad;
+        hi += pad;
+    }
+    let step = nice_step(hi - lo, 5.0);
+    let (lo, hi) = (
+        if w.min.is_some() { lo } else { (lo / step).floor() * step },
+        if w.max.is_some() { hi } else { (hi / step).ceil() * step },
+    );
+    let e = state.yrange.entry(key).or_insert((axis.run, lo, hi));
+    if e.0 != axis.run {
+        *e = (axis.run, lo, hi);
+    } else {
+        e.1 = e.1.min(lo);
+        e.2 = e.2.max(hi);
+    }
+    (e.1, e.2)
+}
+
+/// Channels against time. While operating nothing here moves except the data: the axes are
+/// worked out from the plan and the data, every axis is labelled with what it measures, and
+/// the plot ignores the pointer. In analysis mode the shared time cursor comes back.
+fn plot(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize), state: &mut DashState) {
+    let p = pal();
+    let names: Vec<String> = w
+        .channels
+        .iter()
+        .flat_map(|pat| layout::expand(pat, cx.hello.channels.iter().map(|c| c.name.as_str())))
+        .collect();
+    let analyze = cx.analyze();
+    let first_us = names
+        .iter()
+        .filter_map(|n| cx.ch(n))
+        .filter_map(|i| cx.m.rings.get(i))
+        .filter_map(|ring| ring.get(ring.first()).map(|x| x.0))
+        .min();
+    let axis = TimeAxis::for_widget(cx, w, if analyze { state.range_s } else { None }, first_us);
+    let (t0, t1) = (axis.x0, axis.x1);
+    let columns = (r.width() as usize).max(16);
+    let hover = if analyze { state.hover } else { None };
+    let units: Vec<String> = names.iter().filter_map(|n| cx.ch(n)).map(|i| cx.hello.channels[i].unit.clone()).collect();
+    let unit = units.first().cloned().unwrap_or_default();
+    let mixed = units.iter().any(|u| *u != unit);
+    // A column of names and newest values beside the plot, as on a launch console.
+    let mut r = r;
+    if w.values && r.width() > 330.0 {
+        let col = Rect::from_min_size(r.min, Vec2::new((r.width() * 0.30).clamp(120.0, 220.0), r.height()));
+        r.min.x = col.max.x + 6.0;
+        let painter = ui.painter().with_clip_rect(col);
+        let row = (15.0 * STYLE.read().unwrap().text_scale).max(11.0);
+        let prefix = names
+            .first()
+            .and_then(|n| n.split_once('.'))
+            .map(|x| format!("{}.", x.0))
+            .filter(|pre| names.len() > 1 && names.iter().all(|n| n.starts_with(pre.as_str())));
+        for (k, name) in names.iter().enumerate() {
+            let y = col.min.y + k as f32 * row * 2.0;
+            if y + row * 2.0 > col.max.y {
+                break;
+            }
+            let s = shown(cx, w, name);
+            let short = prefix.as_deref().and_then(|pre| name.strip_prefix(pre)).unwrap_or(name);
+            painter.circle_filled(Pos2::new(col.min.x + 4.0, y + row / 2.0), 3.5, series_color(k));
+            painter.text(Pos2::new(col.min.x + 12.0, y), Align2::LEFT_TOP, short, prop(11.0), p.dim);
+            let value = s.state.clone().unwrap_or_else(|| format!("{} {}", s.text.trim(), s.unit));
+            painter.text(Pos2::new(col.max.x, y + row), Align2::RIGHT_TOP, value.trim(), mono(13.0), s.color);
+        }
+    }
+    let small = r.width() < 200.0 || r.height() < 80.0;
+    // A strip along the top for the unit and, with several channels, their names and values.
+    let head = Rect::from_min_size(
+        r.min,
+        Vec2::new(r.width(), if small { 0.0 } else { 20.0 * STYLE.read().unwrap().text_scale }),
+    );
+    r.min.y = head.max.y;
+    let logy = w.log;
+    let tf = move |v: f64| if logy { v.max(1e-15).log10() } else { v };
+    let (lo, hi) = y_range(cx, w, &names, &axis, key, state, &tf);
+    let tall = r.height() >= 150.0;
+    let y_title = if small {
+        String::new()
+    } else if mixed {
+        units.join(", ")
+    } else {
+        unit.clone()
+    };
+    let plan = cx.plan();
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+    let mut plot = Plot::new(("dash-plot", key.0, key.1))
+        .height(r.height())
+        .width(r.width())
+        .allow_drag(false)
+        .allow_zoom(false)
+        .allow_scroll(false)
+        .allow_boxed_zoom(false)
+        .allow_double_click_reset(false)
+        .allow_axis_zoom_drag(false)
+        .show_x(false)
+        .show_y(false)
+        .show_axes([!small, !small])
+        .x_grid_spacer(|g| round_marks(g, true))
+        .y_grid_spacer(move |g| {
+            if logy {
+                egui_plot::log_grid_spacer(10)(g)
+            } else {
+                round_marks(g, false)
+            }
+        });
+    // Tick labels closer together than egui_plot's default, so a narrow plot still has a few.
+    // No axis titles: the ticks read T-15, T+0, and the unit sits above the value axis. The
+    // value axis is as wide as its numbers and no wider.
+    let x_hint = egui_plot::AxisHints::new_x()
+        .formatter(move |m: GridMark, _| axis.tick(m.value))
+        .label_spacing(46.0..=56.0);
+    let y_hint = egui_plot::AxisHints::new_y()
+        .min_thickness(26.0)
+        .label_spacing(15.0..=18.0)
+        .formatter(move |m: GridMark, _| {
+            if !logy {
+                short_num(m.value)
+            } else if (m.value - m.value.round()).abs() < 1e-6 {
+                format!("1e{:.0}", m.value)
+            } else {
+                String::new()
+            }
+        });
+    plot = plot.custom_x_axes(vec![x_hint]).custom_y_axes(vec![y_hint]);
+    let roomy = r.width() >= 460.0;
+    let shown_plot = plot.show(&mut child, |pui| {
+        pui.set_plot_bounds(PlotBounds::from_min_max([axis.x(t0), lo], [axis.x(t1), hi]));
+        let (xa, xb) = (axis.x(t0), axis.x(t1));
+        // The plan's steps, so a change in a trace can be read against what was happening.
+        // Named along the bottom where there is room, never one name over another.
+        if let (Some(pl), false) = (plan, small) {
+            let px_per_s = r.width() as f64 / (xb - xa).max(1e-9);
+            let mut free_from = f64::MIN;
+            for (i, st) in pl.steps.iter().enumerate() {
+                let Some(t) = pl.actual_start_us(i).or_else(|| pl.planned_start_us(i, cx.now_us)) else {
+                    continue;
+                };
+                if t < t0 || t > t1 {
+                    continue;
+                }
+                let x = axis.x(t);
+                pui.vline(
+                    VLine::new("", x)
+                        .color(p.grid.gamma_multiply(1.6))
+                        .style(LineStyle::dotted_loose())
+                        .width(1.0),
+                );
+                let px = (x - xa) * px_per_s;
+                let need = st.name.chars().count() as f64 * 6.0 + 10.0;
+                if tall && roomy && px >= free_from && px + need < r.width() as f64 {
+                    free_from = px + need;
+                    pui.text(
+                        Text::new("", PlotPoint::new(x, lo), egui::RichText::new(format!(" {}", st.name)).size(10.0))
+                            .anchor(Align2::LEFT_BOTTOM)
+                            .color(p.dim),
+                    );
+                }
+            }
+        }
+        for (k, name) in names.iter().enumerate() {
+            let Some(i) = cx.ch(name) else { continue };
+            let Some(ring) = cx.m.rings.get(i) else { continue };
+            let d = decimate::minmax(ring, t0, t1.min(cx.now_us), columns, i64::MAX);
+            let shift = axis.origin.unwrap_or(0) as f64 * 1e-6;
+            for seg in d.segments {
+                let pts: Vec<[f64; 2]> = seg.into_iter().map(|q| [q[0] - shift, tf(q[1])]).collect();
+                pui.line(Line::new(name.clone(), pts).color(series_color(k)).width(line_width()));
+            }
+            // Where the trace is now: a dot, and its value beside it when there is no column.
+            if let Some((t, v, _)) = cx.at(i).filter(|l| l.0 >= t0 && l.0 <= t1) {
+                pui.points(Points::new("", vec![[axis.x(t), tf(v)]]).radius(3.5).color(series_color(k)));
+                if !w.values && names.len() == 1 && !small {
+                    let text = plot_reading(cx, w, name);
+                    let right = axis.x(t) > xa + (xb - xa) * 0.8;
+                    pui.text(
+                        Text::new(
+                            "",
+                            PlotPoint::new(axis.x(t), tf(v)),
+                            egui::RichText::new(format!(" {} ", text.trim())).size(12.0).strong(),
+                        )
+                        .anchor(if right { Align2::RIGHT_BOTTOM } else { Align2::LEFT_BOTTOM })
+                        .color(series_color(k)),
+                    );
+                }
+            }
+            // Limit lines with their values written on them, when the plot is about one channel.
+            if names.len() == 1 {
+                if let Some(l) = cx.hello.channels[i].limit {
+                    for (v, c, word) in [
+                        (l.alarm_low, p.bad, "alarm"),
+                        (l.warn_low, p.warn, "warn"),
+                        (l.warn_high, p.warn, "warn"),
+                        (l.alarm_high, p.bad, "alarm"),
+                    ] {
+                        if let Some(v) = v {
+                            pui.hline(HLine::new("", tf(v)).color(c).style(LineStyle::dashed_loose()).width(1.0));
+                            if tall {
+                                pui.text(
+                                    Text::new(
+                                        "",
+                                        PlotPoint::new(xb, tf(v)),
+                                        egui::RichText::new(format!("{word} {} {unit} ", short_num(v))).size(10.0),
+                                    )
+                                    .anchor(Align2::RIGHT_BOTTOM)
+                                    .color(c),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            for rec in cx.m.alarm_log.iter().filter(|a| a.channel as usize == i && a.t_us >= t0 && a.t_us <= t1) {
+                pui.vline(VLine::new("", axis.x(rec.t_us)).color(level_color(rec.to)).width(1.0));
+            }
+        }
+        for e in cx.m.events.iter().filter(|e| e.t_detect_us >= t0 && e.t_detect_us <= t1) {
+            pui.vline(
+                VLine::new("", axis.x(e.t_detect_us))
+                    .color(p.estimated)
+                    .style(LineStyle::dotted_dense())
+                    .width(1.0),
+            );
+        }
+        if let Some(t) = hover {
+            pui.vline(VLine::new("", t).color(p.dim).width(1.0));
+        }
+        if analyze && pui.response().hovered() {
+            pui.pointer_coordinate().map(|c| c.x)
+        } else {
+            None
+        }
+    });
+    // The unit, over the value axis.
+    if !small {
+        let painter = ui.painter().with_clip_rect(head);
+        painter.text(head.left_top(), Align2::LEFT_TOP, &y_title, prop(10.5), p.dim);
+    }
+    // Series names and their newest values along the top, when there is no column for them.
+    if !small && names.len() > 1 && !w.values {
+        let painter = ui.painter().with_clip_rect(head);
+        let mut x = head.min.x + 40.0;
+        for (k, name) in names.iter().enumerate() {
+            let short = name.split_once('.').map_or(name.as_str(), |(_, f)| f);
+            let value = plot_reading(cx, w, name);
+            let placed = painter.text(Pos2::new(x, head.min.y), Align2::LEFT_TOP, short, prop(10.5), series_color(k));
+            let placed = painter.text(
+                Pos2::new(placed.max.x + 4.0, head.min.y),
+                Align2::LEFT_TOP,
+                value.trim(),
+                mono(10.5),
+                p.text,
+            );
+            x = placed.max.x + 14.0;
+        }
+    }
+    if let Some(t) = shown_plot.inner {
+        state.hover_next = Some(t);
+    }
+}
+
+/// A large value over a sparkline of the recent past.
+fn stat(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+    let p = pal();
+    let name = w.channel.as_deref().unwrap_or("");
+    let s = shown(cx, w, name);
+    let big = (r.height() * 0.30).clamp(14.0, 40.0);
+    let text = s.state.clone().unwrap_or_else(|| s.text.clone());
+    painter.text(r.left_top(), Align2::LEFT_TOP, &text, mono(big), s.color);
+    if s.state.is_none() {
+        painter.text(r.right_top() + Vec2::new(0.0, 4.0), Align2::RIGHT_TOP, &s.unit, prop(12.0), p.dim);
+    }
+    let area = Rect::from_min_max(Pos2::new(r.min.x, r.min.y + big * 1.25 + 4.0), r.max);
+    if area.height() < 12.0 {
+        return;
+    }
+    let pts = cx.series(name, Some(w.window_s.unwrap_or(60.0)), (area.width() as usize).max(8));
+    if pts.len() < 2 {
+        return;
+    }
+    let (lo, hi) = pts
+        .iter()
+        .filter(|q| q.1.is_finite())
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |a, q| (a.0.min(q.1), a.1.max(q.1)));
+    if !(hi - lo).is_finite() {
+        return;
+    }
+    let span = (hi - lo).max(1e-12);
+    let (t0, t1) = (pts[0].0 as f64, pts[pts.len() - 1].0 as f64);
+    let line: Vec<Pos2> = pts
+        .iter()
+        .filter(|q| q.1.is_finite())
+        .map(|q| {
+            Pos2::new(
+                area.min.x + ((q.0 as f64 - t0) / (t1 - t0).max(1.0)) as f32 * area.width(),
+                area.max.y - ((q.1 - lo) / span) as f32 * area.height(),
+            )
+        })
+        .collect();
+    painter.add(egui::Shape::line(line, Stroke::new(line_width(), s.color)));
+}
+
+/// The range a bar or dial covers: given, or from the limit bands, or around the value.
+fn range_of(w: &Widget, limit: Option<LimitSpec>, value: Option<f64>) -> (f64, f64) {
+    let bands: Vec<f64> = limit
+        .iter()
+        .flat_map(|l| [l.alarm_low, l.warn_low, l.warn_high, l.alarm_high])
+        .flatten()
+        .collect();
+    let (lo, hi) = match (bands.iter().copied().reduce(f64::min), bands.iter().copied().reduce(f64::max)) {
+        (Some(a), Some(b)) if b > a => (a - (b - a) * 0.5, b + (b - a) * 0.5),
+        (Some(a), _) => (a - a.abs().max(1.0), a + a.abs().max(1.0)),
+        _ => {
+            let v = value.unwrap_or(0.0);
+            (v.min(0.0), if v > 0.0 { v * 1.5 } else { 1.0 })
+        }
+    };
+    let (lo, hi) = (w.min.unwrap_or(lo), w.max.unwrap_or(hi));
+    if hi > lo && (hi - lo).is_finite() {
+        (lo, hi)
+    } else {
+        (lo, lo + 1.0)
+    }
+}
+
+/// A horizontal bar against the channel's range, with the limit bands marked.
+fn bar(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+    let p = pal();
+    let s = shown(cx, w, w.channel.as_deref().unwrap_or(""));
+    let (lo, hi) = range_of(w, s.limit, s.value);
+    let x = |v: f64| r.min.x + (((v - lo) / (hi - lo)).clamp(0.0, 1.0) as f32) * r.width();
+    let h = (r.height() * 0.32).clamp(6.0, 26.0);
+    let track = Rect::from_min_size(Pos2::new(r.min.x, r.center().y - h / 2.0), Vec2::new(r.width(), h));
+    painter.rect_filled(track, 3.0, p.grid);
+    if let Some(v) = s.value.filter(|v| v.is_finite()) {
+        painter.rect_filled(Rect::from_min_max(track.min, Pos2::new(x(v), track.max.y)), 3.0, s.color);
+    }
+    if let Some(l) = s.limit {
+        for (v, c) in [(l.alarm_low, p.bad), (l.warn_low, p.warn), (l.warn_high, p.warn), (l.alarm_high, p.bad)] {
+            if let Some(v) = v.filter(|v| *v >= lo && *v <= hi) {
+                painter.line_segment(
+                    [Pos2::new(x(v), track.min.y - 4.0), Pos2::new(x(v), track.max.y + 4.0)],
+                    Stroke::new(2.0, c),
+                );
+            }
+        }
+    }
+    let text = s.state.clone().unwrap_or_else(|| format!("{} {}", s.text, s.unit));
+    painter.text(
+        Pos2::new(r.min.x, track.min.y - 6.0),
+        Align2::LEFT_BOTTOM,
+        text.trim(),
+        mono(14.0),
+        s.color,
+    );
+    painter.text(
+        track.left_bottom() + Vec2::new(0.0, 5.0),
+        Align2::LEFT_TOP,
+        view::format_value(lo).trim(),
+        mono(10.0),
+        p.dim,
+    );
+    painter.text(
+        track.right_bottom() + Vec2::new(0.0, 5.0),
+        Align2::RIGHT_TOP,
+        view::format_value(hi).trim(),
+        mono(10.0),
+        p.dim,
+    );
+}
+
+/// The planned sequence on a fixed time axis, with a line at now moving across it, so the
+/// whole run can be read before it happens: what comes next, when, and what has slipped.
+/// With a state channel, what really happened is drawn underneath on the same axis.
+fn timeline(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, range_s: Option<f64>) {
+    let p = pal();
+    let ts = STYLE.read().unwrap().text_scale;
+    let now = cx.now_us;
+    let plan = cx.plan().filter(|pl| !pl.steps.is_empty() && pl.t0_us(now).is_some());
+    let chan = w.channel.as_deref().and_then(|n| cx.ch(n));
+    if plan.is_none() && chan.is_none() {
+        painter.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            "no sequence planned and no state channel",
+            prop(12.0),
+            p.dim,
+        );
+        return;
+    }
+    // The axis: the whole plan, fixed. Without a plan, the state channel as a strip chart.
+    let (x0, x1, origin) = match plan {
+        Some(pl) => {
+            let t0 = pl.t0_us(now).unwrap_or(now);
+            let (a, b) = match w.x_range {
+                Some([a, b]) if b > a => (a, b),
+                _ => {
+                    let first = pl.steps[0].at;
+                    let last = (0..pl.steps.len())
+                        .map(|i| {
+                            let s = &pl.steps[i];
+                            s.at + s.duration_s.unwrap_or_else(|| pl.steps.get(i + 1).map_or(10.0, |n| n.at - s.at))
+                        })
+                        .fold(f64::MIN, f64::max);
+                    let pad = ((last - first) * 0.03).max(1.0);
+                    (first - pad, last + pad)
+                }
+            };
+            (t0 + (a * 1e6) as i64, t0 + (b * 1e6) as i64, Some(t0))
+        }
+        None => {
+            let i = chan.unwrap_or(0);
+            let first = cx.m.rings.get(i).and_then(|ring| ring.get(ring.first()).map(|x| x.0));
+            let axis = TimeAxis::for_widget(cx, w, range_s, first);
+            (axis.x0, axis.x1, None)
+        }
+    };
+    let span_us = (x1 - x0).max(1);
+    let header_h = 20.0 * ts;
+    let axis_h = 16.0 * ts;
+    let lanes = Rect::from_min_max(Pos2::new(r.min.x, r.min.y + header_h), Pos2::new(r.max.x, r.max.y - axis_h));
+    if lanes.height() < 10.0 {
+        return;
+    }
+    let xpos = |t: i64| lanes.min.x + (((t - x0) as f64 / span_us as f64).clamp(0.0, 1.0) as f32) * lanes.width();
+    let (plan_lane, state_lane) = match (plan.is_some(), chan.is_some()) {
+        (true, true) => {
+            let split = lanes.min.y + lanes.height() * 0.74;
+            (
+                Some(Rect::from_min_max(lanes.min, Pos2::new(lanes.max.x, split - 2.0))),
+                Some(Rect::from_min_max(Pos2::new(lanes.min.x, split + 2.0), lanes.max)),
+            )
+        }
+        (true, false) => (Some(lanes), None),
+        _ => (None, Some(lanes)),
+    };
+    // What really happened: one block per run of equal values of the state channel.
+    if let (Some(lane), Some(i)) = (state_lane, chan) {
+        let info = &cx.hello.channels[i];
+        if let Some(ring) = cx.m.rings.get(i) {
+            let mut runs: Vec<(i64, f64)> = Vec::new();
+            let mut k = ring.lower_bound(x0);
+            while k < ring.head() && runs.len() < 2000 {
+                if let Some((t, v, _)) = ring.get(k) {
+                    if t > x1 || t > now {
+                        break;
+                    }
+                    if runs.last().is_none_or(|l| l.1 != v) {
+                        runs.push((t, v));
+                    }
+                }
+                k += 1;
+            }
+            for (n, (t, v)) in runs.iter().enumerate() {
+                let end = runs.get(n + 1).map_or(now.min(x1), |next| next.0);
+                let block = Rect::from_min_max(Pos2::new(xpos(*t), lane.min.y), Pos2::new(xpos(end).max(xpos(*t) + 1.0), lane.max.y));
+                let colour = match info.states.iter().position(|s| s.0 as f64 == *v) {
+                    Some(idx) => series_color(idx),
+                    None => p.grid,
+                };
+                painter.rect_filled(block, 2.0, colour.gamma_multiply(0.7));
+                let label = info
+                    .state_name(*v)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| view::format_value(*v).trim().to_string());
+                if block.width() > label.len() as f32 * 6.5 * ts + 6.0 && lane.height() > 12.0 {
+                    painter.text(block.center(), Align2::CENTER_CENTER, label, prop(10.0), Color32::BLACK);
+                }
+            }
+        }
+    }
+    // The plan: every step from the start. Names and planned times above, in as many rows as
+    // they need not to overlap; a bar for each step below, outlined until the step starts and
+    // filled once it has.
+    if let (Some(lane), Some(pl)) = (plan_lane, plan) {
+        let row_h = 13.0 * ts;
+        let rows = (((lane.height() - 10.0) / row_h).floor() as usize).clamp(0, 3);
+        let bar = Rect::from_min_max(Pos2::new(lane.min.x, lane.min.y + rows as f32 * row_h + 2.0), lane.max);
+        let mut free = vec![f32::MIN; rows];
+        let span_s = (x1 - x0) as f64 / 1e6;
+        for (i, st) in pl.steps.iter().enumerate() {
+            let (Some(ps), Some(pe)) = (pl.planned_start_us(i, now), pl.planned_end_us(i, now)) else {
+                continue;
+            };
+            let status = pl.status(i);
+            let colour = if st.hold { p.warn } else { series_color(i) };
+            let block = Rect::from_min_max(Pos2::new(xpos(ps), bar.min.y), Pos2::new(xpos(pe).max(xpos(ps) + 2.0), bar.max.y));
+            let fill = match status {
+                ops::StepStatus::Ahead => colour.gamma_multiply(0.18),
+                ops::StepStatus::Active => colour.gamma_multiply(0.95),
+                ops::StepStatus::Done => colour.gamma_multiply(0.5),
+            };
+            painter.rect_filled(block, 2.0, fill);
+            painter.rect_stroke(
+                block,
+                2.0,
+                Stroke::new(if status == ops::StepStatus::Active { 2.0 } else { 1.0 }, colour),
+                egui::StrokeKind::Inside,
+            );
+            // Name and planned time, in the first row with room at this x.
+            let name = if st.hold { format!("HOLD {}", st.name) } else { st.name.clone() };
+            let text = format!("{name} {}", ops::fmt_axis(st.at, span_s));
+            let ink = match status {
+                ops::StepStatus::Ahead => p.text,
+                ops::StepStatus::Active => colour,
+                ops::StepStatus::Done => p.dim,
+            };
+            // Where the label can start: at its step, or pulled left at the right edge. If every
+            // row is taken there, it goes in the row that frees up first, joined to its step.
+            let x = block.min.x;
+            let width = text.chars().count() as f32 * 6.3 * ts + 8.0;
+            let start = x.min(r.max.x - width).max(r.min.x);
+            let row = (0..rows)
+                .find(|&k| free[k] <= start)
+                .or_else(|| (0..rows).min_by(|a, b| free[*a].total_cmp(&free[*b])));
+            if let Some(row) = row {
+                let tx = start.max(free[row]);
+                if tx + width <= r.max.x + 2.0 {
+                    free[row] = tx + width;
+                    let y = lane.min.y + row as f32 * row_h;
+                    let lead = Stroke::new(1.0, colour.gamma_multiply(0.6));
+                    painter.line_segment([Pos2::new(x, y + row_h * 0.5), Pos2::new(x, bar.min.y)], lead);
+                    if (tx - x).abs() > 2.0 {
+                        painter.line_segment([Pos2::new(x, y + row_h * 0.5), Pos2::new(tx, y + row_h * 0.5)], lead);
+                    }
+                    painter.text(Pos2::new(tx + 3.0, y), Align2::LEFT_TOP, text, prop(10.5), ink);
+                }
+            }
+            // A step that started off plan: a mark where it really started, and by how much.
+            if let Some(a) = pl.actual_start_us(i) {
+                let slip = (a - ps) as f64 / 1e6;
+                if slip.abs() >= 0.5 {
+                    let x = xpos(a);
+                    painter.line_segment([Pos2::new(x, bar.min.y - 2.0), Pos2::new(x, bar.max.y + 2.0)], Stroke::new(2.0, p.text));
+                    if bar.height() > 10.0 {
+                        painter.text(
+                            Pos2::new(x + 3.0, bar.center().y),
+                            Align2::LEFT_CENTER,
+                            format!("{slip:+.1} s"),
+                            mono(9.5),
+                            if slip > 0.0 { p.warn } else { p.text },
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // Now: a line that moves along the plan.
+    if now >= x0 && now <= x1 {
+        let x = xpos(now);
+        painter.line_segment(
+            [Pos2::new(x, lanes.min.y - 3.0), Pos2::new(x, lanes.max.y + 3.0)],
+            Stroke::new(2.5, p.text),
+        );
+        painter.circle_filled(Pos2::new(x, lanes.min.y - 3.0), 3.5, p.text);
+    }
+    // The header: where the run is and what comes next.
+    let head = Pos2::new(r.min.x, r.min.y);
+    match plan {
+        Some(pl) => {
+            let met = pl.met(now).map(ops::fmt_met).unwrap_or_default();
+            let cur = pl
+                .current()
+                .map(|i| pl.steps[i].name.clone())
+                .unwrap_or_else(|| "before the first step".into());
+            painter.text(head, Align2::LEFT_TOP, format!("{met}   {cur}"), mono(12.5), p.text);
+            let next = match pl.next() {
+                Some(i) => {
+                    let due = pl.planned_start_us(i, now).map(|t| (t - now) as f64 / 1e6).unwrap_or(0.0);
+                    if due >= 0.0 {
+                        format!("next  {}  in {}", pl.steps[i].name, ops::fmt_hms(due.ceil()))
+                    } else {
+                        format!("next  {}  due {} ago", pl.steps[i].name, ops::fmt_hms((-due).floor()))
+                    }
+                }
+                None => "sequence complete".into(),
+            };
+            let late = pl.next().and_then(|i| pl.planned_start_us(i, now)).is_some_and(|t| t < now);
+            painter.text(
+                Pos2::new(r.max.x, r.min.y),
+                Align2::RIGHT_TOP,
+                next,
+                mono(12.5),
+                if late { p.warn } else { p.accent },
+            );
+        }
+        None => {
+            painter.text(
+                head,
+                Align2::LEFT_TOP,
+                "as it happens (no planned sequence in this layout)",
+                prop(10.5),
+                p.dim,
+            );
+        }
+    }
+    // The time axis, with round steps labelled.
+    let span_s = span_us as f64 / 1e6;
+    let step = [
+        1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 14400.0, 28800.0,
+    ]
+    .into_iter()
+    .find(|s| span_s / s <= 9.0)
+    .unwrap_or(28800.0);
+    let base = origin.unwrap_or(0);
+    let rel0 = (x0 - base) as f64 / 1e6;
+    let mut tick = (rel0 / step).ceil() * step;
+    while tick <= rel0 + span_s {
+        let t = base + (tick * 1e6) as i64;
+        let x = xpos(t);
+        painter.line_segment([Pos2::new(x, lanes.max.y), Pos2::new(x, lanes.max.y + 4.0)], Stroke::new(1.0, p.dim));
+        let label = match origin {
+            Some(_) => ops::fmt_axis(tick, span_s),
+            None => format!("{tick:.0} s"),
+        };
+        painter.text(Pos2::new(x, lanes.max.y + 4.0), Align2::CENTER_TOP, label, mono(10.0), p.dim);
+        tick += step;
+    }
+}
+
+/// The newest frame of a camera, fitted to the widget. A camera that stops must look stopped.
+fn camera(ui: &mut egui::Ui, w: &Widget, r: Rect, state: &mut DashState) {
+    let p = pal();
+    let painter = ui.painter().with_clip_rect(r);
+    painter.rect_filled(r, 2.0, Color32::BLACK);
+    let (Some(source), Some(cameras)) = (w.source.as_deref(), state.feeds.as_mut()) else {
+        return;
+    };
+    let view = cameras.view(ui.ctx(), source, w.fps.unwrap_or(15.0));
+    state.cameras_used.push(source.to_string());
+    let banner = |text: String, colour: Color32| {
+        let at = r.left_bottom() + Vec2::new(6.0, -6.0);
+        let galley = painter.layout_no_wrap(text, prop(11.5), colour);
+        let back = Rect::from_min_size(at - Vec2::new(3.0, galley.size().y + 3.0), galley.size() + Vec2::new(6.0, 6.0));
+        painter.rect_filled(back, 3.0, Color32::from_black_alpha(200));
+        painter.galley(at - Vec2::new(0.0, galley.size().y), galley, colour);
+    };
+    match &view.texture {
+        Some(tex) => {
+            let size = tex.size_vec2();
+            let scale = (r.width() / size.x).min(r.height() / size.y);
+            let fitted = Rect::from_center_size(r.center(), size * scale);
+            painter.image(tex.id(), fitted, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            // Past 2 s without a new frame the picture is history. Say so on top of it.
+            match (&view.problem, view.age) {
+                (Some(why), _) => banner(format!("FROZEN: {why}"), p.bad),
+                (None, Some(age)) if age.as_secs_f32() > 2.0 => banner(format!("FROZEN: no new frame for {:.0} s", age.as_secs_f32()), p.bad),
+                _ => {}
+            }
+        }
+        None => {
+            let text = view.problem.clone().unwrap_or_else(|| "waiting for the first frame".into());
+            painter.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                text,
+                prop(12.0),
+                if view.problem.is_some() { p.warn } else { p.dim },
+            );
+        }
+    }
+    // The age text has to keep counting even when nothing else changes.
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+}
+
+/// A schematic: symbols bound to channels. Read-only. Nothing here can be clicked to command anything.
+fn schematic(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+    use layout::ItemKind;
+    let p = pal();
+    let grid = w.grid.unwrap_or([100.0, 60.0]);
+    // Scale to what is drawn, not to the declared grid: a diagram that uses the middle of its
+    // grid still fills its box. The margin leaves room for labels beside the symbols.
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for it in &w.items {
+        let half = it.size.map_or([6.0, 6.0], |s| [s[0] / 2.0, s[1] / 2.0]);
+        let mut grow = |q: [f32; 2], h: [f32; 2]| {
+            for k in 0..2 {
+                lo[k] = lo[k].min(q[k] - h[k]);
+                hi[k] = hi[k].max(q[k] + h[k]);
+            }
+        };
+        if it.points.is_empty() {
+            grow(it.at, half);
+        }
+        for q in &it.points {
+            grow(*q, [0.0, 0.0]);
+        }
+    }
+    let (lo, hi) = if lo[0] > hi[0] {
+        ([0.0, 0.0], grid)
+    } else {
+        ([lo[0] - 9.0, lo[1] - 3.0], [hi[0] + 9.0, hi[1] + 3.0])
+    };
+    let span = [(hi[0] - lo[0]).max(1.0), (hi[1] - lo[1]).max(1.0)];
+    let u = (r.width() / span[0]).min(r.height() / span[1]).max(0.01);
+    let origin = r.center() - Vec2::new(lo[0] + span[0] / 2.0, lo[1] + span[1] / 2.0) * u;
+    let px = |q: [f32; 2]| origin + Vec2::new(q[0], q[1]) * u;
+    // A schematic is read at a glance: four significant figures unless the widget says otherwise.
+    let figures = |v: Option<f64>| match v.map(f64::abs) {
+        Some(a) if a >= 1000.0 => 0,
+        Some(a) if a >= 100.0 => 1,
+        Some(a) if a >= 10.0 => 2,
+        _ => 3,
+    };
+    let reading = |name: &str| {
+        let first = shown(cx, &Widget::new(Kind::Value), name);
+        let mut plain = Widget::new(Kind::Value);
+        plain.decimals = Some(w.decimals.unwrap_or(figures(first.value)));
+        shown(cx, &plain, name)
+    };
+    let small = (u * 2.3).clamp(8.0, 13.0);
+    // None: no channel bound. Some(None): bound, no usable data. Some(Some(on)): known.
+    let on = |it: &layout::Item| -> Option<Option<bool>> {
+        let name = it.channel.as_deref()?;
+        // A valve drawn open on a value from a minute ago would be a lie. Old data is "don't know".
+        Some(
+            cx.latest(name)
+                .filter(|s| s.1.is_finite() && cx.now_us - s.0 <= STALE_US)
+                .map(|s| match it.open_when {
+                    Some(v) => s.1 == v,
+                    None => s.1 != 0.0,
+                }),
+        )
+    };
+    // What an on/off symbol is drawn in: lit, off, or "don't know".
+    let tone = |state: Option<Option<bool>>| match state {
+        Some(Some(true)) => (p.good, true),
+        Some(Some(false)) | None => (p.dim, false),
+        Some(None) => (p.warn, false),
+    };
+    // Pipes first, so symbols sit on top of them.
+    for it in w.items.iter().filter(|i| i.kind == ItemKind::Pipe) {
+        let state = on(it);
+        let (colour, width) = match state {
+            Some(Some(true)) => (p.accent, (u * 0.7).clamp(2.0, 5.0)),
+            Some(None) => (p.warn, (u * 0.4).clamp(1.5, 3.0)),
+            _ => (p.grid.gamma_multiply(1.6), (u * 0.4).clamp(1.5, 3.0)),
+        };
+        painter.add(egui::Shape::line(it.points.iter().map(|q| px(*q)).collect(), Stroke::new(width, colour)));
+    }
+    for it in w.items.iter().filter(|i| i.kind != ItemKind::Pipe) {
+        let c = px(it.at);
+        let label = it.label.as_deref().unwrap_or("");
+        match it.kind {
+            ItemKind::Tank => {
+                let size = it.size.unwrap_or([10.0, 20.0]);
+                let body = Rect::from_center_size(c, Vec2::new(size[0], size[1]) * u);
+                let round = (size[0] * u * 0.35).min(size[1] * u * 0.25);
+                painter.rect_filled(body, round, p.background);
+                if let Some(name) = it.channel.as_deref() {
+                    let s = reading(name);
+                    if let Some(v) = s.value.filter(|v| v.is_finite()) {
+                        let (lo, hi) = (it.min.unwrap_or(0.0), it.max.unwrap_or(100.0));
+                        let frac = if hi > lo { ((v - lo) / (hi - lo)).clamp(0.0, 1.0) as f32 } else { 0.0 };
+                        let level = Rect::from_min_max(Pos2::new(body.min.x, body.max.y - body.height() * frac), body.max);
+                        painter
+                            .with_clip_rect(level.intersect(painter.clip_rect()))
+                            .rect_filled(body, round, s.color.gamma_multiply(0.45));
+                    }
+                    painter.text(
+                        body.center(),
+                        Align2::CENTER_CENTER,
+                        format!("{} {}", s.text, s.unit).trim(),
+                        mono(small),
+                        s.color,
+                    );
+                }
+                painter.rect_stroke(body, round, Stroke::new(1.5, p.text), egui::StrokeKind::Inside);
+                // Inside the vessel, so a pipe entering the top does not run through the name.
+                let at = if it.channel.is_some() {
+                    body.center_top() + Vec2::new(0.0, round.max(4.0))
+                } else {
+                    body.center()
+                };
+                let anchor = if it.channel.is_some() {
+                    Align2::CENTER_TOP
+                } else {
+                    Align2::CENTER_CENTER
+                };
+                painter.text(at, anchor, label, prop(small), p.text);
+            }
+            ItemKind::Valve => {
+                let (colour, lit) = tone(on(it));
+                let (a, b) = (u * 2.4, u * 1.5);
+                // A bow tie: two triangles meeting at the centre, along the pipe.
+                let tri = |sign: f32| -> Vec<Pos2> {
+                    if it.vertical {
+                        vec![c, c + Vec2::new(-b, sign * a), c + Vec2::new(b, sign * a)]
+                    } else {
+                        vec![c, c + Vec2::new(sign * a, -b), c + Vec2::new(sign * a, b)]
+                    }
+                };
+                for sign in [-1.0, 1.0] {
+                    let fill = if lit { colour } else { p.background };
+                    painter.add(egui::Shape::convex_polygon(tri(sign), fill, Stroke::new(1.5, colour)));
+                }
+                let state = it.channel.as_deref().map(&reading).map(|s| s.state.unwrap_or(s.text));
+                let below = if it.vertical {
+                    c + Vec2::new(b + 4.0, 0.0)
+                } else {
+                    c + Vec2::new(0.0, b + 3.0)
+                };
+                let anchor = if it.vertical { Align2::LEFT_CENTER } else { Align2::CENTER_TOP };
+                let text = match state {
+                    Some(s) if !label.is_empty() => format!("{label}  {s}"),
+                    Some(s) => s,
+                    None => label.to_string(),
+                };
+                painter.text(below, anchor, text, prop(small), if lit { colour } else { p.text });
+            }
+            ItemKind::Pump => {
+                let (colour, lit) = tone(on(it));
+                let rad = u * 2.2;
+                painter.circle(
+                    c,
+                    rad,
+                    if lit { colour.gamma_multiply(0.35) } else { p.background },
+                    Stroke::new(1.5, colour),
+                );
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        c + Vec2::new(-rad * 0.45, -rad * 0.6),
+                        c + Vec2::new(rad * 0.7, 0.0),
+                        c + Vec2::new(-rad * 0.45, rad * 0.6),
+                    ],
+                    colour,
+                    Stroke::NONE,
+                ));
+                painter.text(c + Vec2::new(0.0, rad + 3.0), Align2::CENTER_TOP, label, prop(small), p.text);
+            }
+            ItemKind::Engine => {
+                let (_, lit) = tone(on(it));
+                let (top, bottom, h) = (u * 1.6, u * 3.6, u * 6.0);
+                let bell = vec![
+                    c + Vec2::new(-top, -h / 2.0),
+                    c + Vec2::new(top, -h / 2.0),
+                    c + Vec2::new(bottom, h / 2.0),
+                    c + Vec2::new(-bottom, h / 2.0),
+                ];
+                if lit {
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![
+                            c + Vec2::new(-bottom * 0.8, h / 2.0),
+                            c + Vec2::new(bottom * 0.8, h / 2.0),
+                            c + Vec2::new(0.0, h / 2.0 + u * 7.0),
+                        ],
+                        p.warn.gamma_multiply(0.8),
+                        Stroke::NONE,
+                    ));
+                }
+                painter.add(egui::Shape::convex_polygon(bell, p.background, Stroke::new(1.5, p.text)));
+                painter.text(c + Vec2::new(bottom + 4.0, 0.0), Align2::LEFT_CENTER, label, prop(small), p.text);
+            }
+            ItemKind::Sensor => {
+                let s = it.channel.as_deref().map(&reading);
+                let text = s.as_ref().map_or("?".to_string(), |s| {
+                    s.state.clone().unwrap_or_else(|| format!("{} {}", s.text, s.unit).trim().to_string())
+                });
+                let colour = s.as_ref().map_or(p.dim, |s| s.color);
+                let galley = painter.layout_no_wrap(text, mono(small), colour);
+                let frame = Rect::from_center_size(c, galley.size() + Vec2::new(10.0, 6.0));
+                painter.rect(frame, 3.0, p.background, Stroke::new(1.0, colour), egui::StrokeKind::Inside);
+                painter.galley(frame.min + Vec2::new(5.0, 3.0), galley, colour);
+                painter.text(
+                    frame.center_top() - Vec2::new(0.0, 2.0),
+                    Align2::CENTER_BOTTOM,
+                    label,
+                    prop(small * 0.9),
+                    p.dim,
+                );
+            }
+            ItemKind::Label => {
+                painter.text(c, Align2::CENTER_CENTER, label, prop(small * 1.15), p.text);
+            }
+            ItemKind::Pipe => {}
+        }
+    }
+}
+
+/// True when an attitude widget's `model` names a file rather than a built-in outline.
+pub fn is_model_file(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    m.ends_with(".obj") || m.ends_with(".stl")
+}
+
+/// Scene point to a pixel inside `r`, with the scene's unit square filling the smaller dimension.
+fn to_px(r: Rect, cam: &Camera, p: V3) -> Option<(Pos2, f64)> {
+    let (x, y, depth) = cam.project(p)?;
+    let half = r.width().min(r.height()) * 0.5;
+    Some((
+        Pos2::new(r.center().x + x as f32 * half * 1.9, r.center().y - y as f32 * half * 1.9),
+        depth,
+    ))
+}
+
+fn line3(painter: &egui::Painter, r: Rect, cam: &Camera, a: V3, b: V3, stroke: Stroke) {
+    if let (Some((pa, _)), Some((pb, _))) = (to_px(r, cam, a), to_px(r, cam, b)) {
+        painter.line_segment([pa, pb], stroke);
+    }
+}
+
+fn poly3(painter: &egui::Painter, r: Rect, cam: &Camera, pts: &[V3], stroke: Stroke) {
+    for w in pts.windows(2) {
+        line3(painter, r, cam, w[0], w[1], stroke);
+    }
+}
+
+fn quat_of(cx: &Ctx<'_>, w: &Widget) -> Option<[f64; 4]> {
+    let names = w.quat.as_ref()?;
+    let mut q = [0.0; 4];
+    for (k, n) in names.iter().enumerate() {
+        q[k] = cx.latest(n)?.1;
+    }
+    Some(q)
+}
+
+/// Outline of a vehicle in body axes, as line strips. x forward for the satellite, z up the rocket.
+fn model_lines(model: &str) -> Vec<Vec<V3>> {
+    let ring = |z: f64, rad: f64| -> Vec<V3> {
+        (0..=16)
+            .map(|k| {
+                let a = k as f64 / 16.0 * std::f64::consts::TAU;
+                [rad * a.cos(), rad * a.sin(), z]
+            })
+            .collect()
+    };
+    match model {
+        "satellite" => {
+            let (a, b, c) = (0.35, 0.35, 0.45);
+            let mut out = Vec::new();
+            for z in [-c, c] {
+                out.push(vec![[-a, -b, z], [a, -b, z], [a, b, z], [-a, b, z], [-a, -b, z]]);
+            }
+            for (x, y) in [(-a, -b), (a, -b), (a, b), (-a, b)] {
+                out.push(vec![[x, y, -c], [x, y, c]]);
+            }
+            // Two solar panels along body y, with cell lines.
+            for s in [-1.0, 1.0] {
+                let (y0, y1) = (s * b, s * (b + 1.1));
+                out.push(vec![[-0.3, y0, 0.0], [-0.3, y1, 0.0], [0.3, y1, 0.0], [0.3, y0, 0.0]]);
+                for k in 1..4 {
+                    let y = y0 + (y1 - y0) * k as f64 / 4.0;
+                    out.push(vec![[-0.3, y, 0.0], [0.3, y, 0.0]]);
+                }
+            }
+            // Antenna boresight along +z (towards the Earth when nadir-pointing).
+            out.push(vec![[0.0, 0.0, c], [0.0, 0.0, c + 0.35]]);
+            out.push(ring(c + 0.35, 0.12));
+            out
+        }
+        "axes" => Vec::new(),
+        _ => {
+            // Rocket: body tube, nose cone, four fins. Long axis is body z.
+            let (rad, z0, z1, tip) = (0.14, -0.9, 0.55, 1.0);
+            let mut out = vec![ring(z0, rad), ring(z1, rad), ring((z0 + z1) / 2.0, rad)];
+            for k in 0..8 {
+                let a = k as f64 / 8.0 * std::f64::consts::TAU;
+                let (x, y) = (rad * a.cos(), rad * a.sin());
+                out.push(vec![[x, y, z0], [x, y, z1], [0.0, 0.0, tip]]);
+            }
+            for k in 0..4 {
+                let a = k as f64 / 4.0 * std::f64::consts::TAU;
+                let (cx, sy) = (a.cos(), a.sin());
+                out.push(vec![
+                    [rad * cx, rad * sy, z0 + 0.35],
+                    [0.45 * cx, 0.45 * sy, z0 - 0.05],
+                    [0.45 * cx, 0.45 * sy, z0 - 0.18],
+                    [rad * cx, rad * sy, z0],
+                ]);
+            }
+            out
+        }
+    }
+}
+
+fn body_axes(painter: &egui::Painter, r: Rect, cam: &Camera, origin: V3, q: [f64; 4], len: f64) {
+    for (axis, color, label) in [
+        ([1.0, 0.0, 0.0], Color32::from_rgb(230, 90, 80), "x"),
+        ([0.0, 1.0, 0.0], Color32::from_rgb(110, 200, 110), "y"),
+        ([0.0, 0.0, 1.0], Color32::from_rgb(100, 150, 255), "z"),
+    ] {
+        if let Some(d) = geo::quat_rotate(q, axis) {
+            let tip = geo::add(origin, geo::scale(d, len));
+            line3(painter, r, cam, origin, tip, Stroke::new(2.0, color));
+            if let Some((px, _)) = to_px(r, cam, tip) {
+                painter.text(px, Align2::LEFT_BOTTOM, label, prop(11.0), color);
+            }
+        }
+    }
+}
+
+fn attitude(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera, mesh: Option<Result<Mesh, String>>) {
+    let p = pal();
+    // Reference frame: a ground ring and dim axes that do not move.
+    let ring: Vec<V3> = (0..=48)
+        .map(|k| {
+            let a = k as f64 / 48.0 * std::f64::consts::TAU;
+            [1.5 * a.cos(), 1.5 * a.sin(), 0.0]
+        })
+        .collect();
+    poly3(painter, r, &cam, &ring, Stroke::new(1.0, p.grid));
+    for axis in [[1.5, 0.0, 0.0], [0.0, 1.5, 0.0], [0.0, 0.0, 1.5]] {
+        line3(painter, r, &cam, [0.0; 3], axis, Stroke::new(1.0, p.grid));
+    }
+    let Some(q) = quat_of(cx, w) else {
+        painter.text(r.center(), Align2::CENTER_CENTER, tr("no attitude data"), prop(13.0), p.dim);
+        return;
+    };
+    let Some(e) = geo::quat_to_euler_deg(q) else {
+        painter.text(r.center(), Align2::CENTER_CENTER, "attitude quaternion is not valid", prop(13.0), p.bad);
+        return;
+    };
+    match &mesh {
+        Some(Ok(m)) => {
+            // The user's own model, drawn as its feature edges.
+            let stroke = Stroke::new(1.0, p.text);
+            for e in &m.edges {
+                if let (Some(a), Some(b)) = (geo::quat_rotate(q, e[0]), geo::quat_rotate(q, e[1])) {
+                    line3(painter, r, &cam, a, b, stroke);
+                }
+            }
+            // Silhouette of curved surfaces. The view direction is turned into body axes once,
+            // so each edge costs two dot products.
+            if let Some(f) = geo::quat_rotate([q[0], -q[1], -q[2], -q[3]], cam.forward()) {
+                let dot = |n: V3| n[0] * f[0] + n[1] * f[1] + n[2] * f[2];
+                for (e, n) in &m.smooth {
+                    if dot(n[0]) * dot(n[1]) < 0.0 {
+                        if let (Some(a), Some(b)) = (geo::quat_rotate(q, e[0]), geo::quat_rotate(q, e[1])) {
+                            line3(painter, r, &cam, a, b, stroke);
+                        }
+                    }
+                }
+            }
+            if m.edges_found > m.edges.len() {
+                painter.text(
+                    r.left_top(),
+                    Align2::LEFT_TOP,
+                    format!("model simplified: {} of {} edges drawn", m.edges.len(), m.edges_found),
+                    prop(10.0),
+                    p.warn,
+                );
+            }
+        }
+        Some(Err(why)) => {
+            painter.text(r.left_top(), Align2::LEFT_TOP, format!("model not loaded: {why}"), prop(11.0), p.bad);
+            for strip in model_lines("rocket") {
+                let pts: Vec<V3> = strip.iter().filter_map(|v| geo::quat_rotate(q, *v)).collect();
+                poly3(painter, r, &cam, &pts, Stroke::new(1.4, p.text));
+            }
+        }
+        None => {
+            for strip in model_lines(w.model.as_deref().unwrap_or("rocket")) {
+                let pts: Vec<V3> = strip.iter().filter_map(|v| geo::quat_rotate(q, *v)).collect();
+                poly3(painter, r, &cam, &pts, Stroke::new(1.4, p.text));
+            }
+        }
+    }
+    body_axes(painter, r, &cam, [0.0; 3], q, 1.3);
+    painter.text(
+        r.left_bottom(),
+        Align2::LEFT_BOTTOM,
+        format!("roll {:>7.1}  pitch {:>7.1}  yaw {:>7.1} deg", e[0], e[1], e[2]),
+        mono(11.0),
+        p.text,
+    );
+}
+
+/// The track as (lat, lon, height) with the height in metres, and the newest point's time.
+fn track(cx: &Ctx<'_>, w: &Widget, max: usize) -> Vec<[f64; 3]> {
+    let (Some(lat), Some(lon)) = (w.lat.as_deref(), w.lon.as_deref()) else {
+        return Vec::new();
+    };
+    let lats = cx.series(lat, w.window_s, max);
+    let lons = cx.series(lon, w.window_s, max);
+    let alts = w.alt.as_deref().map(|a| cx.series(a, w.window_s, max)).unwrap_or_default();
+    let alt_scale = match w.alt.as_deref().and_then(|a| cx.ch(a)).map(|i| cx.hello.channels[i].unit.as_str()) {
+        Some("km") => 1000.0,
+        Some("ft") => 0.3048,
+        _ => 1.0,
+    };
+    // Position fields of one packet share timestamps, so the three series line up by index.
+    // If they do not (different packets), pair by position anyway: a drawing aid, not a measurement.
+    let n = if alts.is_empty() {
+        lats.len().min(lons.len())
+    } else {
+        lats.len().min(lons.len()).min(alts.len())
+    };
+    (0..n)
+        .map(|k| [lats[k].1, lons[k].1, alts.get(k).map_or(0.0, |a| a.1 * alt_scale)])
+        .filter(|p| p.iter().all(|v| v.is_finite()))
+        .collect()
+}
+
+/// The track on the built-in coastline, fitted to the track.
+fn coast_map(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+    let p = pal();
+    let pts = track(cx, w, 4000);
+    let view = MapView::fit(pts.iter().map(|q| (q[0], q[1])), (r.width() / r.height().max(1.0)) as f64);
+    // Keep the world map's 2:1 shape inside the widget.
+    let area = if view == MapView::WORLD {
+        let h = r.height().min(r.width() / 2.0);
+        Rect::from_center_size(r.center(), Vec2::new(h * 2.0, h))
+    } else {
+        r
+    };
+    let painter = painter.with_clip_rect(area);
+    let px = |lat: f64, lon: f64| {
+        let (u, v) = view.to_unit(lat, lon);
+        Pos2::new(area.min.x + u as f32 * area.width(), area.min.y + v as f32 * area.height())
+    };
+    painter.rect_stroke(area, 0.0, Stroke::new(1.0, p.grid), egui::StrokeKind::Inside);
+    // Graticule at a step that gives a handful of lines.
+    let span = (view.lon1 - view.lon0).max(view.lat1 - view.lat0);
+    let step = [30.0, 10.0, 5.0, 1.0, 0.5, 0.1, 0.05, 0.01, 0.005, 0.001]
+        .into_iter()
+        .find(|s| span / s >= 3.0)
+        .unwrap_or(0.001);
+    let mut lon = (view.lon0 / step).ceil() * step;
+    while lon <= view.lon1 {
+        painter.line_segment([px(view.lat0, lon), px(view.lat1, lon)], Stroke::new(1.0, p.grid.gamma_multiply(0.6)));
+        lon += step;
+    }
+    let mut lat = (view.lat0 / step).ceil() * step;
+    while lat <= view.lat1 {
+        painter.line_segment([px(lat, view.lon0), px(lat, view.lon1)], Stroke::new(1.0, p.grid.gamma_multiply(0.6)));
+        lat += step;
+    }
+    for line in geo::coastline() {
+        for s in line.windows(2) {
+            let (a, b) = (s[0], s[1]);
+            if (a.0 - b.0).abs() > 180.0 {
+                continue;
+            }
+            let outside = |q: (f32, f32)| {
+                (q.0 as f64) < view.lon0 - 5.0 || (q.0 as f64) > view.lon1 + 5.0 || (q.1 as f64) < view.lat0 - 5.0 || (q.1 as f64) > view.lat1 + 5.0
+            };
+            if outside(a) && outside(b) {
+                continue;
+            }
+            painter.line_segment([px(a.1 as f64, a.0 as f64), px(b.1 as f64, b.0 as f64)], Stroke::new(1.0, p.land));
+        }
+    }
+    if pts.is_empty() {
+        painter.text(area.center(), Align2::CENTER_CENTER, "no position data", prop(13.0), p.dim);
+        return;
+    }
+    for s in pts.windows(2) {
+        // A track that crosses the date line would otherwise draw a line across the whole map.
+        if (s[0][1] - s[1][1]).abs() > 180.0 {
+            continue;
+        }
+        painter.line_segment([px(s[0][0], s[0][1]), px(s[1][0], s[1][1])], Stroke::new(1.6, p.track));
+    }
+    let first = pts[0];
+    let last = pts[pts.len() - 1];
+    painter.circle_stroke(px(first[0], first[1]), 4.0, Stroke::new(1.5, p.dim));
+    painter.circle_filled(px(last[0], last[1]), 4.5, p.warn);
+    painter.text(
+        area.left_bottom() + Vec2::new(4.0, -4.0),
+        Align2::LEFT_BOTTOM,
+        format!("{:.5}, {:.5}", last[0], last[1]),
+        mono(11.0),
+        p.text,
+    );
+    // Scale bar, from the window's width at its middle latitude.
+    let (km, label) = geo::scale_bar(view.width_km());
+    let bar = (km / view.width_km()) as f32 * area.width();
+    let (x1, y) = (area.max.x - 8.0, area.min.y + 12.0);
+    painter.line_segment([Pos2::new(x1 - bar, y), Pos2::new(x1, y)], Stroke::new(2.0, p.text));
+    painter.text(Pos2::new(x1, y + 3.0), Align2::RIGHT_TOP, label, mono(10.0), p.text);
+    if view != MapView::WORLD {
+        painter.text(
+            area.left_top() + Vec2::new(4.0, 4.0),
+            Align2::LEFT_TOP,
+            "coastline only, no terrain or streets",
+            prop(10.0),
+            p.dim,
+        );
+    }
+}
+
+fn trajectory(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera) {
+    let p = pal();
+    let pts = track(cx, w, 3000);
+    if pts.is_empty() {
+        painter.text(r.center(), Align2::CENTER_CENTER, "no position data", prop(13.0), p.dim);
+        return;
+    }
+    let origin = pts[0];
+    let enu: Vec<V3> = pts.iter().map(|q| geo::enu_m(origin, *q)).collect();
+    // Fit the whole flight in a unit box: one scale for all three axes, so shapes are true.
+    let extent = enu.iter().fold(1.0f64, |m, v| m.max(v[0].abs()).max(v[1].abs()).max(v[2].abs()));
+    let grid_step = {
+        let mag = 10f64.powf((extent / 2.0).log10().floor());
+        [1.0, 2.0, 5.0, 10.0].iter().map(|k| k * mag).rfind(|s| *s <= extent / 2.0).unwrap_or(mag)
+    };
+    let s = 1.0 / extent;
+    let lift = -0.5; // put the ground below the centre so a climb fills the view
+    let to = |v: V3| [v[0] * s, v[1] * s, v[2] * s + lift];
+    let n = (extent / grid_step).floor() as i32;
+    for k in -n..=n {
+        let d = k as f64 * grid_step;
+        let stroke = Stroke::new(1.0, p.grid.gamma_multiply(if k == 0 { 1.0 } else { 0.5 }));
+        line3(painter, r, &cam, to([d, -extent, 0.0]), to([d, extent, 0.0]), stroke);
+        line3(painter, r, &cam, to([-extent, d, 0.0]), to([extent, d, 0.0]), stroke);
+    }
+    // North arrow on the ground.
+    line3(
+        painter,
+        r,
+        &cam,
+        to([0.0, 0.0, 0.0]),
+        to([0.0, extent * 0.5, 0.0]),
+        Stroke::new(1.5, p.dim),
+    );
+    if let Some((px, _)) = to_px(r, &cam, to([0.0, extent * 0.5, 0.0])) {
+        painter.text(px, Align2::CENTER_BOTTOM, "N", prop(11.0), p.dim);
+    }
+    // Ground shadow of the path, then the path.
+    let shadow: Vec<V3> = enu.iter().map(|v| to([v[0], v[1], 0.0])).collect();
+    poly3(painter, r, &cam, &shadow, Stroke::new(1.0, p.dim.gamma_multiply(0.7)));
+    let path: Vec<V3> = enu.iter().map(|v| to(*v)).collect();
+    poly3(painter, r, &cam, &path, Stroke::new(1.8, p.track));
+    let last = enu[enu.len() - 1];
+    line3(painter, r, &cam, to(last), to([last[0], last[1], 0.0]), Stroke::new(1.0, p.dim));
+    if let Some((px, _)) = to_px(r, &cam, to(last)) {
+        painter.circle_filled(px, 4.5, p.warn);
+    }
+    let peak = enu.iter().fold(f64::MIN, |m, v| m.max(v[2]));
+    painter.text(
+        r.left_bottom(),
+        Align2::LEFT_BOTTOM,
+        format!(
+            "up {:.0} m  (peak {:.0} m)   east {:.0} m   north {:.0} m   grid {:.0} m",
+            last[2], peak, last[0], last[1], grid_step
+        ),
+        mono(11.0),
+        p.text,
+    );
+}
+
+fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera) {
+    let p = pal();
+    let re = geo::EARTH_RADIUS_KM;
+    // A point is hidden by the Earth if it is on the far side and inside the Earth's outline.
+    let hidden = |v: V3| {
+        let c = cam.view(v);
+        c[2] > cam.dist && (c[0] * c[0] + c[1] * c[1]).sqrt() < 1.0
+    };
+    let seg = |a: V3, b: V3, stroke: Stroke| {
+        if !hidden(a) && !hidden(b) {
+            line3(painter, r, &cam, a, b, stroke);
+        }
+    };
+    let unit = |lat: f64, lon: f64, rad: f64| geo::scale(geo::lla_to_ecef_km(lat, lon, 0.0), rad / re);
+    // Graticule every 30 degrees.
+    for k in 0..12 {
+        let lon = k as f64 * 30.0 - 180.0;
+        for j in 0..36 {
+            let (a, b) = (j as f64 * 5.0 - 90.0, j as f64 * 5.0 - 85.0);
+            seg(unit(a, lon, 1.0), unit(b, lon, 1.0), Stroke::new(1.0, p.grid.gamma_multiply(0.55)));
+        }
+    }
+    for k in 1..6 {
+        let lat = k as f64 * 30.0 - 90.0;
+        for j in 0..72 {
+            let (a, b) = (j as f64 * 5.0 - 180.0, j as f64 * 5.0 - 175.0);
+            let stroke = Stroke::new(1.0, p.grid.gamma_multiply(if lat == 0.0 { 1.0 } else { 0.55 }));
+            seg(unit(lat, a, 1.0), unit(lat, b, 1.0), stroke);
+        }
+    }
+    for line in geo::coastline() {
+        for s in line.windows(2) {
+            seg(
+                unit(s[0].1 as f64, s[0].0 as f64, 1.0),
+                unit(s[1].1 as f64, s[1].0 as f64, 1.0),
+                Stroke::new(1.0, p.land),
+            );
+        }
+    }
+    let pts = track(cx, w, 3000);
+    if pts.is_empty() {
+        painter.text(r.center_bottom(), Align2::CENTER_BOTTOM, "no position data", prop(13.0), p.dim);
+        return;
+    }
+    let ecef: Vec<V3> = pts
+        .iter()
+        .map(|q| geo::scale(geo::lla_to_ecef_km(q[0], q[1], q[2] / 1000.0), 1.0 / re))
+        .collect();
+    for s in ecef.windows(2) {
+        // Skip joins across a gap in the data.
+        if geo::norm(geo::sub(s[0], s[1])) < 0.3 {
+            seg(s[0], s[1], Stroke::new(1.8, p.track));
+        }
+    }
+    let last = ecef[ecef.len() - 1];
+    let ground = geo::scale(last, 1.0 / geo::norm(last));
+    seg(last, ground, Stroke::new(1.0, p.dim));
+    if !hidden(last) {
+        if let Some((px, _)) = to_px(r, &cam, last) {
+            painter.circle_filled(px, 4.5, p.warn);
+        }
+        if let Some(q) = quat_of(cx, w) {
+            body_axes(painter, r, &cam, last, q, 0.22);
+        }
+    }
+    let ll = pts[pts.len() - 1];
+    painter.text(
+        r.left_bottom(),
+        Align2::LEFT_BOTTOM,
+        format!(
+            "lat {:>7.2}  lon {:>8.2}  height {:.0} km{}",
+            ll[0],
+            ll[1],
+            ll[2] / 1000.0,
+            if hidden(last) { "   (behind the Earth)" } else { "" }
+        ),
+        mono(11.0),
+        p.text,
+    );
+    painter.text(
+        r.left_top(),
+        Align2::LEFT_TOP,
+        "Earth-fixed frame: the ground track is what moves",
+        prop(10.0),
+        p.dim,
+    );
+}
+
+/// Seconds since the newest sample of any channel, for a "data is old" note. Unused channels count.
+pub fn is_stale(cx: &Ctx<'_>) -> bool {
+    cx.m.rings
+        .iter()
+        .filter_map(|r| r.latest_time())
+        .max()
+        .is_some_and(|t| cx.now_us - t > STALE_US)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Clocks
+
+/// Seconds since 1970 from this computer's clock.
+pub fn unix_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// What one clock reads now: its label, its value, a second line, and a colour.
+pub fn clock_reading(cx: &Ctx<'_>, spec: &ops::ClockSpec) -> (String, String, String, Color32) {
+    use ops::ClockKind as K;
+    let p = pal();
+    let label = spec.label.clone().unwrap_or_else(|| match (spec.kind, &spec.step) {
+        (K::Since, Some(s)) => format!("SINCE {}", s.to_uppercase()),
+        (K::Site, _) => cx
+            .ops
+            .and_then(|o| o.plan.time.site_zone.clone())
+            .map_or_else(|| "SITE".into(), |z| format!("SITE {}", z.to_uppercase())),
+        (k, _) => k.label().to_string(),
+    });
+    let none = |why: &str| (label.clone(), "--:--:--".to_string(), why.to_string(), p.dim);
+    let now = cx.now_us;
+    let plan = cx.plan();
+    // T-0 on the vehicle clock, or a UTC T-0 counted on this computer's clock.
+    let met = plan.and_then(|pl| pl.met(now)).or_else(|| {
+        let t0 = plan?.time.t0_utc.as_deref().and_then(ops::parse_utc)?;
+        Some(unix_now() - t0)
+    });
+    match spec.kind {
+        K::Utc => {
+            let (t, d) = ops::fmt_utc(unix_now(), 0.0);
+            (label, t, d, p.text)
+        }
+        K::Local => match ops::local_offset_h() {
+            Some(off) => {
+                let (t, d) = ops::fmt_utc(unix_now(), off);
+                (label, t, format!("{d}  UTC{off:+.0}"), p.text)
+            }
+            None => none("time zone unknown"),
+        },
+        K::Site => match plan.and_then(|pl| pl.time.site_utc_offset_h) {
+            Some(off) => {
+                let (t, d) = ops::fmt_utc(unix_now(), off);
+                (label, t, format!("{d}  UTC{off:+}"), p.text)
+            }
+            None => none("no site_utc_offset_h in [time]"),
+        },
+        K::Met => match met {
+            Some(s) => (
+                label,
+                ops::fmt_met(s),
+                if s < 0.0 { "to T-0".into() } else { "from T-0".into() },
+                if s < 0.0 { p.text } else { p.accent },
+            ),
+            None => none("no T-0 in [time]"),
+        },
+        K::LTime | K::TTime => match (met, plan) {
+            (Some(s), Some(pl)) if s < 0.0 => {
+                let holds = pl.holds_ahead_s(now);
+                let left = -s;
+                let shown = if spec.kind == K::TTime { (left - holds).max(0.0) } else { left };
+                let holding = spec.kind == K::TTime && pl.current().is_some_and(|i| pl.steps[i].hold && pl.status(i) == ops::StepStatus::Active);
+                let sub = if holding {
+                    "holding".to_string()
+                } else if holds > 0.0 {
+                    format!("{} of holds ahead", ops::fmt_hms(holds))
+                } else {
+                    "no holds ahead".into()
+                };
+                let short = if spec.kind == K::TTime { "T-" } else { "L-" };
+                (
+                    label,
+                    format!("{short}{}", ops::fmt_hms(shown.ceil())),
+                    sub,
+                    if holding { p.warn } else { p.text },
+                )
+            }
+            (Some(s), Some(_)) => (label, ops::fmt_met(s), "past T-0".into(), p.accent),
+            _ => none("no T-0 in [time]"),
+        },
+        K::Vehicle => {
+            if cx.m.rings.iter().all(|r| r.latest().is_none()) {
+                return none("no telemetry yet");
+            }
+            let s = now as f64 / 1e6;
+            (label, format!("{s:.1} s"), ops::fmt_hms(s.floor()), p.text)
+        }
+        K::Next => match plan {
+            Some(pl) if !pl.steps.is_empty() => match pl.next() {
+                Some(i) => match pl.planned_start_us(i, now) {
+                    Some(t) => {
+                        let due = (t - now) as f64 / 1e6;
+                        let name = pl.steps[i].name.clone();
+                        if due >= 0.0 {
+                            (label, ops::fmt_hms(due.ceil()), name, p.accent)
+                        } else {
+                            (label, format!("+{}", ops::fmt_hms((-due).floor())), format!("{name} late"), p.warn)
+                        }
+                    }
+                    None => none("no T-0 in [time]"),
+                },
+                None => (label, "--:--:--".into(), "sequence complete".into(), p.dim),
+            },
+            _ => none("no sequence planned"),
+        },
+        K::Since => {
+            let Some(step) = spec.step.as_deref() else {
+                return none("which step? set step = \"...\"");
+            };
+            match plan.and_then(|pl| pl.step_started(step)) {
+                Some(t) => (label, ops::fmt_hms(((now - t) as f64 / 1e6).floor()), "elapsed".into(), p.text),
+                None => none("not yet"),
+            }
+        }
+        K::Dwell => match plan.and_then(|pl| Some((pl, pl.current()?))) {
+            Some((pl, i)) => {
+                let t = pl.actual_start_us(i).unwrap_or(now);
+                let in_step = (now - t) as f64 / 1e6;
+                let planned = pl
+                    .planned_end_us(i, now)
+                    .zip(pl.planned_start_us(i, now))
+                    .map(|(e, s)| (e - s) as f64 / 1e6);
+                let over = planned.is_some_and(|l| in_step > l && pl.steps[i].duration_s.is_some());
+                let sub = match planned.filter(|_| pl.steps[i].duration_s.is_some()) {
+                    Some(l) => format!("{} of {}", pl.steps[i].name, ops::fmt_hms(l)),
+                    None => pl.steps[i].name.clone(),
+                };
+                (label, ops::fmt_hms(in_step.floor()), sub, if over { p.warn } else { p.text })
+            }
+            None => none("no step under way"),
+        },
+        K::DataAge => match cx.ops.and_then(|o| o.last_data) {
+            Some(at) => {
+                let age = at.elapsed().as_secs_f64();
+                let colour = if age > 10.0 {
+                    p.bad
+                } else if age > 2.0 {
+                    p.warn
+                } else {
+                    p.text
+                };
+                let sub = if cx.held {
+                    "display held".to_string()
+                } else if cx.ops.is_some_and(|o| o.paused) {
+                    "replay paused".to_string()
+                } else {
+                    "since new telemetry".into()
+                };
+                (label, format!("{age:.1} s"), sub, colour)
+            }
+            None => none("no telemetry yet"),
+        },
+        K::Run => match cx.ops.and_then(|o| o.run_started) {
+            Some(t) => (
+                label,
+                ops::fmt_hms(((now - t) as f64 / 1e6).max(0.0).floor()),
+                "vehicle time".into(),
+                p.text,
+            ),
+            None => none("no telemetry yet"),
+        },
+    }
+}
+
+/// A row of clocks, each a small label over a large reading. Wraps to more rows when narrow.
+pub fn clock_strip(painter: &egui::Painter, cx: &Ctx<'_>, specs: &[ops::ClockSpec], r: Rect, big: f32) {
+    if specs.is_empty() {
+        painter.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            "no clocks: add some with Clocks...",
+            prop(11.0),
+            pal().dim,
+        );
+        return;
+    }
+    let p = pal();
+    let ts = STYLE.read().unwrap().text_scale;
+    let cell_w = (big * 6.4 * ts).max(110.0);
+    let per_row = ((r.width() / cell_w).floor() as usize).clamp(1, specs.len());
+    let rows = specs.len().div_ceil(per_row);
+    let cell_h = r.height() / rows as f32;
+    let w = r.width() / per_row as f32;
+    for (k, spec) in specs.iter().enumerate() {
+        let (row, col) = (k / per_row, k % per_row);
+        let cell = Rect::from_min_size(Pos2::new(r.min.x + col as f32 * w, r.min.y + row as f32 * cell_h), Vec2::new(w, cell_h));
+        let (label, value, sub, colour) = clock_reading(cx, spec);
+        let size = big.min(cell_h / ts * 0.5).max(10.0);
+        let painter = painter.with_clip_rect(cell.shrink(2.0));
+        if col > 0 {
+            painter.line_segment(
+                [Pos2::new(cell.min.x, cell.min.y + 4.0), Pos2::new(cell.min.x, cell.max.y - 4.0)],
+                Stroke::new(1.0, p.grid),
+            );
+        }
+        let x = cell.min.x + 8.0;
+        let top = cell.center().y - (size * 1.3 + 22.0) * ts / 2.0;
+        painter.text(Pos2::new(x, top), Align2::LEFT_TOP, label, prop(9.5), p.dim);
+        painter.text(Pos2::new(x, top + 11.0 * ts), Align2::LEFT_TOP, value, mono(size), colour);
+        if cell_h > (size * 1.3 + 26.0) * ts {
+            painter.text(Pos2::new(x, top + (12.0 + size * 1.3) * ts), Align2::LEFT_TOP, sub, prop(9.5), p.dim);
+        }
+    }
+}
+
+fn clocks(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+    let specs: Vec<ops::ClockSpec> = if w.clocks.is_empty() {
+        cx.ops.map(|o| o.clocks.clone()).unwrap_or_default()
+    } else {
+        w.clocks.iter().map(|k| ops::ClockSpec::new(*k)).collect()
+    };
+    let big = (r.height() * 0.42).clamp(13.0, 34.0);
+    clock_strip(painter, cx, &specs, r, big);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Artificial horizon
+
+/// Roll, pitch and heading in degrees: from the quaternion, else the angle channels.
+fn rph(cx: &Ctx<'_>, w: &Widget) -> Option<[f64; 3]> {
+    if let Some(q) = quat_of(cx, w) {
+        let e = geo::quat_to_euler_deg(q)?;
+        return Some([e[0], e[1], e[2].rem_euclid(360.0)]);
+    }
+    let a = w.angles.as_ref()?;
+    let get = |k: usize| a.get(k).and_then(|n| cx.latest(n)).map(|x| x.1);
+    Some([get(0)?, get(1)?, get(2).unwrap_or(f64::NAN)])
+}
+
+/// Keep the part of a convex polygon on the far side of a line through `h` with normal `n`.
+fn clip_half(poly: &[Pos2], h: Pos2, n: Vec2) -> Vec<Pos2> {
+    let side = |q: Pos2| (q - h).dot(n);
+    let mut out = Vec::new();
+    for k in 0..poly.len() {
+        let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
+        let (da, db) = (side(a), side(b));
+        if da >= 0.0 {
+            out.push(a);
+        }
+        if (da >= 0.0) != (db >= 0.0) {
+            let t = da / (da - db);
+            out.push(a + (b - a) * t);
+        }
+    }
+    out
+}
+
+/// An attitude indicator: sky over ground, pitch ladder, bank scale and a heading tape, as on
+/// an aircraft or drone ground station.
+fn horizon(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+    let p = pal();
+    let Some([roll, pitch, hdg]) = rph(cx, w) else {
+        painter.text(r.center(), Align2::CENTER_CENTER, "no attitude data", prop(13.0), p.dim);
+        return;
+    };
+    let tape_h = if hdg.is_finite() { 26.0 } else { 0.0 };
+    let ball = Rect::from_min_max(r.min, Pos2::new(r.max.x, r.max.y - tape_h));
+    let painter = painter.with_clip_rect(ball);
+    let c = ball.center();
+    let k = (ball.height() / 2.0 / 35.0).max(0.5); // pixels per degree of pitch: about ±35° shown
+    let phi = (roll as f32).to_radians();
+    let u = Vec2::new(phi.cos(), -phi.sin());
+    let n = Vec2::new(phi.sin(), phi.cos());
+    let h = c + n * (pitch as f32 * k);
+    let sky = Color32::from_rgb(38, 92, 150);
+    let ground = Color32::from_rgb(112, 78, 44);
+    painter.rect_filled(ball, 0.0, sky);
+    let corners = [ball.left_top(), ball.right_top(), ball.right_bottom(), ball.left_bottom()];
+    let g = clip_half(&corners, h, n);
+    if g.len() >= 3 {
+        painter.add(egui::Shape::convex_polygon(g, ground, Stroke::NONE));
+    }
+    let far = ball.width().max(ball.height()) * 2.0;
+    painter.line_segment([h - u * far, h + u * far], Stroke::new(2.0, Color32::WHITE));
+    // Pitch ladder every 5°, numbered every 10°.
+    let mut ladder = ((pitch - 30.0) / 5.0).ceil() as i64 * 5;
+    while (ladder as f64) <= pitch + 30.0 {
+        if ladder != 0 && ladder.abs() <= 90 {
+            let at = c + n * ((pitch - ladder as f64) as f32 * k);
+            let half = if ladder % 10 == 0 {
+                ball.width().min(300.0) * 0.14
+            } else {
+                ball.width().min(300.0) * 0.07
+            };
+            painter.line_segment([at - u * half, at + u * half], Stroke::new(1.2, Color32::WHITE));
+            if ladder % 10 == 0 {
+                let text = format!("{}", ladder.abs());
+                painter.text(at + u * (half + 4.0), Align2::LEFT_CENTER, &text, mono(10.0), Color32::WHITE);
+                painter.text(at - u * (half + 4.0), Align2::RIGHT_CENTER, &text, mono(10.0), Color32::WHITE);
+            }
+        }
+        ladder += 5;
+    }
+    // Bank scale: fixed ticks along an arc, and a pointer that turns with the horizon.
+    let rad = ball.height().min(ball.width()) * 0.42;
+    for a in [-60.0f32, -45.0, -30.0, -20.0, -10.0, 0.0, 10.0, 20.0, 30.0, 45.0, 60.0] {
+        let t = a.to_radians();
+        let dir = Vec2::new(t.sin(), -t.cos());
+        let len = if a == 0.0 || a.abs() == 30.0 || a.abs() == 60.0 { 10.0 } else { 6.0 };
+        painter.line_segment([c + dir * rad, c + dir * (rad + len)], Stroke::new(1.5, Color32::WHITE));
+    }
+    let up = -n;
+    let tip = c + up * (rad - 1.0);
+    painter.add(egui::Shape::convex_polygon(
+        vec![tip, tip - up * 10.0 + u * 6.0, tip - up * 10.0 - u * 6.0],
+        p.warn,
+        Stroke::NONE,
+    ));
+    // The vehicle: fixed at the centre.
+    let wing = ball.width().min(300.0) * 0.18;
+    let sym = Stroke::new(3.0, p.warn);
+    painter.line_segment([c - Vec2::new(wing, 0.0), c - Vec2::new(wing * 0.35, 0.0)], sym);
+    painter.line_segment([c - Vec2::new(wing * 0.35, 0.0), c + Vec2::new(0.0, 8.0)], sym);
+    painter.line_segment([c + Vec2::new(0.0, 8.0), c + Vec2::new(wing * 0.35, 0.0)], sym);
+    painter.line_segment([c + Vec2::new(wing * 0.35, 0.0), c + Vec2::new(wing, 0.0)], sym);
+    painter.circle_filled(c, 2.5, p.warn);
+    // Readouts in the corners, on a dark backing so they read on sky and ground alike.
+    let back = Color32::from_black_alpha(150);
+    for (pos, align, text) in [
+        (ball.left_top() + Vec2::new(4.0, 4.0), Align2::LEFT_TOP, format!("roll {roll:+.1}°")),
+        (ball.right_top() + Vec2::new(-4.0, 4.0), Align2::RIGHT_TOP, format!("pitch {pitch:+.1}°")),
+    ] {
+        let g = painter.layout_no_wrap(text, mono(12.0), Color32::WHITE);
+        let rect = align.anchor_size(pos, g.size()).expand(3.0);
+        painter.rect_filled(rect, 3.0, back);
+        painter.galley(rect.min + Vec2::splat(3.0), g, Color32::WHITE);
+    }
+    // Heading tape.
+    if hdg.is_finite() {
+        let tape = Rect::from_min_max(Pos2::new(r.min.x, ball.max.y), r.max);
+        let tp = pal();
+        let tpainter = ui_painter_clip(&painter, tape);
+        tpainter.rect_filled(tape, 0.0, tp.background);
+        let per_deg = tape.width() / 90.0;
+        let mut d = ((hdg - 45.0) / 5.0).ceil() * 5.0;
+        while d <= hdg + 45.0 {
+            let x = tape.center().x + ((d - hdg) as f32) * per_deg;
+            let deg = d.rem_euclid(360.0).round() as i64;
+            let major = deg % 30 == 0;
+            tpainter.line_segment(
+                [Pos2::new(x, tape.min.y), Pos2::new(x, tape.min.y + if major { 8.0 } else { 4.0 })],
+                Stroke::new(1.0, tp.dim),
+            );
+            if major {
+                let name = match deg {
+                    0 => "N".to_string(),
+                    90 => "E".to_string(),
+                    180 => "S".to_string(),
+                    270 => "W".to_string(),
+                    _ => format!("{:02}", deg / 10),
+                };
+                tpainter.text(Pos2::new(x, tape.min.y + 9.0), Align2::CENTER_TOP, name, mono(10.0), tp.dim);
+            }
+            d += 5.0;
+        }
+        let bx = Rect::from_center_size(Pos2::new(tape.center().x, tape.center().y), Vec2::new(48.0, tape.height() - 4.0));
+        tpainter.rect_filled(bx, 3.0, tp.panel);
+        tpainter.rect_stroke(bx, 3.0, Stroke::new(1.0, tp.text), egui::StrokeKind::Inside);
+        tpainter.text(
+            bx.center(),
+            Align2::CENTER_CENTER,
+            format!("{:03.0}°", hdg.rem_euclid(360.0)),
+            mono(12.0),
+            tp.text,
+        );
+    }
+}
+
+fn ui_painter_clip(painter: &egui::Painter, r: Rect) -> egui::Painter {
+    let mut q = painter.clone();
+    q.set_clip_rect(r);
+    q
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sky plot
+
+/// Where a satellite is in the sky over the ground station: north up, east right, the zenith
+/// in the middle and the horizon at the rim, with the pass drawn so far.
+fn sky(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+    let p = pal();
+    let Some([az_n, el_n]) = w.angles.as_deref().and_then(|a| Some([a.first()?.clone(), a.get(1)?.clone()])) else {
+        painter.text(r.center(), Align2::CENTER_CENTER, "set angles = [azimuth, elevation]", prop(12.0), p.dim);
+        return;
+    };
+    let rad = (r.height().min(r.width()) / 2.0 - 16.0).max(10.0);
+    let c = Pos2::new(r.min.x + 16.0 + rad, r.center().y);
+    let at = |az: f64, el: f64| {
+        let d = ((90.0 - el.clamp(-5.0, 90.0)) / 90.0) as f32 * rad;
+        let a = (az as f32).to_radians();
+        c + Vec2::new(a.sin(), -a.cos()) * d
+    };
+    painter.circle_filled(c, rad, p.background);
+    for el in [0.0, 30.0, 60.0] {
+        let d = ((90.0 - el) / 90.0) as f32 * rad;
+        painter.circle_stroke(c, d, Stroke::new(1.0, if el == 0.0 { p.dim } else { p.grid }));
+        if el > 0.0 {
+            painter.text(c + Vec2::new(3.0, -d), Align2::LEFT_BOTTOM, format!("{el:.0}°"), mono(9.5), p.dim);
+        }
+    }
+    for (az, name) in [(0.0, "N"), (90.0, "E"), (180.0, "S"), (270.0, "W")] {
+        painter.line_segment([c, at(az, 0.0)], Stroke::new(1.0, p.grid));
+        let a = (az as f32).to_radians();
+        painter.text(
+            c + Vec2::new(a.sin(), -a.cos()) * (rad + 9.0),
+            Align2::CENTER_CENTER,
+            name,
+            prop(11.0),
+            p.dim,
+        );
+    }
+    let az = cx.series(&az_n, w.window_s, 2000);
+    let el = cx.series(&el_n, w.window_s, 2000);
+    let n = az.len().min(el.len());
+    let mut last: Option<Pos2> = None;
+    for k in 0..n {
+        let (a, e) = (az[k].1, el[k].1);
+        if !a.is_finite() || !e.is_finite() || e < 0.0 {
+            last = None;
+            continue;
+        }
+        let q = at(a, e);
+        if let Some(l) = last {
+            painter.line_segment([l, q], Stroke::new(2.0, p.track));
+        }
+        last = Some(q);
+    }
+    let now = cx.latest(&az_n).zip(cx.latest(&el_n)).map(|(a, e)| (a.1, e.1));
+    let text_x = c.x + rad + 22.0;
+    match now {
+        Some((a, e)) => {
+            let up = e >= 0.0;
+            let q = at(a, e.max(0.0));
+            if up {
+                painter.circle_filled(q, 6.0, p.warn);
+                painter.circle_stroke(q, 9.0, Stroke::new(1.5, p.warn));
+            } else {
+                painter.circle_stroke(q, 5.0, Stroke::new(1.5, p.dim));
+            }
+            if text_x + 90.0 < r.max.x {
+                painter.text(Pos2::new(text_x, r.min.y + 4.0), Align2::LEFT_TOP, "azimuth", prop(10.0), p.dim);
+                painter.text(
+                    Pos2::new(text_x, r.min.y + 16.0),
+                    Align2::LEFT_TOP,
+                    format!("{a:.1}°"),
+                    mono(18.0),
+                    p.text,
+                );
+                painter.text(Pos2::new(text_x, r.min.y + 46.0), Align2::LEFT_TOP, "elevation", prop(10.0), p.dim);
+                painter.text(
+                    Pos2::new(text_x, r.min.y + 58.0),
+                    Align2::LEFT_TOP,
+                    format!("{e:.1}°"),
+                    mono(18.0),
+                    if up { p.text } else { p.dim },
+                );
+                painter.text(
+                    Pos2::new(text_x, r.min.y + 88.0),
+                    Align2::LEFT_TOP,
+                    if up { "in view" } else { "below the horizon" },
+                    prop(11.0),
+                    if up { p.good } else { p.dim },
+                );
+            } else {
+                painter.text(r.right_top(), Align2::RIGHT_TOP, format!("az {a:.0}°  el {e:.0}°"), mono(11.0), p.text);
+            }
+        }
+        None => {
+            painter.text(c, Align2::CENTER_CENTER, "no pointing data", prop(12.0), p.dim);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Map with imagery tiles
+
+/// What `source.toml` beside a tile folder says about it.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+struct TileMeta {
+    #[serde(default)]
+    credit: Option<String>,
+    #[serde(default)]
+    zoom: Option<[u32; 2]>,
+    #[serde(default)]
+    centre: Option<[f64; 2]>,
+    #[serde(default)]
+    radius_km: Option<f64>,
+}
+
+fn tile_meta(dir: &str) -> Option<TileMeta> {
+    let text = std::fs::read_to_string(std::path::Path::new(dir).join("source.toml")).ok()?;
+    toml::from_str(&text).ok()
+}
+
+/// Web Mercator: world pixels at zoom `z`, 256 to a tile.
+fn merc(lat: f64, lon: f64, z: u32) -> (f64, f64) {
+    let n = 256.0 * 2f64.powi(z as i32);
+    let lat = lat.clamp(-85.05, 85.05).to_radians();
+    (
+        (lon + 180.0) / 360.0 * n,
+        (1.0 - (lat.tan() + 1.0 / lat.cos()).ln() / std::f64::consts::PI) / 2.0 * n,
+    )
+}
+
+fn load_tile(ctx: &egui::Context, path: &std::path::Path) -> Option<egui::TextureHandle> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(ctx.load_texture(path.to_string_lossy(), color, egui::TextureOptions::LINEAR))
+}
+
+/// Text on a dark backing, so it reads over imagery.
+fn label_on(painter: &egui::Painter, pos: Pos2, align: Align2, text: String, font: FontId, colour: Color32) -> Rect {
+    let g = painter.layout_no_wrap(text, font, colour);
+    let rect = align.anchor_size(pos, g.size()).expand(3.0);
+    painter.rect_filled(rect, 3.0, Color32::from_black_alpha(170));
+    painter.galley(rect.min + Vec2::splat(3.0), g, colour);
+    rect
+}
+
+/// The ground track over satellite imagery kept beside the layout, at a fixed scale around
+/// the site. Nothing is fetched while the console runs: without the tiles it says so and
+/// draws the coastline map instead.
+fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, state: &mut DashState) {
+    let Some(dir) = w.tiles.clone() else {
+        coast_map(painter, cx, w, r);
+        return;
+    };
+    let p = pal();
+    let meta = state.tile_meta.entry(dir.clone()).or_insert_with(|| tile_meta(&dir)).clone();
+    let Some(meta) = meta else {
+        coast_map(painter, cx, w, r);
+        label_on(
+            painter,
+            r.left_bottom() + Vec2::new(4.0, -22.0),
+            Align2::LEFT_BOTTOM,
+            "no map imagery in this workspace yet: run scripts/fetch-tiles.py".into(),
+            prop(10.5),
+            p.warn,
+        );
+        return;
+    };
+    let pts = track(cx, w, 4000);
+    let centre = w
+        .centre
+        .or(meta.centre)
+        .or_else(|| pts.first().map(|q| [q[0], q[1]]))
+        .unwrap_or([0.0, 0.0]);
+    let radius_m = w.radius_m.or(meta.radius_km.map(|k| k * 1000.0)).unwrap_or(2000.0).max(10.0);
+    let [z_lo, z_hi] = meta.zoom.unwrap_or([0, 18]);
+    let half = r.width().min(r.height()) / 2.0;
+    let m_per_px0 = 156_543.033_92 * centre[0].to_radians().cos();
+    let want = radius_m / half as f64;
+    let z = ((m_per_px0 / want).log2().floor() as i64).clamp(z_lo as i64, z_hi as i64) as u32;
+    let tile_m_per_px = m_per_px0 / 2f64.powi(z as i32);
+    let s = (tile_m_per_px / want) as f32; // screen pixels per tile pixel
+    let (cwx, cwy) = merc(centre[0], centre[1], z);
+    let to_screen = |lat: f64, lon: f64| {
+        let (x, y) = merc(lat, lon, z);
+        Pos2::new(r.center().x + ((x - cwx) as f32) * s, r.center().y + ((y - cwy) as f32) * s)
+    };
+    let painter = painter.with_clip_rect(r);
+    painter.rect_filled(r, 0.0, Color32::from_rgb(20, 24, 28));
+    let span_x = (r.width() / 2.0 / s) as f64;
+    let span_y = (r.height() / 2.0 / s) as f64;
+    let (tx0, tx1) = (((cwx - span_x) / 256.0).floor() as i64, ((cwx + span_x) / 256.0).floor() as i64);
+    let (ty0, ty1) = (((cwy - span_y) / 256.0).floor() as i64, ((cwy + span_y) / 256.0).floor() as i64);
+    let mut drawn = 0;
+    let max_index = 2i64.pow(z) - 1;
+    for ty in ty0.max(0)..=ty1.min(max_index) {
+        for tx in tx0.max(0)..=tx1.min(max_index) {
+            let key = (dir.clone(), z, tx as u32, ty as u32);
+            let tex = state
+                .tiles
+                .entry(key)
+                .or_insert_with(|| {
+                    let path = std::path::Path::new(&dir)
+                        .join(z.to_string())
+                        .join(tx.to_string())
+                        .join(format!("{ty}.jpg"));
+                    load_tile(ui.ctx(), &path)
+                })
+                .clone();
+            if let Some(tex) = tex {
+                let min = Pos2::new(
+                    r.center().x + ((tx as f64 * 256.0 - cwx) as f32) * s,
+                    r.center().y + ((ty as f64 * 256.0 - cwy) as f32) * s,
+                );
+                let rect = Rect::from_min_size(min, Vec2::splat(256.0 * s));
+                painter.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                drawn += 1;
+            }
+        }
+    }
+    if drawn == 0 {
+        label_on(
+            &painter,
+            r.center(),
+            Align2::CENTER_CENTER,
+            "no imagery tiles for this view".into(),
+            prop(11.0),
+            p.dim,
+        );
+    }
+    // Range rings around the site, at round distances.
+    let ring = geo::scale_bar(radius_m / 1000.0 * 2.0).0; // km, at most half the radius
+    let site = to_screen(centre[0], centre[1]);
+    let px_per_km = 1000.0 / want as f32;
+    for kmul in [1.0, 2.0] {
+        let d = ring * kmul;
+        let rr = d as f32 * px_per_km;
+        painter.circle_stroke(site, rr, Stroke::new(1.0, Color32::from_white_alpha(110)));
+        let label = if d < 1.0 {
+            format!("{:.0} m", d * 1000.0)
+        } else {
+            format!("{d:.1} km").replace(".0 km", " km")
+        };
+        painter.text(
+            site + Vec2::new(rr * 0.71 + 3.0, -rr * 0.71 - 3.0),
+            Align2::LEFT_BOTTOM,
+            label,
+            mono(10.0),
+            Color32::from_white_alpha(200),
+        );
+    }
+    painter.circle_stroke(site, 5.0, Stroke::new(2.0, Color32::WHITE));
+    // The track, with a dark edge so it reads over desert and over water.
+    if pts.len() >= 2 {
+        let line: Vec<Pos2> = pts.iter().map(|q| to_screen(q[0], q[1])).collect();
+        painter.add(egui::Shape::line(line.clone(), Stroke::new(4.0, Color32::from_black_alpha(160))));
+        painter.add(egui::Shape::line(line, Stroke::new(2.0, p.warn)));
+    }
+    if let Some(last) = pts.last() {
+        let q = to_screen(last[0], last[1]);
+        painter.circle_filled(q, 6.0, p.warn);
+        painter.circle_stroke(q, 6.0, Stroke::new(1.5, Color32::BLACK));
+        let (e, n) = {
+            let lat0 = centre[0].to_radians();
+            (
+                (last[1] - centre[1]).to_radians() * 6_371_000.0 * lat0.cos(),
+                (last[0] - centre[0]).to_radians() * 6_371_000.0,
+            )
+        };
+        let dist = (e * e + n * n).sqrt();
+        let brg = e.atan2(n).to_degrees().rem_euclid(360.0);
+        let mut text = format!(
+            "{:.5}, {:.5}\n{} from site, bearing {brg:03.0}°",
+            last[0],
+            last[1],
+            if dist < 1000.0 {
+                format!("{dist:.0} m")
+            } else {
+                format!("{:.2} km", dist / 1000.0)
+            }
+        );
+        if w.alt.is_some() {
+            text.push_str(&format!("\naltitude {:.0} m", last[2]));
+        }
+        label_on(
+            &painter,
+            r.left_top() + Vec2::new(6.0, 6.0),
+            Align2::LEFT_TOP,
+            text,
+            mono(11.0),
+            Color32::WHITE,
+        );
+    } else {
+        label_on(
+            &painter,
+            r.left_top() + Vec2::new(6.0, 6.0),
+            Align2::LEFT_TOP,
+            "no position data yet".into(),
+            prop(11.0),
+            Color32::WHITE,
+        );
+    }
+    // North, scale and credit.
+    let north = Pos2::new(r.max.x - 18.0, r.min.y + 22.0);
+    painter.add(egui::Shape::convex_polygon(
+        vec![north + Vec2::new(0.0, -12.0), north + Vec2::new(6.0, 6.0), north + Vec2::new(-6.0, 6.0)],
+        Color32::WHITE,
+        Stroke::new(1.0, Color32::BLACK),
+    ));
+    painter.text(north + Vec2::new(0.0, 8.0), Align2::CENTER_TOP, "N", prop(10.0), Color32::WHITE);
+    let width_km = r.width() as f64 * want / 1000.0;
+    let (km, label) = geo::scale_bar(width_km);
+    let bar = km as f32 * px_per_km;
+    let y = r.max.y - 24.0;
+    let x0 = r.min.x + 10.0;
+    painter.line_segment(
+        [Pos2::new(x0, y), Pos2::new(x0 + bar, y)],
+        Stroke::new(4.0, Color32::from_black_alpha(170)),
+    );
+    painter.line_segment([Pos2::new(x0, y), Pos2::new(x0 + bar, y)], Stroke::new(2.0, Color32::WHITE));
+    painter.text(Pos2::new(x0, y + 3.0), Align2::LEFT_TOP, label, mono(10.0), Color32::WHITE);
+    if let Some(credit) = meta.credit {
+        label_on(
+            &painter,
+            r.right_bottom() + Vec2::new(-4.0, -4.0),
+            Align2::RIGHT_BOTTOM,
+            credit,
+            prop(9.5),
+            Color32::from_white_alpha(220),
+        );
+    }
+}

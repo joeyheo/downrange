@@ -1,0 +1,103 @@
+# Mission schema for the Downrange demo survey drone: `downrange-gen --scenario drone`.
+# A quadcopter mapping a field at 60 m on a six-cell, 10 Ah battery.
+
+downrange_schema = 2
+
+[mission]
+name = "demo-drone"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 262144
+retention_s = 3600
+memory_budget_mb = 128
+
+[[packet]]
+id = 1
+name = "att"
+rate_hz = 10
+  [[packet.field]]
+  name = "roll"
+  type = "f32"
+  unit = "deg"
+  limit = { alarm_low = -40.0, warn_low = -30.0, warn_high = 30.0, alarm_high = 40.0 }
+  [[packet.field]]
+  name = "pitch"
+  type = "f32"
+  unit = "deg"
+  limit = { alarm_low = -40.0, warn_low = -30.0, warn_high = 30.0, alarm_high = 40.0 }
+  [[packet.field]]
+  name = "heading"
+  type = "f32"
+  unit = "deg"
+
+[[packet]]
+id = 2
+name = "pos"
+rate_hz = 5
+  [[packet.field]]
+  name = "lat"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "lon"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  # Height above home.
+  [[packet.field]]
+  name = "height"
+  type = "f32"
+  unit = "m"
+  limit = { warn_high = 110.0, alarm_high = 120.0 }
+  [[packet.field]]
+  name = "ground_speed"
+  type = "f32"
+  unit = "m/s"
+  [[packet.field]]
+  name = "climb"
+  type = "f32"
+  unit = "m/s"
+  [[packet.field]]
+  name = "sats"
+  type = "u8"
+  limit = { alarm_low = 6.0, warn_low = 10.0, persist = 3 }
+
+[[packet]]
+id = 3
+name = "status"
+rate_hz = 2
+  [[packet.field]]
+  name = "battery"
+  type = "f32"
+  unit = "V"
+  limit = { alarm_low = 21.0, warn_low = 21.6, persist = 4 }
+  [[packet.field]]
+  name = "current"
+  type = "f32"
+  unit = "A"
+  limit = { warn_high = 45.0, alarm_high = 60.0 }
+  [[packet.field]]
+  name = "used"
+  type = "f32"
+  unit = "mAh"
+  [[packet.field]]
+  name = "remaining"
+  type = "f32"
+  unit = "%"
+  limit = { alarm_low = 20.0, warn_low = 30.0 }
+  [[packet.field]]
+  name = "rc_rssi"
+  type = "f32"
+  unit = "dBm"
+  limit = { alarm_low = -95.0, warn_low = -85.0, persist = 3 }
+  [[packet.field]]
+  name = "mode"
+  type = "u8"
+  states = { "0" = "DISARMED", "1" = "ARMED", "2" = "TAKEOFF", "3" = "MISSION", "4" = "RTL", "5" = "LAND" }

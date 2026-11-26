@@ -1,0 +1,172 @@
+# Mission schema for the Downrange demo rocket.
+# downrange-gen produces exactly these packets. downranged decodes them from this file alone.
+#
+# Every [[packet.field]] becomes one channel named "<packet>.<field>".
+# Engineering value = raw * scale + offset. Fields are packed little-endian in the order listed.
+
+downrange_schema = 2
+
+[mission]
+name = "demo-rocket"
+
+[link]
+udp = "127.0.0.1:48620"     # downranged listens here for telemetry
+
+[server]
+tcp = "127.0.0.1:48621"     # downrange-ui connects here
+
+[store]
+capacity = 262144            # upper limit on samples kept in memory per channel
+retention_s = 1800           # keep 30 minutes for packets that declare rate_hz
+memory_budget_mb = 256       # hard ceiling for all channel buffers together
+
+# Analysis module. Remove this section and Downrange is a plain recorder and plotter.
+# "rocket-vertical" assumes near-vertical flight: see docs/03-intelligence-spec.md.
+[analysis]
+module = "rocket-vertical"
+
+[analysis.inputs]
+accel = "imu.az"             # specific force along the thrust axis
+baro = "baro.alt"            # barometric altitude above the pad
+
+[analysis.params]
+beta = 880.0                 # ballistic coefficient in coast, mass / (Cd * area), kg/m^2
+beta_sigma_frac = 0.10       # how well you know it, 1-sigma
+accel_sigma = 0.15           # accelerometer noise, m/s^2, 1-sigma per sample
+baro_sigma = 0.8             # barometer noise, m, 1-sigma per sample
+
+# 100 Hz. Body-frame inertial data. az is the specific force along the thrust axis:
+# +9.81 at rest on the pad, about 0 in free fall.
+[[packet]]
+id = 1
+name = "imu"
+rate_hz = 100
+  [[packet.field]]
+  name = "ax"
+  type = "i16"
+  scale = 0.01
+  unit = "m/s^2"
+  frame = "body"
+  [[packet.field]]
+  name = "ay"
+  type = "i16"
+  scale = 0.01
+  unit = "m/s^2"
+  frame = "body"
+  [[packet.field]]
+  name = "az"
+  type = "i16"
+  scale = 0.01
+  unit = "m/s^2"
+  frame = "body"
+  [[packet.field]]
+  name = "gx"
+  type = "i16"
+  scale = 0.001
+  unit = "rad/s"
+  frame = "body"
+  [[packet.field]]
+  name = "gy"
+  type = "i16"
+  scale = 0.001
+  unit = "rad/s"
+  frame = "body"
+  [[packet.field]]
+  name = "gz"
+  type = "i16"
+  scale = 0.001
+  unit = "rad/s"
+  frame = "body"
+
+# 50 Hz. Barometric altitude above the pad.
+[[packet]]
+id = 2
+name = "baro"
+rate_hz = 50
+  [[packet.field]]
+  name = "alt"
+  type = "f32"
+  unit = "m"
+  [[packet.field]]
+  name = "pressure"
+  type = "u32"
+  unit = "Pa"
+  [[packet.field]]
+  name = "temp"
+  type = "i16"
+  scale = 0.01
+  unit = "degC"
+
+# 10 Hz.
+[[packet]]
+id = 3
+name = "gps"
+rate_hz = 10
+  [[packet.field]]
+  name = "lat"
+  type = "i32"
+  scale = 1e-7
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "lon"
+  type = "i32"
+  scale = 1e-7
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "alt"
+  type = "i32"
+  scale = 0.001
+  unit = "m"
+  [[packet.field]]
+  name = "vel_up"
+  type = "i16"
+  scale = 0.01
+  unit = "m/s"
+  [[packet.field]]
+  name = "sats"
+  type = "u8"
+  [[packet.field]]
+  name = "fix"
+  type = "u8"
+
+# 10 Hz.
+[[packet]]
+id = 4
+name = "status"
+rate_hz = 10
+  [[packet.field]]
+  name = "battery"
+  type = "u16"
+  scale = 0.001
+  unit = "V"
+  limit = { alarm_low = 6.6, warn_low = 7.0, persist = 3 }
+  [[packet.field]]
+  name = "phase"
+  type = "u8"
+  states = { "0" = "PAD", "1" = "BOOST", "2" = "COAST", "3" = "DESCENT", "4" = "LANDED" }
+  [[packet.field]]
+  name = "rssi"
+  type = "i8"
+  unit = "dBm"
+  # The simulated link weakens with altitude. This warns near apogee so the demo shows a limit at work.
+  limit = { alarm_low = -85.0, warn_low = -68.0, persist = 3, hysteresis = 1.0 }
+  [[packet.field]]
+  name = "cpu"
+  type = "u8"
+  unit = "%"
+
+# Derived channels: computed by the daemon from the fields above, stored, recorded-by-replay,
+# plotted and limit-checked like any other channel. See docs/11-mission-file.md.
+[[derived]]
+name = "imu.g"
+expr = "imu.az / g0"
+unit = "g"
+limit = { warn_high = 5.0, alarm_high = 12.0, persist = 2, hysteresis = 0.2 }
+
+[[derived]]
+name = "nav.alt_disagree"
+expr = "baro.alt - gps.alt"
+unit = "m"
+limit = { alarm_low = -60.0, warn_low = -25.0, warn_high = 25.0, alarm_high = 60.0, persist = 5 }

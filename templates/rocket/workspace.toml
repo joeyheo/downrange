@@ -1,0 +1,6 @@
+# Downrange workspace. `downrange open <this folder>` reads it. docs/18-workspaces.md
+downrange_workspace = 1
+name = "Sounding rocket"
+about = "A real flight: Prometheus at Spaceport America Cup 2022, from its own flight computer."
+# Played back from the rocket's log as if live. Delete this line when you connect your own.
+simulator = "flight"

@@ -1,0 +1,67 @@
+# cargo-deny configuration: licence and advisory checks for every dependency in Cargo.lock.
+#
+#   cargo install cargo-deny --locked
+#   cargo deny check
+#
+# CI runs this on every push. See docs/10-fuzzing.md for what it does and does not show.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+# A known vulnerability or an unsound crate fails the build. Add an entry here only with a
+# reason and a date, so every exception is visible in review.
+ignore = []
+
+[licenses]
+version = 2
+# Permissive licences only for what Downrange is built from. Downrange itself is AGPL, but it is also
+# sold under a commercial licence, so no dependency may carry copyleft terms that would follow
+# it into the commercial build. Downrange's own crates are not checked here.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "CC0-1.0",
+    "MPL-2.0",
+    # Fonts bundled with egui.
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# The workspace's own crates carry Downrange's licence and are never published.
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+# Offline-first is a property of the dependency tree, not only of our code. None of these may
+# appear: an HTTP or TLS client in the tree is how "phone home" features arrive unnoticed.
+deny = [
+    { crate = "reqwest", reason = "no HTTP client in Downrange" },
+    { crate = "hyper", reason = "no HTTP client or server in Downrange" },
+    { crate = "ureq", reason = "no HTTP client in Downrange" },
+    { crate = "curl", reason = "no HTTP client in Downrange" },
+    { crate = "isahc", reason = "no HTTP client in Downrange" },
+    { crate = "openssl", reason = "no TLS client in Downrange" },
+    { crate = "native-tls", reason = "no TLS client in Downrange" },
+    { crate = "rustls", reason = "no TLS client in Downrange" },
+    { crate = "tungstenite", reason = "no WebSocket client in Downrange" },
+    { crate = "webbrowser", reason = "Downrange does not open URLs" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

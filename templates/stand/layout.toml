@@ -1,0 +1,379 @@
+# Engine test stand: console
+# Simulated hot-fire on a test stand, with its P&ID bound to live channels.
+# Page 1 is the whole picture on one screen. The later pages are detail.
+# Page 1 is three stacks of boxes, each sized to its contents. The order below is what
+# places them: each widget goes in the first free spot, reading left to right, top down.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+# Twelve columns need about 1,100 points. Narrower than that, the page drops columns and reflows.
+min_column_width = 84.0
+
+# Time. The simulated stand fires 25 s into every 60 s cycle, so T-0 is planned at 25 s of
+# vehicle time and moves to the moment the state really reads FIRE.
+[time]
+t0 = 25.0
+t0_when = "prop.state == FIRE"
+period_s = 60.0
+
+# The planned sequence, in seconds from T-0. Each step starts when its condition first holds,
+# or on time if it has none. The timeline shows all of it before it happens.
+[[sequence]]
+name = "Safe"
+at = -25.0
+[[sequence]]
+name = "Pressurise"
+at = -15.0
+when = "prop.state == PRESS"
+[[sequence]]
+name = "Chill"
+at = -5.0
+when = "prop.state == CHILL"
+[[sequence]]
+name = "Fire"
+at = 0.0
+duration_s = 15.0
+when = "prop.state == FIRE"
+[[sequence]]
+name = "Shutdown"
+at = 15.0
+when = "prop.state == SHUTDOWN"
+[[sequence]]
+name = "Purge"
+at = 17.0
+when = "prop.state == PURGE"
+[[sequence]]
+name = "Safed"
+at = 30.0
+duration_s = 5.0
+when = "prop.state == SAFE"
+
+# The clock strip under the top bar. Add or remove clocks with "clocks" in the workstation.
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "met"
+label = "TEST TIME"
+[[clock]]
+kind = "next"
+[[clock]]
+kind = "since"
+step = "Fire"
+label = "SINCE IGNITION"
+[[clock]]
+kind = "dwell"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Stand"
+columns = 12
+# Half-height rows, so a box can be sized to what is in it.
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  channel = "prop.state"
+  title = "State"
+  span = [3, 2]
+
+  [[page.widget]]
+  kind = "schematic"
+  title = "Feed system"
+  span = [6, 7]
+  grid = [100.0, 62.0]
+
+    # Pressurant, and the valve that lets it into both tanks.
+    [[page.widget.item]]
+    kind = "tank"
+    at = [50.0, 7.0]
+    size = [16.0, 8.0]
+    label = "He"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[50.0, 11.0], [50.0, 17.0]]
+    [[page.widget.item]]
+    kind = "valve"
+    at = [50.0, 17.0]
+    vertical = true
+    channel = "prop.press_valve"
+    label = "PV"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[22.0, 22.0], [22.0, 20.0], [78.0, 20.0], [78.0, 22.0]]
+    channel = "prop.press_valve"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[50.0, 17.0], [50.0, 20.0]]
+    channel = "prop.press_valve"
+
+    # LOX side.
+    [[page.widget.item]]
+    kind = "tank"
+    at = [22.0, 33.0]
+    size = [14.0, 22.0]
+    label = "LOX"
+    channel = "prop.lox_level"
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [6.0, 28.0]
+    channel = "prop.lox_tank_p"
+    label = "PT-LOX"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[22.0, 44.0], [22.0, 50.0], [42.0, 50.0]]
+    channel = "prop.lox_mv"
+    [[page.widget.item]]
+    kind = "valve"
+    at = [32.0, 50.0]
+    channel = "prop.lox_mv"
+    label = "LOX-MV"
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [10.0, 50.0]
+    channel = "temps.lox_line"
+    label = "TC-LINE"
+
+    # Fuel side.
+    [[page.widget.item]]
+    kind = "tank"
+    at = [78.0, 33.0]
+    size = [14.0, 22.0]
+    label = "FUEL"
+    channel = "prop.fuel_level"
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [94.0, 28.0]
+    channel = "prop.fuel_tank_p"
+    label = "PT-FUEL"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[78.0, 44.0], [78.0, 50.0], [58.0, 50.0]]
+    channel = "prop.fuel_mv"
+    [[page.widget.item]]
+    kind = "valve"
+    at = [68.0, 50.0]
+    channel = "prop.fuel_mv"
+    label = "FUEL-MV"
+
+    # Vent and purge.
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[29.0, 24.0], [38.0, 24.0]]
+    channel = "prop.vent_valve"
+    [[page.widget.item]]
+    kind = "valve"
+    at = [36.0, 24.0]
+    channel = "prop.vent_valve"
+    label = "VENT"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[50.0, 36.0], [50.0, 47.0]]
+    channel = "prop.purge_valve"
+    [[page.widget.item]]
+    kind = "valve"
+    at = [50.0, 40.0]
+    vertical = true
+    channel = "prop.purge_valve"
+    label = "PURGE"
+
+    # Chamber.
+    [[page.widget.item]]
+    kind = "engine"
+    at = [50.0, 52.0]
+    channel = "prop.fuel_mv"
+    label = ""
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [50.0, 31.0]
+    channel = "prop.chamber_p"
+    label = "PT-CHAMBER"
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [90.0, 58.0]
+    channel = "temps.nozzle"
+    label = "TC-NOZZLE"
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [10.0, 58.0]
+    channel = "prop.igniter"
+    label = "IGNITER"
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Thrust"
+  channels = ["prop.thrust"]
+  span = [3, 4]
+  x_range = [-25.0, 35.0]
+  min = 0.0
+  max = 2500.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "Valves and levels"
+  channels = ["prop.press_valve", "prop.lox_mv", "prop.fuel_mv", "prop.purge_valve", "prop.vent_valve", "prop.igniter", "prop.lox_level", "prop.fuel_level"]
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Tank pressures"
+  channels = ["prop.lox_tank_p", "prop.fuel_tank_p"]
+  span = [3, 4]
+  x_range = [-25.0, 35.0]
+  min = 0.0
+  max = 3000.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "Engine"
+  channels = ["prop.chamber_p", "prop.thrust", "prop.impulse", "prop.lox_tank_p", "prop.fuel_tank_p", "prop.tank_dp", "prop.chamber_rate", "temps.nozzle", "temps.lox_line"]
+  span = [3, 4]
+
+  [[page.widget]]
+  kind = "timeline"
+  channel = "prop.state"
+  title = "Sequence"
+  span = [6, 3]
+  x_range = [-25.0, 35.0]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Levels"
+  channels = ["prop.lox_level", "prop.fuel_level"]
+  span = [3, 4]
+  x_range = [-25.0, 35.0]
+  min = 0.0
+  max = 100.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Chamber pressure"
+  channels = ["prop.chamber_p"]
+  span = [6, 6]
+  x_range = [-25.0, 35.0]
+  min = 0.0
+  max = 2000.0
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 2]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Temperatures"
+  channels = ["temps.nozzle", "temps.lox_line"]
+  span = [3, 4]
+  x_range = [-25.0, 35.0]
+  min = -200.0
+  max = 900.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Chamber pressure rate"
+  channels = ["prop.chamber_rate"]
+  span = [3, 4]
+  x_range = [-25.0, 35.0]
+
+[[page]]
+name = "Trends"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Tank and chamber pressure"
+  channels = ["prop.lox_tank_p", "prop.fuel_tank_p", "prop.chamber_p"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Thrust and impulse"
+  channels = ["prop.thrust", "prop.impulse"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Levels"
+  channels = ["prop.lox_level", "prop.fuel_level"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Temperatures"
+  channels = ["temps.nozzle", "temps.lox_line"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Chamber pressure rate"
+  channels = ["prop.chamber_rate"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Tank pressure difference"
+  channels = ["prop.tank_dp"]
+  values = true
+  window_s = 120.0
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "prop"
+  channels = ["prop.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "temps"
+  channels = ["temps.*"]
+  span = [4, 6]
+
+# The procedure panel. Tick steps off during a run. A step with a channel shows its value.
+[[procedure]]
+text = "Test area clear, cameras recording"
+
+[[procedure]]
+text = "Tanks pressurised"
+channel = "prop.lox_tank_p"
+when = "prop.lox_tank_p >= 2300"
+
+[[procedure]]
+text = "Fuel tank at pressure"
+channel = "prop.fuel_tank_p"
+when = "prop.fuel_tank_p >= 2200"
+
+[[procedure]]
+text = "LOX line chilled"
+channel = "temps.lox_line"
+after = "Chill"
+
+[[procedure]]
+text = "Fire. Watch chamber pressure"
+channel = "prop.chamber_p"
+after = "Fire"
+
+[[procedure]]
+text = "Purge complete, vents open"
+channel = "prop.vent_valve"
+after = "Safed"

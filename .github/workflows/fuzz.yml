@@ -1,0 +1,39 @@
+# Coverage-guided fuzzing with libFuzzer. On demand from the Actions tab.
+# Ten minutes per target by default. A crash uploads the input that caused it.
+#
+# STATUS: written, not yet run. cargo-fuzz needs a nightly toolchain, which the machine this
+# was developed on could not install. See docs/10-fuzzing.md.
+name: fuzz
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per target
+        default: "600"
+
+jobs:
+  libfuzzer:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [wire, raw, datagrams, mission, stream, recording]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - run: cargo install cargo-fuzz --locked
+      # The recording target hits a known allocation issue in the MCAP library (finding F1),
+      # so it runs with a 5 GB allocation limit instead of libFuzzer's 2 GB default.
+      - run: >
+          cargo +nightly fuzz run ${{ matrix.target }} --
+          -max_total_time=${{ github.event.inputs.seconds || '600' }}
+          -max_len=65536
+          ${{ matrix.target == 'recording' && '-malloc_limit_mb=5000 -rss_limit_mb=6000' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts

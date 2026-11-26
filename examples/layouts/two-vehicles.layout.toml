@@ -1,0 +1,84 @@
+# Two vehicles on one page, and a second window. Each vehicle is its own daemon.
+# From the repository root, with both demo daemons running (see docs/12-dashboards.md):
+#   downrange-ui --connect 127.0.0.1:48621 --connect 127.0.0.1:48631 \
+#             --layout examples/layouts/two-vehicles.layout.toml --page Fleet
+#
+# A widget with no `vehicle` shows the vehicle picked in the tab row.
+
+theme = "dark"
+
+[ui]
+health_bar = false
+
+# Opens at start, as its own window. Drag it to another monitor.
+[[window]]
+page = "Attitude"
+vehicle = "demo-orbit"
+size = [700.0, 520.0]
+
+[[page]]
+name = "Fleet"
+columns = 6
+row_height = 140.0
+
+  [[page.widget]]
+  kind = "text"
+  text = "Rocket"
+  span = [3, 1]
+
+  [[page.widget]]
+  kind = "text"
+  text = "Satellite"
+  span = [3, 1]
+
+  [[page.widget]]
+  kind = "stat"
+  vehicle = "demo-rocket"
+  channel = "baro.alt"
+
+  [[page.widget]]
+  kind = "timeline"
+  vehicle = "demo-rocket"
+  channel = "status.phase"
+  span = [2, 1]
+
+  [[page.widget]]
+  kind = "stat"
+  vehicle = "demo-orbit"
+  channel = "nav.alt_km"
+
+  [[page.widget]]
+  kind = "bar"
+  vehicle = "demo-orbit"
+  channel = "eps.vbat"
+
+  [[page.widget]]
+  kind = "timeline"
+  vehicle = "demo-orbit"
+  channel = "eps.eclipse"
+
+  [[page.widget]]
+  kind = "plot"
+  vehicle = "demo-rocket"
+  channels = ["baro.alt", "gps.alt"]
+  span = [3, 2]
+
+  [[page.widget]]
+  kind = "map"
+  vehicle = "demo-orbit"
+  lat = "nav.lat"
+  lon = "nav.lon"
+  span = [3, 2]
+
+[[page]]
+name = "Attitude"
+columns = 2
+row_height = 220.0
+
+  [[page.widget]]
+  kind = "attitude"
+  vehicle = "demo-orbit"
+  title = "Your own model: examples/models/rocket.stl"
+  quat = ["att.qw", "att.qx", "att.qy", "att.qz"]
+  model = "../models/rocket.stl"
+  span = [2, 2]

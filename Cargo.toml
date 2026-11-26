@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = ["crates/downrange-core", "crates/downrange-flight", "crates/downrange-setup", "crates/downrange-wasm", "apps/downranged", "apps/downrange-gen", "apps/downrange-ui"]
+
+[workspace.package]
+version = "0.3.0-alpha.1"
+edition = "2021"
+# Open source, with a commercial licence for those who need one. See LICENSING.md.
+license = "AGPL-3.0-only"
+repository = "https://github.com/joeyheo/downrange"
+rust-version = "1.95"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+# float_roundtrip: a number that goes through JSON must come back bit-identical. Analysis records rely on it.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+toml = "1"
+
+[profile.release]
+debug = 1
+
+# The flight acceptance tests run hundreds of simulated flights. Optimize that crate even in dev builds.
+[profile.dev.package.downrange-flight]
+opt-level = 2
+
+# The WebAssembly build of the browser version. Small, no debug info.
+[profile.web]
+inherits = "release"
+debug = 0
+strip = true
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

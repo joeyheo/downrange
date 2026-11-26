@@ -1,0 +1,6 @@
+# Downrange workspace. `downrange open <this folder>` reads it. docs/18-workspaces.md
+downrange_workspace = 1
+name = "Satellite"
+about = "A simulated satellite: ground track, globe and attitude."
+# Simulated data for this template. Delete this line when you connect your own.
+simulator = "orbit"

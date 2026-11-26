@@ -1,0 +1,29 @@
+name: Something broke
+description: A crash, wrong number, or something that doesn't work as described.
+labels: [bug]
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: Steps someone else could follow.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "If Downrange printed an error or showed one on screen, paste it. `downrange open` keeps the daemon's log in your temp folder (downranged-open-*.log)."
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: Computer and Downrange version
+    validations:
+      required: true

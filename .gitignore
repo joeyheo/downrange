@@ -1,0 +1,8 @@
+/target
+*.mcap
+/bench/results/*.tmp
+.DS_Store
+/validation-*.txt
+site-dist/
+/dist
+/site-out

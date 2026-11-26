@@ -1,0 +1,271 @@
+# High-altitude balloon: flight console.
+# A simulated latex balloon with a small payload, released near Hancock, Maryland, up to
+# about 31 km and down under a parachute, drifting east on the winds aloft. Air pressure and
+# temperature follow the US Standard Atmosphere; the wind profile is made up. One flight is
+# about 2.5 hours of vehicle time, played 10 times faster than real time, so the flight
+# clocks below run 10 times faster than the wall clock.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+# Twelve columns need about 1,100 points. Narrower than that, the page drops columns and reflows.
+min_column_width = 84.0
+
+# Time. T-0 is release: planned 300 s into each run, moved to the moment the payload reports
+# ASCENT. A new flight starts every 9,300 s. Maryland keeps Eastern Time, UTC-5 in winter.
+[time]
+t0 = 300.0
+t0_when = "sensors.state == ASCENT"
+period_s = 9300.0
+site_zone = "EST"
+site_utc_offset_h = -5.0
+
+# The planned sequence, in seconds from T-0. Each step starts when its condition first holds,
+# or on time if it has none. The timeline shows all of it before it happens.
+[[sequence]]
+name = "Fill and checks"
+at = -300.0
+[[sequence]]
+name = "Release"
+at = 0.0
+when = "sensors.state == ASCENT"
+[[sequence]]
+name = "Tropopause"
+at = 2150.0
+when = "gps.alt >= 11000"
+[[sequence]]
+name = "Burst"
+at = 6057.0
+when = "sensors.state == DESCENT"
+[[sequence]]
+name = "Below 10 km"
+at = 7100.0
+when = "gps.alt <= 10000"
+[[sequence]]
+name = "Landed"
+at = 8247.0
+duration_s = 600.0
+when = "sensors.state == LANDED"
+
+# The clock strip under the top bar. Add or remove clocks with "clocks" in the workstation.
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "site"
+[[clock]]
+kind = "met"
+label = "FLIGHT TIME"
+[[clock]]
+kind = "next"
+[[clock]]
+kind = "since"
+step = "Burst"
+label = "SINCE BURST"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Flight"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  title = "Flight"
+  channel = "sensors.state"
+  span = [3, 2]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Payload"
+  channels = ["gps.alt", "gps.vspeed", "gps.ground_speed", "sensors.pressure", "sensors.outside", "sensors.inside", "sensors.battery", "sensors.rssi", "gps.sats"]
+  span = [3, 6]
+  at = [0, 2]
+
+  [[page.widget]]
+  kind = "trajectory"
+  title = "Flight path"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  alt = "gps.alt"
+  span = [3, 5]
+  at = [0, 8]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 3]
+  at = [0, 13]
+
+  [[page.widget]]
+  kind = "map"
+  title = "Western Maryland"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  tiles = "tiles"
+  centre = [39.56, -77.8]
+  radius_m = 70000.0
+  span = [6, 8]
+  at = [3, 0]
+
+  [[page.widget]]
+  kind = "timeline"
+  title = "Flight plan"
+  channel = "sensors.state"
+  x_range = [-300.0, 9000.0]
+  span = [6, 3]
+  at = [3, 8]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Altitude"
+  channels = ["gps.alt"]
+  x_range = [-300.0, 9000.0]
+  min = 0.0
+  max = 35000.0
+  span = [6, 5]
+  at = [3, 11]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Vertical speed"
+  channels = ["gps.vspeed"]
+  x_range = [-300.0, 9000.0]
+  min = -60.0
+  max = 10.0
+  span = [3, 4]
+  at = [9, 0]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Outside and inside temperature"
+  channels = ["sensors.outside", "sensors.inside"]
+  x_range = [-300.0, 9000.0]
+  min = -70.0
+  max = 30.0
+  span = [3, 4]
+  at = [9, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Air pressure"
+  channels = ["sensors.pressure"]
+  x_range = [-300.0, 9000.0]
+  min = 1.0
+  max = 1100.0
+  log = true
+  span = [3, 4]
+  at = [9, 8]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Radio signal"
+  channels = ["sensors.rssi"]
+  x_range = [-300.0, 9000.0]
+  min = -130.0
+  max = -40.0
+  span = [3, 4]
+  at = [9, 12]
+
+[[page]]
+name = "Trends"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Altitude"
+  channels = ["gps.alt"]
+  x_range = [-300.0, 9000.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Vertical and ground speed"
+  channels = ["gps.vspeed", "gps.ground_speed"]
+  x_range = [-300.0, 9000.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Temperatures"
+  channels = ["sensors.outside", "sensors.inside"]
+  x_range = [-300.0, 9000.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Battery"
+  channels = ["sensors.battery"]
+  x_range = [-300.0, 9000.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Air pressure"
+  channels = ["sensors.pressure"]
+  x_range = [-300.0, 9000.0]
+  log = true
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Satellites"
+  channels = ["gps.sats"]
+  x_range = [-300.0, 9000.0]
+  values = true
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "gps"
+  channels = ["gps.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "sensors"
+  channels = ["sensors.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "clock"
+  title = "Clocks"
+  span = [4, 2]
+
+# The procedure panel. A step with `after` or `when` ticks itself; the rest are ticked by hand.
+[[procedure]]
+text = "Airspace notified, NOTAM filed"
+[[procedure]]
+text = "Payload GPS locked"
+channel = "gps.sats"
+when = "gps.sats >= 6"
+[[procedure]]
+text = "Released"
+after = "Release"
+[[procedure]]
+text = "Through the tropopause"
+channel = "sensors.outside"
+after = "Tropopause"
+[[procedure]]
+text = "Burst. Chase team heading east"
+channel = "gps.alt"
+after = "Burst"
+[[procedure]]
+text = "Landed. Read the last fix to the chase team"
+channel = "gps.lat"
+after = "Landed"

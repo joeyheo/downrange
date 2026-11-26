@@ -1,0 +1,274 @@
+# Sounding rocket: flight console, on a real flight.
+# Prometheus, Western Engineering Rocketry Team, Spaceport America Cup, 24 June 2022. The data
+# is the rocket's own TeleMega log; the attitude is simulated (its gyro data was unusable).
+# See the mission file for what was added to the log and why.
+# Page 1 is the whole picture on one screen. The later pages are detail.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+# Twelve columns need about 1,100 points. Narrower than that, the page drops columns and reflows.
+min_column_width = 84.0
+
+# Time. The playback holds 30 s on the pad, then flies the log. T-0 is liftoff: planned 30 s
+# into each run, moved to the moment the flight computer says BOOST. Each run is 293.24 s.
+# Spaceport America keeps Mountain Daylight Time in June, UTC-6.
+[time]
+t0 = 30.0
+t0_when = "flight.state == BOOST"
+period_s = 293.24
+site_zone = "MDT"
+site_utc_offset_h = -6.0
+
+# The planned sequence, in seconds from T-0. Each step starts when its condition first holds,
+# or on time if it has none. The timeline shows all of it before it happens.
+[[sequence]]
+name = "Terminal count"
+at = -30.0
+[[sequence]]
+name = "Liftoff"
+at = 0.0
+when = "flight.state == BOOST"
+[[sequence]]
+name = "Burnout"
+at = 4.9
+when = "flight.state == COAST"
+[[sequence]]
+name = "Apogee, drogue"
+at = 28.5
+when = "flight.state == DROGUE"
+[[sequence]]
+name = "Main"
+at = 158.0
+when = "flight.state == MAIN"
+[[sequence]]
+name = "Landed"
+at = 238.0
+duration_s = 25.0
+when = "flight.state == LANDED"
+
+# The clock strip under the top bar. Add or remove clocks with "clocks" in the workstation.
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "site"
+[[clock]]
+kind = "met"
+label = "FLIGHT TIME"
+[[clock]]
+kind = "next"
+[[clock]]
+kind = "since"
+step = "Apogee, drogue"
+label = "SINCE APOGEE"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Flight"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  title = "Flight computer"
+  channel = "flight.state"
+  span = [3, 2]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Flight"
+  channels = ["flight.height", "flight.vspeed", "flight.accel", "flight.g", "gps.alt", "gps.sats", "power.battery", "power.drogue", "power.main"]
+  span = [3, 6]
+  at = [0, 2]
+
+  [[page.widget]]
+  kind = "attitude"
+  title = "Attitude (simulated)"
+  quat = ["att.qw", "att.qx", "att.qy", "att.qz"]
+  model = "rocket"
+  span = [3, 5]
+  at = [0, 8]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 3]
+  at = [0, 13]
+
+  [[page.widget]]
+  kind = "map"
+  title = "Spaceport America, New Mexico"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  tiles = "tiles"
+  centre = [32.9445, -106.9144]
+  radius_m = 1800.0
+  span = [6, 8]
+  at = [3, 0]
+
+  [[page.widget]]
+  kind = "timeline"
+  title = "Flight sequence"
+  channel = "flight.state"
+  x_range = [-30.0, 265.0]
+  span = [6, 3]
+  at = [3, 8]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Height above the pad"
+  channels = ["flight.height"]
+  x_range = [-30.0, 265.0]
+  min = 0.0
+  max = 4500.0
+  span = [6, 5]
+  at = [3, 11]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Vertical speed (from height)"
+  channels = ["flight.vspeed"]
+  x_range = [-30.0, 265.0]
+  min = -100.0
+  max = 400.0
+  span = [3, 4]
+  at = [9, 0]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Acceleration, first 30 s"
+  channels = ["flight.accel"]
+  x_range = [-2.0, 30.0]
+  min = -60.0
+  max = 200.0
+  span = [3, 4]
+  at = [9, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Igniter voltages"
+  channels = ["power.drogue", "power.main"]
+  x_range = [-30.0, 265.0]
+  min = 0.0
+  max = 5.0
+  span = [3, 4]
+  at = [9, 8]
+
+  [[page.widget]]
+  kind = "trajectory"
+  title = "Trajectory"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  alt = "gps.alt"
+  span = [3, 4]
+  at = [9, 12]
+
+[[page]]
+name = "Trends"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Height and GPS altitude"
+  channels = ["flight.height", "gps.alt"]
+  x_range = [-30.0, 265.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Vertical speed (from height)"
+  channels = ["flight.vspeed"]
+  x_range = [-30.0, 265.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Acceleration"
+  channels = ["flight.accel"]
+  x_range = [-30.0, 265.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pressure"
+  channels = ["flight.pressure"]
+  x_range = [-30.0, 265.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Battery and igniters"
+  channels = ["power.battery", "power.drogue", "power.main"]
+  x_range = [-30.0, 265.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Board temperature"
+  channels = ["flight.temp"]
+  x_range = [-30.0, 265.0]
+  values = true
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "flight"
+  channels = ["flight.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "gps and power"
+  channels = ["gps.*", "power.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "attitude (simulated)"
+  channels = ["att.*"]
+  span = [4, 6]
+
+# The procedure panel. A step with `after` or `when` ticks itself; the rest are ticked by hand.
+[[procedure]]
+text = "Range clear, recovery team ready"
+[[procedure]]
+text = "Drogue igniter has continuity"
+channel = "power.drogue"
+[[procedure]]
+text = "Main igniter has continuity"
+channel = "power.main"
+[[procedure]]
+text = "GPS locked"
+channel = "gps.sats"
+when = "gps.sats >= 6"
+[[procedure]]
+text = "Liftoff"
+after = "Liftoff"
+[[procedure]]
+text = "Drogue out at apogee"
+channel = "flight.height"
+after = "Apogee, drogue"
+[[procedure]]
+text = "Main out"
+channel = "flight.vspeed"
+after = "Main"
+[[procedure]]
+text = "Landed. Read out the last GPS fix for recovery"
+channel = "gps.lat"
+after = "Landed"

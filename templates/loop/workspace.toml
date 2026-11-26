@@ -1,0 +1,6 @@
+# Downrange workspace. `downrange open <this folder>` reads it. docs/18-workspaces.md
+downrange_workspace = 1
+name = "Pump loop"
+about = "A simulated pump loop monitored against its model."
+# Simulated data for this template. Delete this line when you connect your own.
+simulator = "loop"

@@ -1,0 +1,40 @@
+Downrange platform validation
+date:    2026-11-23T22:28:43Z
+system:  Darwin Joeys-MacBook-Pro.local 25.6.0 Darwin Kernel Version 25.6.0: Fri Jul 31 19:18:49 PDT 2026; root:xnu-12377.161.14~5/RELEASE_ARM64_T6000 arm64
+macos:   26.6.2 on Apple M1 Pro
+rustc:   rustc 1.97.1 (8bab26f4f 2026-07-14) (Homebrew)
+cargo:   cargo 1.97.1 (c980f4866 2026-06-30) (Homebrew)
+commit:  not a git checkout
+
+PASS  clean build, release, whole workspace (34 s)
+PASS  unit and integration tests (26 s)
+PASS  clippy, warnings are errors (14 s)
+PASS  every binary reports its version (2 s)
+PASS  offline demo, headless: generator, daemon, recording, analysis, verify (6 s)
+PASS  the injected fault was detected (0 s)
+PASS  recording file permissions are owner-writable (0 s)
+PASS  a second run refuses to overwrite the recording (0 s)
+PASS  replay to end, daemon exits cleanly (0 s)
+PASS  export to CSV and JSON (0 s)
+PASS  benchmark smoke, w1b, 10 s (11 s)
+
+w1b, 10 s:
+      "dropped_decoder_queue": 0,
+      "dropped_recorder_queue": 0,
+      "frames_received": 10200,
+      "frames_sent": 10200,
+      "lost_before_daemon": 0,
+        "max": 49512.292,
+        "p50": 28.671,
+        "p99": 2621.439
+
+automated: 11 passed, 0 failed
+interactive UI: NOT YET CHECKED. Run scripts/validate-platform.sh --ui
+
+interactive UI, answered by a person on 2026-11-23T22:33:40Z:
+PASS  ui: Did the window open and show plots that moved smoothly?
+PASS  ui: Did the top bar say LIVE and 'telemetry flowing'?
+PASS  ui: Did the analysis panel show an apogee prediction with a +/- band during coast?
+PASS  ui: Did a monitor event appear near T+10.8 s with amber/red marker lines on the plots?
+PASS  ui: Did the bottom bar show the recorder as recording, with zero dropped frames?
+PASS  ui: Did closing the window stop everything and return you to the prompt?

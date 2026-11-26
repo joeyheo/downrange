@@ -1,0 +1,74 @@
+# An example console for the demo rocket. Run it from the repository root:
+#   downrange demo                      (in one terminal)
+#   downrange-ui --layout examples/layouts/rocket-console.layout.toml --page Flight
+# Everything here is described in docs/12-dashboards.md.
+
+theme = "dark"
+
+[ui]
+top_bar = true
+health_bar = false
+hints = false
+text_scale = 1.05
+rounding = 4.0
+
+[ui.colors]
+track = "#5ec8ff"
+
+[[page]]
+name = "Flight"
+columns = 6
+row_height = 130.0
+
+  [[page.widget]]
+  kind = "stat"
+  channel = "baro.alt"
+  unit = "ft"
+
+  [[page.widget]]
+  kind = "stat"
+  channel = "imu.g"
+
+  [[page.widget]]
+  kind = "bar"
+  channel = "status.battery"
+  min = 6.0
+  max = 9.0
+
+  [[page.widget]]
+  kind = "bar"
+  channel = "status.rssi"
+
+  [[page.widget]]
+  kind = "light"
+  channel = "status.battery"
+
+  [[page.widget]]
+  kind = "value"
+  channel = "status.phase"
+
+  [[page.widget]]
+  kind = "timeline"
+  channel = "status.phase"
+  title = "Flight phase"
+  span = [6, 1]
+  window_s = 90.0
+
+  [[page.widget]]
+  kind = "plot"
+  channels = ["imu.g"]
+  span = [3, 2]
+
+  [[page.widget]]
+  kind = "plot"
+  channels = ["baro.alt", "gps.alt"]
+  span = [3, 2]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 2]
+
+  [[page.widget]]
+  kind = "plot"
+  channels = ["status.rssi"]
+  span = [3, 2]

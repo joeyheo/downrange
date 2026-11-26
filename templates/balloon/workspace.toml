@@ -1,0 +1,6 @@
+# Downrange workspace. `downrange open <this folder>` reads it. docs/18-workspaces.md
+downrange_workspace = 1
+name = "High-altitude balloon"
+about = "A simulated balloon flight to 31 km: release, burst, parachute, landing."
+# Simulated data for this template. Delete this line when you connect your own.
+simulator = "balloon"

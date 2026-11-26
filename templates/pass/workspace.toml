@@ -1,0 +1,6 @@
+# Downrange workspace. `downrange open <this folder>` reads it. docs/18-workspaces.md
+downrange_workspace = 1
+name = "CubeSat ground pass"
+about = "A simulated CubeSat pass over a ground station: AOS, lock, peak, LOS."
+# Simulated data for this template. Delete this line when you connect your own.
+simulator = "pass"

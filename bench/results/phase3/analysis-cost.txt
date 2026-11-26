@@ -1,0 +1,4 @@
+recording: 14446 frames, 72231 samples, 12748 analysis inputs, 87 predictions, 1 event
+offline decode + analysis, median of 15 runs: 42.8 ms (whole process, including reading the file)
+offline decode only (analysis section removed), median of 15 runs: 9.1 ms
+analysis cost: 33.7 ms for the flight = 2.64 us per input sample, including 87 apogee predictions

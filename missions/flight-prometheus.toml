@@ -1,0 +1,124 @@
+# Mission schema for a real flight: Prometheus, Western Engineering Rocketry Team, Spaceport
+# America Cup, 24 June 2022. `downrange-gen --scenario flight` plays the rocket's own TeleMega log
+# as live telemetry. Where a channel is not straight from the log, its note says so.
+
+downrange_schema = 2
+
+[mission]
+name = "prometheus-2022"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 262144
+retention_s = 1800
+memory_budget_mb = 128
+
+# From the log at 20 samples a second, except where noted.
+[[packet]]
+id = 1
+name = "flight"
+rate_hz = 20
+  # The flight computer's own state. PAD is added: the log starts at boost, and the 30 s on
+  # the pad before it hold the first logged values.
+  [[packet.field]]
+  name = "state"
+  type = "u8"
+  states = { "2" = "PAD", "3" = "BOOST", "4" = "FAST", "5" = "COAST", "6" = "DROGUE", "7" = "MAIN", "8" = "LANDED" }
+  # Height above the pad from the barometer.
+  [[packet.field]]
+  name = "height"
+  type = "f32"
+  unit = "m"
+  # Vertical speed: worked out from the logged height over 0.5 s, not logged.
+  [[packet.field]]
+  name = "vspeed"
+  type = "f32"
+  unit = "m/s"
+  limit = { alarm_low = -40.0, warn_low = -32.0, persist = 10 }
+  # Acceleration along the rocket's axis, as logged.
+  [[packet.field]]
+  name = "accel"
+  type = "f32"
+  unit = "m/s^2"
+  [[packet.field]]
+  name = "pressure"
+  type = "f32"
+  unit = "Pa"
+  [[packet.field]]
+  name = "temp"
+  type = "f32"
+  unit = "degC"
+
+# SIMULATED. The logger's gyro channels are stuck near 64 deg/s for the whole flight, so this
+# attitude is made up from the flight path: along it on the way up, swinging under the
+# parachutes on the way down.
+[[packet]]
+id = 2
+name = "att"
+rate_hz = 20
+  [[packet.field]]
+  name = "qw"
+  type = "f32"
+  [[packet.field]]
+  name = "qx"
+  type = "f32"
+  [[packet.field]]
+  name = "qy"
+  type = "f32"
+  [[packet.field]]
+  name = "qz"
+  type = "f32"
+
+# GPS fixes as logged, about one a second.
+[[packet]]
+id = 3
+name = "gps"
+rate_hz = 1
+  [[packet.field]]
+  name = "lat"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "lon"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "alt"
+  type = "f32"
+  unit = "m"
+  [[packet.field]]
+  name = "sats"
+  type = "u8"
+  limit = { alarm_low = 4.0, warn_low = 6.0, persist = 3 }
+
+# Battery and igniter continuity voltages, as logged. The drogue charge's voltage falls when
+# it fires.
+[[packet]]
+id = 4
+name = "power"
+rate_hz = 5
+  [[packet.field]]
+  name = "battery"
+  type = "f32"
+  unit = "V"
+  limit = { alarm_low = 3.5, warn_low = 3.7, persist = 3 }
+  [[packet.field]]
+  name = "drogue"
+  type = "f32"
+  unit = "V"
+  [[packet.field]]
+  name = "main"
+  type = "f32"
+  unit = "V"
+
+[[derived]]
+name = "flight.g"
+expr = "flight.accel / g0"
+unit = "g"

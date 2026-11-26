@@ -1,0 +1,98 @@
+<!-- title: Download Downrange -->
+<!-- description: Download Downrange for Windows, macOS on Apple silicon, or Linux. Free and open source. -->
+<!-- current: download -->
+<div class="wrap page-head">
+  <h1>Download Downrange</h1>
+  <p>Version {{version}}, an early preview{{released}}. Free and open source. Unpack it and open it; there's nothing to install and no account to make.</p>
+</div>
+
+<div class="wrap">
+  <div class="platforms">
+    <div class="platform" data-os="windows">
+      <div><h3>Windows</h3><p class="need">Windows 10 or 11, 64-bit</p></div>
+      <div><p class="file">{{file_windows}}{{size_windows}}</p><p class="need" data-mine hidden>This looks like your computer.</p><p class="need">Open <b>Start Downrange.exe</b> in the unpacked folder. Not yet run on real Windows: tell us how it goes.</p></div>
+      <a class="button" href="{{dl_windows}}">Download</a>
+    </div>
+    <div class="platform" data-os="macos">
+      <div><h3>macOS</h3><p class="need">Apple silicon (M1 and later), macOS 12 or later</p></div>
+      <div><p class="file">{{file_macos}}{{size_macos}}</p><p class="need" data-mine hidden>This looks like your computer.</p><p class="need">Drag <b>Downrange.app</b> to Applications. Intel Macs: build from source for now.</p></div>
+      <a class="button" href="{{dl_macos}}">Download</a>
+    </div>
+    <div class="platform" data-os="linux">
+      <div><h3>Linux</h3><p class="need">x86-64, glibc 2.31 or newer: Ubuntu 20.04, Debian 11, Fedora 32 and later</p></div>
+      <div><p class="file">{{file_linux}}{{size_linux}}</p><p class="need" data-mine hidden>This looks like your computer.</p><p class="need">Unpack and run <b>./start-downrange</b>. <b>./add-to-menu.sh</b> adds it to your application menu.</p></div>
+      <a class="button" href="{{dl_linux}}">Download</a>
+    </div>
+  </div>
+  <p style="margin-top:1rem;color:var(--ink-2)">Or <a href="{{root}}try/">try it in your browser</a> first, with nothing to download.</p>
+</div>
+
+<section class="block" style="margin-top:3rem">
+  <div class="wrap">
+    <div class="intro">
+      <h2>The first time you open it</h2>
+      <p>The builds aren't signed yet, because signing costs money every year. Until it is, your computer warns you the first time.</p>
+    </div>
+    <div class="cols-3">
+      <div>
+        <h3>Windows</h3>
+        <ol class="steps">
+          <li>Windows says it protected your PC. Click <b>More info</b>.</li>
+          <li>Click <b>Run anyway</b>.</li>
+          <li>If the firewall asks about network access, you can choose <b>Cancel</b>. Downrange only listens on this computer.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>macOS</h3>
+        <ol class="steps">
+          <li>macOS says it can't check Downrange for malicious software. Click <b>Done</b>.</li>
+          <li>Open <b>System Settings</b>, then <b>Privacy &amp; Security</b>.</li>
+          <li>Scroll down and click <b>Open Anyway</b>.</li>
+        </ol>
+        <p style="color:var(--ink-2);font-size:.95rem">Or in Terminal: <code>xattr -dr com.apple.quarantine /Applications/Downrange.app</code></p>
+      </div>
+      <div>
+        <h3>Linux</h3>
+        <ol class="steps">
+          <li><code>tar xzf {{file_linux}}</code></li>
+          <li><code>cd</code> into the folder and run <code>./start-downrange</code>.</li>
+          <li>No window? Install <code>libxkbcommon-x11-0</code> and try again.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block alt">
+  <div class="wrap">
+    <div class="pair">
+      <div>
+        <h2>Check what you downloaded</h2>
+        <p style="margin-top:1rem">Each download has a checksum file next to it on the <a href="{{release_url}}">release page</a>. Compare it with what your computer works out.</p>
+      </div>
+<pre class="term"><span class="c"># macOS and Linux</span>
+shasum -a 256 {{file_macos}}
+
+<span class="c"># Windows, in PowerShell</span>
+Get-FileHash {{file_windows}}</pre>
+    </div>
+  </div>
+</section>
+
+<section class="block">
+  <div class="wrap">
+    <div class="pair">
+      <div>
+        <h2>Build it from source</h2>
+        <p style="margin-top:1rem">Needs Rust 1.95 or newer from <a href="https://rustup.rs">rustup.rs</a>. The first build takes about six minutes. After that, no network is needed.</p>
+        <p style="margin-top:.8rem">The <a href="{{root}}docs/evaluation-guide/">evaluation guide</a> walks through the demo and what you should see.</p>
+      </div>
+<pre class="term">git clone {{repo}}.git
+cd downrange
+cargo build --release --workspace
+target/release/downrange              <span class="c"># the start screen</span>
+target/release/downrange demo         <span class="c"># a simulated flight, one command</span></pre>
+    </div>
+    <p style="margin-top:2.5rem"><a href="{{root}}docs/release-notes/">Release notes</a> for this version. Older versions are on <a href="{{releases}}">GitHub</a>.</p>
+  </div>
+</section>

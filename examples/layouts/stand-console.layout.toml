@@ -1,0 +1,220 @@
+# A test-stand console: a schematic (P&ID) bound to live channels, dense plots with their
+# values beside them, a camera tile, and the console under your own name and logo.
+# From the repository root:
+#   downrange demo --scenario stand
+# or by hand:
+#   downranged run --mission missions/demo-stand.toml        (one terminal)
+#   downrange-gen --scenario stand                            (another)
+#   downrange-ui --layout examples/layouts/stand-console.layout.toml --page Stand
+# File paths in a layout are relative to the layout file.
+# Everything here is described in docs/12-dashboards.md.
+
+downrange_layout = 1
+theme = "dark"
+
+[brand]
+name = "EXAMPLE PROPULSION"
+logo = "../brand/example-logo.png"
+accent = "#ff8a3d"
+
+[ui]
+health_bar = false
+hints = false
+# Twelve narrow columns. The default of 170 would drop this page to eight on a 1600-point window.
+min_column_width = 100.0
+
+[[page]]
+name = "Stand"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "schematic"
+  title = "Feed system"
+  span = [7, 6]
+  grid = [100.0, 62.0]
+
+    # Pressurant, and the valve that lets it into both tanks.
+    [[page.widget.item]]
+    kind = "tank"
+    at = [50.0, 7.0]
+    size = [16.0, 8.0]
+    label = "He"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[50.0, 11.0], [50.0, 17.0]]
+    [[page.widget.item]]
+    kind = "valve"
+    at = [50.0, 17.0]
+    vertical = true
+    channel = "prop.press_valve"
+    label = "PV"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[22.0, 22.0], [22.0, 20.0], [78.0, 20.0], [78.0, 22.0]]
+    channel = "prop.press_valve"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[50.0, 17.0], [50.0, 20.0]]
+    channel = "prop.press_valve"
+
+    # LOX side.
+    [[page.widget.item]]
+    kind = "tank"
+    at = [22.0, 33.0]
+    size = [14.0, 22.0]
+    label = "LOX"
+    channel = "prop.lox_level"
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [6.0, 28.0]
+    channel = "prop.lox_tank_p"
+    label = "PT-LOX"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[22.0, 44.0], [22.0, 50.0], [42.0, 50.0]]
+    channel = "prop.lox_mv"
+    [[page.widget.item]]
+    kind = "valve"
+    at = [32.0, 50.0]
+    channel = "prop.lox_mv"
+    label = "LOX-MV"
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [10.0, 50.0]
+    channel = "temps.lox_line"
+    label = "TC-LINE"
+
+    # Fuel side.
+    [[page.widget.item]]
+    kind = "tank"
+    at = [78.0, 33.0]
+    size = [14.0, 22.0]
+    label = "FUEL"
+    channel = "prop.fuel_level"
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [94.0, 28.0]
+    channel = "prop.fuel_tank_p"
+    label = "PT-FUEL"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[78.0, 44.0], [78.0, 50.0], [58.0, 50.0]]
+    channel = "prop.fuel_mv"
+    [[page.widget.item]]
+    kind = "valve"
+    at = [68.0, 50.0]
+    channel = "prop.fuel_mv"
+    label = "FUEL-MV"
+
+    # Vent and purge.
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[29.0, 24.0], [38.0, 24.0]]
+    channel = "prop.vent_valve"
+    [[page.widget.item]]
+    kind = "valve"
+    at = [36.0, 24.0]
+    channel = "prop.vent_valve"
+    label = "VENT"
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[50.0, 36.0], [50.0, 47.0]]
+    channel = "prop.purge_valve"
+    [[page.widget.item]]
+    kind = "valve"
+    at = [50.0, 40.0]
+    vertical = true
+    channel = "prop.purge_valve"
+    label = "PURGE"
+
+    # Chamber.
+    [[page.widget.item]]
+    kind = "engine"
+    at = [50.0, 52.0]
+    channel = "prop.fuel_mv"
+    label = ""
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [50.0, 31.0]
+    channel = "prop.chamber_p"
+    label = "PT-CHAMBER"
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [90.0, 58.0]
+    channel = "temps.nozzle"
+    label = "TC-NOZZLE"
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [10.0, 58.0]
+    channel = "prop.igniter"
+    label = "IGNITER"
+
+  [[page.widget]]
+  kind = "value"
+  channel = "prop.state"
+  title = "Sequence"
+  span = [2, 2]
+
+  [[page.widget]]
+  kind = "stat"
+  channel = "prop.thrust"
+  decimals = 0
+  span = [3, 2]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pressures"
+  channels = ["prop.lox_tank_p", "prop.fuel_tank_p", "prop.chamber_p"]
+  values = true
+  span = [5, 2]
+  window_s = 60.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Temperatures"
+  channels = ["temps.*"]
+  values = true
+  span = [5, 2]
+  window_s = 60.0
+
+  [[page.widget]]
+  kind = "timeline"
+  channel = "prop.state"
+  title = "Sequence"
+  span = [7, 1]
+  window_s = 120.0
+
+  [[page.widget]]
+  kind = "bar"
+  channel = "prop.lox_level"
+  min = 0.0
+  max = 100.0
+  decimals = 1
+  span = [2, 1]
+
+  [[page.widget]]
+  kind = "bar"
+  channel = "prop.fuel_level"
+  min = 0.0
+  max = 100.0
+  decimals = 1
+  span = [3, 1]
+
+  [[page.widget]]
+  kind = "camera"
+  title = "Stand camera"
+  source = "../brand/example-camera.png"
+  span = [4, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Thrust and total impulse"
+  channels = ["prop.thrust", "prop.impulse"]
+  values = true
+  span = [4, 3]
+  window_s = 60.0
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [4, 3]

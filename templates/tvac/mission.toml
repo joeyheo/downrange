@@ -1,0 +1,86 @@
+# Mission schema for the Downrange demo thermal vacuum test: `downrange-gen --scenario tvac`.
+# A small satellite in a chamber: pump down, hot plateau, cold plateau, back to ambient, vent.
+
+downrange_schema = 2
+
+[mission]
+name = "demo-tvac"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 262144
+retention_s = 14400
+memory_budget_mb = 128
+
+[[packet]]
+id = 1
+name = "chamber"
+rate_hz = 1
+  [[packet.field]]
+  name = "pressure"
+  type = "f32"
+  unit = "Pa"
+  [[packet.field]]
+  name = "shroud"
+  type = "f32"
+  unit = "degC"
+  [[packet.field]]
+  name = "platen"
+  type = "f32"
+  unit = "degC"
+  [[packet.field]]
+  name = "roughing"
+  type = "u8"
+  bits = [0, 1]
+  states = { "0" = "OFF", "1" = "ON" }
+  [[packet.field]]
+  name = "turbo"
+  type = "u8"
+  bits = [1, 1]
+  at = 12
+  states = { "0" = "OFF", "1" = "ON" }
+  [[packet.field]]
+  name = "phase"
+  type = "u8"
+  states = { "0" = "AMBIENT", "1" = "PUMP DOWN", "2" = "RAMP HOT", "3" = "HOT DWELL", "4" = "RAMP COLD", "5" = "COLD DWELL", "6" = "RETURN", "7" = "VENT" }
+
+# Thermocouples on the unit under test: TC1 on the outside panel, TC4 deep inside on the
+# battery. Limits are the unit's qualification range.
+[[packet]]
+id = 2
+name = "dut"
+rate_hz = 1
+  [[packet.field]]
+  name = "tc1"
+  type = "f32"
+  unit = "degC"
+  limit = { alarm_low = -45.0, warn_low = -40.0, warn_high = 80.0, alarm_high = 85.0 }
+  [[packet.field]]
+  name = "tc2"
+  type = "f32"
+  unit = "degC"
+  limit = { alarm_low = -45.0, warn_low = -40.0, warn_high = 80.0, alarm_high = 85.0 }
+  [[packet.field]]
+  name = "tc3"
+  type = "f32"
+  unit = "degC"
+  limit = { alarm_low = -40.0, warn_low = -35.0, warn_high = 75.0, alarm_high = 80.0 }
+  [[packet.field]]
+  name = "tc4"
+  type = "f32"
+  unit = "degC"
+  limit = { alarm_low = -20.0, warn_low = -15.0, warn_high = 60.0, alarm_high = 70.0 }
+  [[packet.field]]
+  name = "heater"
+  type = "f32"
+  unit = "W"
+  [[packet.field]]
+  name = "current"
+  type = "f32"
+  unit = "A"
+  limit = { warn_high = 0.45, alarm_high = 0.6 }

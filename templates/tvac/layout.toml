@@ -1,0 +1,330 @@
+# Thermal vacuum test: chamber console.
+# A simulated small satellite in a thermal vacuum chamber: pump down, hot plateau, cold
+# plateau, back to ambient, vent. Real plateaus last hours; this profile is 38 minutes of
+# vehicle time and plays 10 times faster than real time, so the test clocks below run 10
+# times faster than the wall clock.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+# Twelve columns need about 1,100 points. Narrower than that, the page drops columns and reflows.
+min_column_width = 84.0
+
+# Time. T-0 is the start of pump down: planned 60 s into each run, moved to the moment the
+# chamber reports PUMP DOWN.
+[time]
+t0 = 60.0
+t0_when = "chamber.phase == PUMP DOWN"
+period_s = 2280.0
+
+# The planned sequence, in seconds from T-0. Each step starts when its condition first holds,
+# or on time if it has none. The timeline shows all of it before it happens.
+[[sequence]]
+name = "Pre-test checks"
+at = -60.0
+[[sequence]]
+name = "Pump down"
+at = 0.0
+when = "chamber.phase == PUMP DOWN"
+[[sequence]]
+name = "High vacuum"
+at = 150.0
+when = "chamber.pressure <= 0.001"
+[[sequence]]
+name = "Ramp hot"
+at = 540.0
+when = "chamber.phase == RAMP HOT"
+[[sequence]]
+name = "Hot dwell"
+at = 960.0
+duration_s = 300.0
+when = "chamber.phase == HOT DWELL"
+[[sequence]]
+name = "Ramp cold"
+at = 1260.0
+when = "chamber.phase == RAMP COLD"
+[[sequence]]
+name = "Cold dwell"
+at = 1680.0
+duration_s = 300.0
+when = "chamber.phase == COLD DWELL"
+[[sequence]]
+name = "Return"
+at = 1980.0
+when = "chamber.phase == RETURN"
+[[sequence]]
+name = "Vent"
+at = 2160.0
+duration_s = 60.0
+when = "chamber.phase == VENT"
+
+# The clock strip under the top bar. Add or remove clocks with "clocks" in the workstation.
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "met"
+label = "TEST TIME"
+[[clock]]
+kind = "next"
+[[clock]]
+kind = "dwell"
+label = "IN STEP"
+[[clock]]
+kind = "since"
+step = "Pump down"
+label = "UNDER VACUUM"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Chamber"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  title = "Phase"
+  channel = "chamber.phase"
+  span = [3, 2]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Chamber"
+  channels = ["chamber.pressure", "chamber.shroud", "chamber.platen", "chamber.roughing", "chamber.turbo"]
+  span = [3, 4]
+  at = [0, 2]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Unit under test"
+  channels = ["dut.tc1", "dut.tc2", "dut.tc3", "dut.tc4", "dut.heater", "dut.current"]
+  span = [3, 5]
+  at = [0, 6]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 5]
+  at = [0, 11]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Chamber pressure"
+  channels = ["chamber.pressure"]
+  x_range = [-60.0, 2220.0]
+  min = 1e-05
+  max = 200000.0
+  log = true
+  span = [6, 6]
+  at = [3, 0]
+
+  [[page.widget]]
+  kind = "timeline"
+  title = "Test profile"
+  channel = "chamber.phase"
+  x_range = [-60.0, 2220.0]
+  span = [6, 3]
+  at = [3, 6]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Shroud and unit temperatures"
+  channels = ["chamber.shroud", "dut.tc1", "dut.tc2", "dut.tc3", "dut.tc4"]
+  x_range = [-60.0, 2220.0]
+  min = -50.0
+  max = 90.0
+  span = [6, 7]
+  at = [3, 9]
+
+  [[page.widget]]
+  kind = "clock"
+  title = "Plateau"
+  clocks = ["dwell", "next"]
+  span = [3, 3]
+  at = [9, 0]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Battery TC4"
+  channels = ["dut.tc4"]
+  x_range = [-60.0, 2220.0]
+  min = -30.0
+  max = 80.0
+  span = [3, 4]
+  at = [9, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Supply current"
+  channels = ["dut.current"]
+  x_range = [-60.0, 2220.0]
+  min = 0.0
+  max = 0.7
+  span = [3, 4]
+  at = [9, 7]
+
+  [[page.widget]]
+  kind = "schematic"
+  title = "Chamber"
+  grid = [100.0, 62.0]
+  span = [3, 5]
+  at = [9, 11]
+
+    [[page.widget.item]]
+    kind = "tank"
+    at = [50.0, 26.0]
+    size = [44.0, 30.0]
+    label = "CHAMBER"
+
+    [[page.widget.item]]
+    kind = "label"
+    at = [50.0, 17.0]
+    label = "unit on the platen"
+
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [50.0, 36.0]
+    channel = "dut.tc4"
+    label = "TC4 BATTERY"
+
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [13.0, 12.0]
+    channel = "chamber.shroud"
+    label = "SHROUD"
+
+    [[page.widget.item]]
+    kind = "sensor"
+    at = [87.0, 12.0]
+    channel = "chamber.pressure"
+    label = "PRESSURE"
+
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[38.0, 41.0], [38.0, 50.0], [30.0, 50.0]]
+    channel = "chamber.roughing"
+
+    [[page.widget.item]]
+    kind = "pump"
+    at = [24.0, 50.0]
+    channel = "chamber.roughing"
+    label = "ROUGHING"
+
+    [[page.widget.item]]
+    kind = "pipe"
+    points = [[62.0, 41.0], [62.0, 50.0], [70.0, 50.0]]
+    channel = "chamber.turbo"
+
+    [[page.widget.item]]
+    kind = "pump"
+    at = [76.0, 50.0]
+    channel = "chamber.turbo"
+    label = "TURBO"
+
+[[page]]
+name = "Trends"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pressure"
+  channels = ["chamber.pressure"]
+  x_range = [-60.0, 2220.0]
+  min = 1e-05
+  max = 200000.0
+  log = true
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Shroud and platen"
+  channels = ["chamber.shroud", "chamber.platen"]
+  x_range = [-60.0, 2220.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Outside thermocouples"
+  channels = ["dut.tc1", "dut.tc2"]
+  x_range = [-60.0, 2220.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Inside thermocouples"
+  channels = ["dut.tc3", "dut.tc4"]
+  x_range = [-60.0, 2220.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Battery heater"
+  channels = ["dut.heater"]
+  x_range = [-60.0, 2220.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Supply current"
+  channels = ["dut.current"]
+  x_range = [-60.0, 2220.0]
+  values = true
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "chamber"
+  channels = ["chamber.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "unit under test"
+  channels = ["dut.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "clock"
+  title = "Clocks"
+  span = [4, 2]
+
+# The procedure panel. A step with `after` or `when` ticks itself; the rest are ticked by hand.
+[[procedure]]
+text = "Unit on the platen, thermocouples read sensibly"
+channel = "dut.tc1"
+[[procedure]]
+text = "Door closed and sealed"
+[[procedure]]
+text = "Pump down started"
+after = "Pump down"
+[[procedure]]
+text = "Pressure below 1e-3 Pa"
+channel = "chamber.pressure"
+when = "chamber.pressure <= 0.001"
+[[procedure]]
+text = "Hot plateau reached, start the functional test"
+channel = "dut.tc4"
+after = "Hot dwell"
+[[procedure]]
+text = "Cold plateau reached, battery heater working"
+channel = "dut.heater"
+after = "Cold dwell"
+[[procedure]]
+text = "Back at ambient before venting"
+channel = "dut.tc4"
+after = "Vent"
