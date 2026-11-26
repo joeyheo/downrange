@@ -9,9 +9,9 @@
 # Last updated 2026-11-24. Evidence was produced on Linux x86-64 (2-vCPU cloud VM) unless stated.
 
 [release]
-version = "0.2.0-alpha.1"
+version = "0.3.0-alpha.1"
 ready_to_tag = true
-reason = "0.2.0-alpha.1, 2026-11-24. Every blocking item is done again on this version: the gates are the same automated checks, re-run by the release workflow on all three platforms before any archive is made. The limitations list in RELEASE_NOTES.md is longer than the feature list for a reason."
+reason = "0.3.0-alpha.1, 2026-11-26. Every blocking item is done again on this version: the gates are the same automated checks, re-run by the release workflow on all three platforms before any archive is made. The limitations list in RELEASE_NOTES.md is longer than the feature list for a reason."
 
 # ---------------------------------------------------------------- repository and build
 

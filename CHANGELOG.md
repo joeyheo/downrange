@@ -7,7 +7,7 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 ### Changed
 - Renamed from VECTRA to Downrange, because Vectra AI already uses that name for software. The programs are now `downrange`, `downranged`, `downrange-ui`, `downrange-gen`, `downrange-feed`, `downrange-update` and `downrange-app`; the crates, the environment variables (`DOWNRANGE_*`) and the version keys at the top of each file (`downrange_schema`, `downrange_layout`, `downrange_workspace`, `downrange_system`) follow. Files with the old `vectra_*` keys still load.
 - One set of fonts in the app and on the website: Inter for text, IBM Plex Mono for numbers and code, Funnel Display for the name. All three under the SIL Open Font License, built in.
-- The website is redesigned around a pixel drawing of a launch range at dawn: a rocket lifts off every 26 seconds, an engine fires on a test stand, a survey drone works the range and a dish follows the satellites. A card beside it reads the rocket like telemetry, and the strip at the bottom counts down to the next launch. It says how to connect real data: a log file, a serial port or text stream, or binary packets over UDP.
+- The website is redesigned around a pixel drawing of a launch range at dawn, which fills the top of the home page behind the text: a rocket lifts off every 26 seconds, an engine fires on a test stand, a survey drone works the range and a dish follows the satellites. A card beside it reads the rocket like telemetry, and the strip at the bottom counts down to the next launch. It says how to connect real data: a log file, a serial port or text stream, or binary packets over UDP.
 - The documentation keeps to what you need to use Downrange, and the website has a page on how it compares with other tools.
 - Plots: the unit sits over the value axis instead of down its side, there are no axis titles (the ticks read T-15, T+0), the value axis is as narrow as its numbers, there are more value labels, and only labelled grid lines are drawn.
 
@@ -37,6 +37,7 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - In a window narrower than about 1,300 points, the buttons right of the page tabs were drawn on top of the tabs and under the channel list. They now move to a row of their own, and wrap if that row is too narrow.
 - With larger text (the outdoor preset), a state value such as DROGUE ran into the number under it, lines in the limits widget overlapped and long ones were cut off at the edge, and the joining lines of the sequence timeline ran through the labels beside them. Each now leaves room for the text size.
 - The docs index on the website ran each card's title and description together as one underlined link.
+- The release workflow assembled its own archives, which didn't match the downloads the website and release notes describe: no Downrange.app, no start-downrange, no "Start Downrange.exe", and a macOS .tar.gz where the site links a .zip. It now uploads what `scripts/package.sh` makes.
 
 ## 0.3.0-alpha.1: first public preview
 

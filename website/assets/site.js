@@ -37,24 +37,28 @@
     // Dawn: violet sky over a warm horizon. Night: the same site an hour before.
     var pal = night
       ? { top: hex("#0a0822"), mid: hex("#1d1650"), glow: hex("#3a2c86"), mesa: hex("#0e0b2a"), ground: hex("#0a0820"), page: below }
-      : { top: hex("#2b1f68"), mid: hex("#6a3f93"), glow: hex("#f0845c"), mesa: hex("#22195a"), ground: hex("#17123f"), page: below };
-    var stars = [], mesas = [], sats = [], smoke = [];
+      : { top: hex("#17123f"), mid: hex("#4a2d86"), glow: hex("#f0845c"), mesa: hex("#22195a"), ground: hex("#17123f"), page: below };
+    var stars = [], mesas = [], sats = [], smoke = [], HOR = 0, SPOT = {};
     var rand = rng(night ? 7 : 3);
 
     function size() {
       var cssW = canvas.clientWidth || 800;
       var scale = cssW < 600 ? 3 : 4;
       W = Math.max(60, Math.round(cssW / scale));
-      H = parseInt(canvas.dataset.rows || "88", 10);
+      // data-fill: the canvas is the whole background of its section, and data-ground (CSS
+      // pixels) is how much of it is ground. Otherwise it is data-rows tall, 72% sky.
+      H = canvas.dataset.fill ? Math.max(60, Math.round(canvas.clientHeight / scale)) : parseInt(canvas.dataset.rows || "88", 10);
+      HOR = canvas.dataset.ground ? H - Math.round(parseInt(canvas.dataset.ground, 10) / scale) : Math.round(H * 0.72);
+      SPOT = canvas.dataset.fill ? { pad: 0.6, stand: 0.36, drone: 0.47, dish: 0.86 } : { pad: 0.26, stand: 0.47, drone: 0.62, dish: 0.78 };
       canvas.width = W;
       canvas.height = H;
       img = ctx.createImageData(W, H);
       px = img.data;
       stars = [];
-      for (var i = 0; i < W / 3; i++) stars.push([Math.floor(rand() * W), Math.floor(rand() * H * 0.55), rand() * 6.28]);
+      for (var i = 0; i < W * H / 420; i++) stars.push([Math.floor(rand() * W), Math.floor(rand() * HOR * 0.75), rand() * 6.28]);
       // Mesas: a ridge line from a few soft bumps, Spaceport America style.
       mesas = [];
-      var base = H * 0.72;
+      var base = HOR;
       for (var x = 0; x < W; x++) {
         var h = 6 + 5 * Math.sin(x * 0.045 + 1.3) + 3 * Math.sin(x * 0.13) + (Math.abs(((x * 0.021) % 2) - 1) < 0.35 ? 6 : 0);
         mesas.push(Math.round(base - h));
@@ -82,7 +86,7 @@
 
     function draw(now) {
       var t = now / 1000;
-      var horizon = Math.round(H * 0.72);
+      var horizon = HOR;
       // Sky, dithered between bands so it reads as pixels and not as a smooth gradient.
       for (var y = 0; y < H; y++) {
         var k = y / horizon;
@@ -98,7 +102,7 @@
       // Stars, fading toward the glow.
       stars.forEach(function (s) {
         var tw = 0.5 + 0.5 * Math.sin(t * 1.7 + s[2]);
-        var fade = 1 - s[1] / (H * 0.55);
+        var fade = 1 - s[1] / (HOR * 0.75);
         if (tw * fade > 0.35) put(s[0], s[1], WHITE, Math.min(1, tw * fade + (night ? 0.3 : 0)));
       });
       // Satellites: a body and two panels, a blinking light.
@@ -109,7 +113,7 @@
         rect(x - 4, y, 3, 1, STEEL); rect(x + 2, y, 3, 1, STEEL);
         rect(x - 1, y - 1, 2, 2, WHITE);
         if (Math.floor(t * 2 + n) % 3 === 0) put(x, y + 1, RED);
-        if (u > 0 && u < 1 && (!nearest || Math.abs(x - W * 0.78) < Math.abs(nearest[0] - W * 0.78))) nearest = [x, y];
+        if (u > 0 && u < 1 && (!nearest || Math.abs(x - W * SPOT.dish) < Math.abs(nearest[0] - W * SPOT.dish))) nearest = [x, y];
       });
       // Mesas and the desert floor.
       for (var x2 = 0; x2 < W; x2++) {
@@ -121,11 +125,16 @@
           var dd = BAYER[(y3 & 3) * 4 + (x3 & 3)] / 16;
           // The floor fades into the page below in an ordered dither, like the sea on a beach.
           var into = noFade ? -1 : Math.max(0, (f - 0.35) / 0.65);
-          put(x3, y3, dd < into ? pal.page : pal.ground);
+          // Without a fade the floor is lit near the horizon and darkens toward you, with a
+          // few stones in it.
+          var lit = noFade ? Math.max(0, 0.55 - f) : 0;
+          var c3 = dd < into ? pal.page : dd < lit ? pal.mesa : pal.ground;
+          if (noFade && ((x3 * 73 + y3 * 151) % 97 === 0)) c3 = mix(pal.mesa, pal.glow, 0.25);
+          put(x3, y3, c3);
         }
       }
       // Launch pad and tower.
-      var padX = Math.round(W * 0.26), padY = horizon + 1;
+      var padX = Math.round(W * SPOT.pad), padY = horizon + 1;
       rect(padX - 6, padY, 14, 2, DARK);
       rect(padX - 5, padY - 22, 2, 22, STEEL);
       for (var r = 0; r < 22; r += 4) rect(padX - 5, padY - 22 + r, 4, 1, STEEL);
@@ -167,7 +176,7 @@
       }
       // Engine test stand: two tanks and a horizontal engine on a concrete block. It fires for
       // seven seconds out of every HOTFIRE_EVERY, flame to the right, then vents a steam cloud.
-      var sx = Math.round(W * 0.47), sy = horizon + 1;
+      var sx = Math.round(W * SPOT.stand), sy = horizon + 1;
       rect(sx - 4, sy - 3, 13, 3, DARK); // the block
       rect(sx - 3, sy - 11, 3, 8, STEEL); rect(sx + 1, sy - 9, 3, 6, STEEL); // tanks
       put(sx - 2, sy - 12, STEEL); put(sx + 2, sy - 10, STEEL);
@@ -187,7 +196,7 @@
         if (Math.random() < 0.35) smoke.push({ x: sx + 11 + len, y: sy - 6 + Math.random() * 2, r: 1, life: 3, vx: 1.4 + Math.random() });
       }
       // A survey drone working back and forth over the range, rotors flickering.
-      var dx = Math.round(W * 0.62 + W * 0.07 * Math.sin(t * 0.23)), dy = Math.round(horizon - 18 + 3 * Math.sin(t * 0.51));
+      var dx = Math.round(W * SPOT.drone + W * 0.06 * Math.sin(t * 0.23)), dy = Math.round(horizon - 18 + 3 * Math.sin(t * 0.51));
       rect(dx - 3, dy, 7, 1, STEEL); // arms
       rect(dx - 1, dy - 1, 3, 2, WHITE); // body
       put(dx - 3, dy - 1, STEEL); put(dx + 3, dy - 1, STEEL); // rotor posts
@@ -197,7 +206,7 @@
       put(dx, dy + 1, DARK); // camera
       if (Math.floor(t * 2.5) % 2 === 0) { put(dx - 4, dy, RED); put(dx + 4, dy, GREEN); }
       // Ground station: a dish on a post, turned toward the nearest satellite.
-      var gx = Math.round(W * 0.78), gy = horizon + 1;
+      var gx = Math.round(W * SPOT.dish), gy = horizon + 1;
       rect(gx, gy - 5, 1, 5, STEEL);
       rect(gx - 3, gy, 7, 1, DARK);
       var ang = nearest ? Math.atan2(gy - 6 - nearest[1], nearest[0] - gx) : Math.PI / 3;
@@ -225,10 +234,12 @@
       requestAnimationFrame(frame);
     }
     var pending;
-    window.addEventListener("resize", function () {
+    function refit() {
       clearTimeout(pending);
       pending = setTimeout(function () { size(); draw(performance.now()); }, 120);
-    });
+    }
+    window.addEventListener("resize", refit);
+    if (canvas.dataset.fill && window.ResizeObserver) new ResizeObserver(refit).observe(canvas);
   }
 
   document.querySelectorAll("canvas.scene").forEach(scene);

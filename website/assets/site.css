@@ -66,13 +66,15 @@ code, pre, kbd { font-family: var(--code); font-size: 0.9em; }
 .menu { display: none; margin-left: auto; background: none; border: 1px solid var(--sky-dim); color: var(--sky-ink); font: inherit; padding: 0.35rem 0.8rem; }
 
 /* Hero: copy on the night sky, a live mission card beside it, then the dawn scene. */
-.hero { background: linear-gradient(180deg, var(--sky) 0%, #1d1650 60%, var(--dusk) 100%); color: var(--sky-ink); }
-.hero .wrap { padding-top: 4rem; padding-bottom: 2rem; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 3rem; align-items: end; }
+.hero { position: relative; overflow: hidden; background: var(--sky); color: var(--sky-ink); box-shadow: inset 0 -2px 0 var(--horizon); }
+/* The drawing is the whole background: the text sits in its sky, the range sits below. */
+.hero .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero .wrap { position: relative; z-index: 1; padding-top: 4.5rem; padding-bottom: calc(110px + 150px); display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 3rem; align-items: end; }
+.hero h1, .hero .lede { text-shadow: 0 1px 18px rgba(15, 11, 44, 0.55); }
 .hero h1 { max-width: 13em; }
 .hero .lede { font-size: 1.18rem; line-height: 1.55; color: var(--sky-dim); max-width: 36em; margin-top: 1.3rem; }
 .hero .lede b { color: var(--sky-ink); font-weight: 500; }
 .scene { display: block; width: 100%; height: auto; image-rendering: pixelated; image-rendering: crisp-edges; }
-.hero .scene { border-bottom: 2px solid var(--horizon); }
 
 /* Getting it: one button for this computer, then the other ways. */
 .get { margin-top: 2.2rem; display: flex; gap: 1.2rem; align-items: center; flex-wrap: wrap; }
@@ -290,3 +292,4 @@ code, pre, kbd { font-family: var(--code); font-size: 0.9em; }
 .reasons p { color: var(--ink-2); }
 @media (max-width: 960px) { .reasons { grid-template-columns: minmax(0, 1fr); } }
 .figures .screen img { aspect-ratio: 1000 / 560; object-fit: cover; object-position: left top; }
+@media (max-width: 960px) { .hero .wrap { padding-bottom: calc(110px + 120px); } }

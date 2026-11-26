@@ -100,18 +100,29 @@ jobs:
       - name: Build, test, offline demo
         shell: bash
         run: scripts/validate-platform.sh || { cat validation-*.txt; exit 1; }
-      - name: Assemble archive and upload
+      # The archives are the ones scripts/package.sh makes, the same ones the website links to:
+      # Downrange.app in a zip on macOS, start-downrange on Linux, "Start Downrange.exe" on
+      # Windows. Linux and Windows are packaged on the Linux runner (Windows is cross-compiled,
+      # as it always has been); the Windows runner above only validates.
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Linux'
+        with:
+          python-version: "3.12"
+      - name: Packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          pip install cargo-zigbuild
+          sudo apt-get update && sudo apt-get install -y mingw-w64
+          rustup component add rust-src
+      - name: Package and upload
         shell: bash
         run: |
-          dir="downrange-${TAG}-${{ matrix.name }}"
-          mkdir -p "$dir/bin"
-          ext=""; [ "${{ runner.os }}" = "Windows" ] && ext=".exe"
-          for b in downrange downranged downrange-gen downrange-ui downrange-flight-demo downrange-bench downrange-soak downrange-plugin-demo downrange-feed downrange-update; do
-            if [ -f "target/release/$b$ext" ]; then cp "target/release/$b$ext" "$dir/bin/"; else echo "note: $b is not in this version"; fi
-          done
-          cp -r README.md CHANGELOG.md RELEASE_NOTES.md LICENSE LICENSING.md THIRD-PARTY-NOTICES.txt SECURITY.md missions examples docs "$dir/"
-          cp validation-*.txt "$dir/"
-          if [ "${{ runner.os }}" = "Windows" ]; then archive="$dir.zip"; 7z a "$archive" "$dir"; else archive="$dir.tar.gz"; tar czf "$archive" "$dir"; fi
-          if command -v sha256sum >/dev/null; then sha256sum "$archive"; else shasum -a 256 "$archive"; fi > "SHA256SUMS-${{ matrix.name }}.txt"
-          cat "SHA256SUMS-${{ matrix.name }}.txt"
-          gh release upload "$TAG" "$archive" "SHA256SUMS-${{ matrix.name }}.txt" --clobber --repo "$GITHUB_REPOSITORY"
+          case "${{ runner.os }}" in
+            Linux) scripts/package.sh linux && scripts/package.sh windows ;;
+            macOS) scripts/package.sh macos ;;
+          esac
+          mkdir -p dist && cp validation-*.txt dist/
+          shopt -s nullglob
+          files=(dist/downrange-"$TAG"-*.tar.gz dist/downrange-"$TAG"-*.zip dist/SHA256SUMS-*.txt dist/validation-*.txt)
+          ls -l "${files[@]}"
+          gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
