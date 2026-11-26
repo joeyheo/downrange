@@ -5,7 +5,7 @@ members = ["crates/downrange-core", "crates/downrange-flight", "crates/downrange
 [workspace.package]
 version = "0.3.0-alpha.1"
 edition = "2021"
-# Open source, with a commercial licence for those who need one. See LICENSING.md.
+# Open source. See LICENSING.md.
 license = "AGPL-3.0-only"
 repository = "https://github.com/joeyheo/downrange"
 rust-version = "1.95"

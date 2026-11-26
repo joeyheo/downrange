@@ -30,7 +30,7 @@ import zlib
 
 
 class Publisher:
-    """Frames packets as VTP (docs/02-architecture.md) and sends them over UDP."""
+    """Frames packets as VTP (crates/downrange-core/src/wire.rs) and sends them over UDP."""
 
     def __init__(self, host="127.0.0.1", port=48620):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

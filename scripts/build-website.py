@@ -47,30 +47,12 @@ DOCS = [
     ("Build your console", "model-based-monitoring", "docs/15-model-based-monitoring.md", "Model-based monitoring"),
     ("Build your console", "plugins", "docs/13-plugins.md", "Analysis plug-ins"),
     ("Build your console", "versioning", "docs/09-versioning.md", "Versions and compatibility"),
-    ("How it's built", "architecture", "docs/02-architecture.md", "Architecture"),
-    ("How it's built", "intelligence", "docs/03-intelligence-spec.md", "Measured, estimated, predicted"),
-    ("How it's built", "ux-spec", "docs/04-ux-spec.md", "UX specification"),
-    ("How it's built", "benchmarks", "docs/05-benchmarks.md", "Benchmarks"),
-    ("How it's built", "fuzzing", "docs/10-fuzzing.md", "Fuzzing and dependency checks"),
-    ("How it's built", "decisions", "docs/adr/README.md", "Decision records"),
-    ("Research", "research", "docs/07-research.md", "Research direction"),
-    ("Research", "operator-displays", "docs/research/operator-displays.md", "What operators need on screen"),
-    ("Research", "other-systems", "docs/research/competitive-architecture.md", "How other systems are built"),
-    ("Research", "standards", "docs/research/standards.md", "Standards"),
     ("The project", "release-notes", "RELEASE_NOTES.md", "Release notes"),
     ("The project", "changelog", "CHANGELOG.md", "Changelog"),
-    ("The project", "roadmap", "docs/06-roadmap.md", "Roadmap"),
     ("The project", "licensing", "LICENSING.md", "Licensing"),
-    ("The project", "business-model", "docs/19-licensing.md", "The business model"),
-    ("The project", "commercial", "COMMERCIAL.md", "Commercial licence"),
-    ("The project", "trademarks", "TRADEMARKS.md", "The name"),
     ("The project", "contributing", "CONTRIBUTING.md", "Contributing"),
-    ("The project", "cla", "CLA.md", "Contributor agreement"),
     ("The project", "security", "SECURITY.md", "Security"),
 ]
-# Decision records get pages too, listed under "Decision records" rather than in the sidebar.
-for adr in sorted((ROOT / "docs/adr").glob("[0-9][0-9][0-9]-*.md")):
-    DOCS.append(("Decision records", "adr-" + adr.stem, f"docs/adr/{adr.name}", None))
 
 SLUG = {src: slug for _, slug, src, _ in DOCS}
 
@@ -208,7 +190,7 @@ def main():
         if root is None:
             root = "../" * (0 if rel_dir == "" else rel_dir.strip("/").count("/") + 1)
         values = dict(common, root=root, title=html.escape(title), description=html.escape(description))
-        for k in ("use", "docs", "download"):
+        for k in ("use", "compare", "docs", "download"):
             values[f"cur_{k}"] = ' aria-current="page"' if current == k else ""
         values["body"] = "{{body}}"
         out = fill(template, values)

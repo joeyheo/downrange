@@ -143,7 +143,7 @@ jobs:
       # sudo drops the environment, and rustup needs to know where its toolchains are.
       - run: sudo env "PATH=$PATH" "HOME=$HOME" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" scripts/airgap-test.sh
 
-  # Mutation fuzzing on stable, half a million inputs per parser. See docs/10-fuzzing.md.
+  # Mutation fuzzing on stable, half a million inputs per parser.
   fuzz-smoke:
     runs-on: ubuntu-latest
     steps:

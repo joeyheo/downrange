@@ -2,23 +2,27 @@
 <!-- description: Open-source mission control and telemetry software. Live values, limits, a planned sequence, clocks, procedures and replay for rockets, satellites, test stands, balloons and drones. Runs offline on Windows, macOS and Linux. -->
 <section class="hero">
   <div class="wrap">
-    <h1>Mission control for rockets, satellites and test stands</h1>
-    <p class="lede">Downrange shows your telemetry live, checks it against your limits, puts the whole sequence on screen before it happens and ticks off the procedure as it goes. <b>It runs on a laptop at the launch site, with no account and no internet.</b></p>
-    <div class="get">
-      <div role="tablist" aria-label="Your computer">
-        <button role="tab" id="os-mac" aria-selected="true" aria-controls="get-mac" tabindex="0">macOS</button>
-        <button role="tab" id="os-win" aria-selected="false" aria-controls="get-win" tabindex="-1">Windows</button>
-        <button role="tab" id="os-linux" aria-selected="false" aria-controls="get-linux" tabindex="-1">Linux</button>
-        <button role="tab" id="os-src" aria-selected="false" aria-controls="get-src" tabindex="-1">Source</button>
+    <div>
+      <h1>Mission control for rockets, satellites and test stands</h1>
+      <p class="lede">Downrange shows your telemetry live, checks it against your limits, puts the whole sequence on screen before it happens and ticks off the procedure as it goes. <b>It runs on a laptop at the launch site, with no account and no internet.</b></p>
+      <div class="get">
+        <a class="go" id="get-main" href="{{root}}download/" data-mac="{{dl_macos}}" data-win="{{dl_windows}}" data-linux="{{dl_linux}}">Download<small>v{{version}}</small></a>
+        <span class="alt"><a href="{{root}}try/">Try it in your browser</a><a href="{{root}}download/">Other systems</a><a href="{{repo}}">Source</a></span>
       </div>
-      <div role="tabpanel" id="get-mac" aria-labelledby="os-mac"><span class="file">{{file_macos}}<span>  Apple silicon{{size_macos}}</span></span><a class="go" href="{{dl_macos}}">Download</a></div>
-      <div role="tabpanel" id="get-win" aria-labelledby="os-win" hidden><span class="file">{{file_windows}}<span>  64-bit{{size_windows}}</span></span><a class="go" href="{{dl_windows}}">Download</a></div>
-      <div role="tabpanel" id="get-linux" aria-labelledby="os-linux" hidden><span class="file">{{file_linux}}<span>  x86-64, glibc 2.31+{{size_linux}}</span></span><a class="go" href="{{dl_linux}}">Download</a></div>
-      <div role="tabpanel" id="get-src" aria-labelledby="os-src" hidden><span class="file">$ git clone {{repo}} &amp;&amp; cd downrange &amp;&amp; cargo build --release &amp;&amp; target/release/downrange</span></div>
-      <p class="alt">Or <a href="{{root}}try/">try it in your browser</a> on a sample hot-fire log. <a href="{{root}}download/">Other ways to install</a></p>
     </div>
+    <aside class="missioncard" aria-label="What the rocket in the drawing below is doing">
+      <div class="mc-head"><span>pad 1 · demo vehicle</span><span class="live">live</span></div>
+      <dl>
+        <dt>utc</dt><dd id="mc-utc">--:--:--</dd>
+        <dt>mission</dt><dd class="t" id="mc-met">T-00:00:00</dd>
+        <dt>step</dt><dd id="mc-step">terminal count</dd>
+        <dt>altitude</dt><dd id="mc-alt">0 m</dd>
+        <dt>velocity</dt><dd id="mc-vel">0 m/s</dd>
+      </dl>
+      <p>The rocket in the drawing, read the way the console reads a real one.</p>
+    </aside>
   </div>
-  <canvas class="scene" data-rows="92" aria-label="A pixel drawing of a desert launch site at dawn: a rocket lifts off its pad, satellites cross the sky and a ground station dish follows them." role="img"></canvas>
+  <canvas class="scene" data-rows="84" data-fade="none" aria-label="A pixel drawing of a desert launch site at dawn: a rocket lifts off its pad, satellites cross the sky and a ground station dish follows them." role="img"></canvas>
 </section>
 
 <section class="block" id="start">
@@ -253,17 +257,13 @@ rate_hz = 50
   </div>
 </section>
 
-<section class="block alt" id="open">
+<section class="block alt" id="compare">
   <div class="wrap">
     <div class="intro">
-      <h2>Open source, with room for a company</h2>
-      <p>Downrange follows the model of Yamcs and Grafana: the software is open, and organisations that need different terms can buy them.</p>
+      <h2>Next to the tools you know</h2>
+      <p>Yamcs and OpenC3 COSMOS run spacecraft and send commands. Open MCT is a framework for building your own web displays. Synnax and LabVIEW drive test stands. Downrange is the one you download and open, with nothing to set up first, for watching a run and recording it.</p>
     </div>
-    <div class="licences">
-      <div><h3>The software</h3><p>GNU AGPL v3. Use it for anything, including commercial work and flight operations. Change it and share it under the same licence.</p><p style="margin-top:.6rem"><a href="{{root}}docs/licensing/">How the licences fit together</a></p></div>
-      <div><h3>Your consoles</h3><p>Templates, examples and sample missions are MIT. Mission files, layouts and recordings you make are yours, under any terms you like.</p><p style="margin-top:.6rem"><a href="{{root}}docs/mission-file/">The file formats</a></p></div>
-      <div><h3>For organisations</h3><p>A commercial licence without AGPL terms, support with response times, and help connecting your vehicle or test stand.</p><p style="margin-top:.6rem"><a href="{{root}}docs/commercial/">Commercial licence and support</a></p></div>
-    </div>
+    <p><a href="{{root}}compare/">See the comparison, including when to pick something else</a></p>
   </div>
 </section>
 
@@ -273,5 +273,5 @@ rate_hz = 50
     <p>Download it, open a template, and watch a real flight fly. Then tell us what your console needs.</p>
     <div class="actions"><a class="button" href="{{root}}download/">Download</a><a class="button quiet" href="{{issues}}">Send feedback</a></div>
   </div>
-  <canvas class="scene" data-variant="night" data-rows="64" data-fade="#2340b8" role="img" aria-label="The same launch site at night, a rocket lifting off."></canvas>
+  <canvas class="scene" data-variant="night" data-rows="64" data-fade="none" role="img" aria-label="The same launch site at night, a rocket lifting off."></canvas>
 </section>

@@ -791,14 +791,17 @@ fn value(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
     let s = shown(cx, w, w.channel.as_deref().unwrap_or(""));
     // As large as the box allows, by height and by the width the text needs.
     let longest = s.state.as_ref().map_or(s.text.len(), |n| n.len()).max(3) as f32;
-    let big = (r.height() * 0.62).min(r.width() / (longest * 0.62)).clamp(16.0, 110.0) / STYLE.read().unwrap().text_scale.max(1.0);
+    // The caption line under the value has its own strip, so larger text never runs into it.
+    let ts = STYLE.read().unwrap().text_scale.max(1.0);
+    let top = Rect::from_min_max(r.min, Pos2::new(r.max.x, (r.max.y - 15.0 * ts).max(r.min.y + 10.0)));
+    let big = (top.height() * 0.75).min(r.width() / (longest * 0.62)).clamp(10.0, 110.0) / ts;
     match &s.state {
         Some(name) => {
-            painter.text(r.center(), Align2::CENTER_CENTER, name, prop(big * 0.9), s.color);
+            painter.text(top.center(), Align2::CENTER_CENTER, name, prop(big * 0.9), s.color);
             painter.text(r.center_bottom(), Align2::CENTER_BOTTOM, &s.text, mono(11.0), p.dim);
         }
         None => {
-            painter.text(r.center(), Align2::CENTER_CENTER, &s.text, mono(big), s.color);
+            painter.text(top.center(), Align2::CENTER_CENTER, &s.text, mono(big), s.color);
             painter.text(r.center_bottom(), Align2::CENTER_BOTTOM, &s.unit, prop(12.0), p.dim);
         }
     }
@@ -1049,6 +1052,9 @@ fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
 
 fn alarms(painter: &egui::Painter, cx: &Ctx<'_>, r: Rect) {
     let p = pal();
+    let ts = STYLE.read().unwrap().text_scale;
+    // Characters of 11.5-point monospace that fit across the box.
+    let fit = (r.width() / (11.5 * ts * 0.6)).max(8.0) as usize;
     let name = |ch: u16| cx.hello.channels.get(ch as usize).map_or("?", |c| c.name.as_str());
     let unit = |ch: u16| cx.hello.channels.get(ch as usize).map_or("", |c| c.unit.as_str());
     let mut y = r.min.y;
@@ -1065,7 +1071,7 @@ fn alarms(painter: &egui::Painter, cx: &Ctx<'_>, r: Rect) {
             prop(13.0),
             p.good,
         );
-        y += 20.0;
+        y += 20.0 * ts;
         // With nothing wrong, the useful question is what is nearest to going wrong.
         let mut near: Vec<(f64, String)> = Vec::new();
         for c in cx.hello.channels.iter() {
@@ -1086,23 +1092,25 @@ fn alarms(painter: &egui::Painter, cx: &Ctx<'_>, r: Rect) {
                 .filter_map(|(e, what)| e.map(|e| ((e - v).abs() / e.abs().max(1e-9), e, *what)))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((frac, edge, what)) = nearest {
-                near.push((
-                    frac,
-                    format!(
-                        "{:<14} {:>3.0}% to {what} {}",
-                        c.name.split_once('.').map_or(c.name.as_str(), |x| x.1),
-                        frac * 100.0,
-                        view::format_value(edge).trim().trim_end_matches('0').trim_end_matches('.')
-                    ),
-                ));
+                let short = c.name.split_once('.').map_or(c.name.as_str(), |x| x.1);
+                let edge = view::format_value(edge);
+                let edge = edge.trim().trim_end_matches('0').trim_end_matches('.');
+                let mut line = format!("{short:<14} {:>3.0}% to {what} {edge}", frac * 100.0);
+                if line.chars().count() > fit {
+                    line = format!("{short} {:.0}% to {what}", frac * 100.0);
+                }
+                if line.chars().count() > fit {
+                    line = line.chars().take(fit.saturating_sub(1)).collect::<String>() + "…";
+                }
+                near.push((frac, line));
             }
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if !near.is_empty() && y + 30.0 < r.max.y {
+        if !near.is_empty() && y + 30.0 * ts < r.max.y {
             painter.text(Pos2::new(r.min.x, y), Align2::LEFT_TOP, "nearest to a limit", prop(10.5), p.dim);
-            y += 14.0;
+            y += 14.0 * ts;
             for (frac, line) in near.iter() {
-                if y + 15.0 > r.max.y {
+                if y + 15.0 * ts > r.max.y {
                     break;
                 }
                 painter.text(
@@ -1112,12 +1120,12 @@ fn alarms(painter: &egui::Painter, cx: &Ctx<'_>, r: Rect) {
                     mono(11.5),
                     if *frac < 0.1 { p.warn } else { p.text },
                 );
-                y += 15.0;
+                y += 15.0 * ts;
             }
         }
     }
     for a in &cx.m.alarms_active {
-        if y + 16.0 > r.max.y {
+        if y + 16.0 * ts > r.max.y {
             break;
         }
         let live = cx.at(a.channel as usize).map_or(a.value, |l| l.1);
@@ -1130,7 +1138,7 @@ fn alarms(painter: &egui::Painter, cx: &Ctx<'_>, r: Rect) {
             a.since_t_us as f64 * 1e-6
         );
         painter.text(Pos2::new(r.min.x, y), Align2::LEFT_TOP, text, mono(12.0), level_color(a.level));
-        y += 16.0;
+        y += 16.0 * ts;
     }
     y += 6.0;
     painter.line_segment([Pos2::new(r.min.x, y), Pos2::new(r.max.x, y)], Stroke::new(1.0, p.grid));
@@ -1902,9 +1910,12 @@ fn timeline(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, range_s:
                     free[row] = tx + width;
                     let y = lane.min.y + row as f32 * row_h;
                     let lead = Stroke::new(1.0, colour.gamma_multiply(0.6));
-                    painter.line_segment([Pos2::new(x, y + row_h * 0.5), Pos2::new(x, bar.min.y)], lead);
+                    // A label moved off its step is joined to it along the bottom of its row,
+                    // so the joining line passes under the labels beside it, not through them.
+                    let yl = if (tx - x).abs() > 2.0 { y + row_h } else { y + row_h * 0.5 };
+                    painter.line_segment([Pos2::new(x, yl), Pos2::new(x, bar.min.y)], lead);
                     if (tx - x).abs() > 2.0 {
-                        painter.line_segment([Pos2::new(x, y + row_h * 0.5), Pos2::new(tx, y + row_h * 0.5)], lead);
+                        painter.line_segment([Pos2::new(x, yl), Pos2::new(tx, yl)], lead);
                     }
                     painter.text(Pos2::new(tx + 3.0, y), Align2::LEFT_TOP, text, prop(10.5), ink);
                 }

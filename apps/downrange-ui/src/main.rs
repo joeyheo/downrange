@@ -146,6 +146,9 @@ struct App {
     clocks: Vec<ops::ClockSpec>,
     plan_rev: u64,
     show_clocks: bool,
+    /// Width the controls right of the page tabs took last frame, so a narrow window
+    /// can put them on their own row instead of drawing them over the tabs.
+    tabs_right_w: f32,
     /// Analysis mode: plots follow the pointer, 3-D views turn, time ranges can change. Off
     /// (operating), everything is fixed and only the data moves.
     analyze: bool,
@@ -324,6 +327,7 @@ impl App {
             clocks: layout.clocks,
             plan_rev: 0,
             show_clocks: false,
+            tabs_right_w: 0.0,
             analyze: false,
             procedure: layout.procedure,
             proc_new: String::new(),
@@ -510,7 +514,11 @@ impl App {
             if warn > 0 {
                 ui.label(RichText::new(format!("{warn} {}", tr("warning"))).color(dash::pal().warn));
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if self.tabs_right_w > 0.0 && ui.available_size_before_wrap().x < self.tabs_right_w + 8.0 {
+                ui.end_row();
+            }
+            let (avail, row_h) = (ui.available_size_before_wrap().x, ui.spacing().interact_size.y);
+            let right = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true), |ui| {
                 if ui
                     .button("feedback")
                     .on_hover_text("Opens a page in your browser where you can report a problem or ask for something")
@@ -654,7 +662,12 @@ impl App {
                         });
                     }
                 }
+                ui.min_rect()
             });
+            // One row: that is the width they need. Wrapped: more than they had, so next
+            // frame they start a row of their own.
+            let r = right.inner;
+            self.tabs_right_w = if r.height() > row_h * 1.6 { avail + 9.0 } else { r.width() };
         });
         if self.edit && self.sessions[self.active].page > 0 {
             ui.horizontal_wrapped(|ui| {

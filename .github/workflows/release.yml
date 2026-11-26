@@ -109,9 +109,7 @@ jobs:
           for b in downrange downranged downrange-gen downrange-ui downrange-flight-demo downrange-bench downrange-soak downrange-plugin-demo downrange-feed downrange-update; do
             if [ -f "target/release/$b$ext" ]; then cp "target/release/$b$ext" "$dir/bin/"; else echo "note: $b is not in this version"; fi
           done
-          cp -r README.md CHANGELOG.md RELEASE_NOTES.md LICENSE LICENSING.md COMMERCIAL.md THIRD-PARTY-NOTICES.txt SECURITY.md missions examples docs "$dir/"
-          # Working papers stay in the repository: briefs, audits and release assessments.
-          rm -rf "$dir/docs/briefs" "$dir/docs/audit" "$dir/docs/release"
+          cp -r README.md CHANGELOG.md RELEASE_NOTES.md LICENSE LICENSING.md THIRD-PARTY-NOTICES.txt SECURITY.md missions examples docs "$dir/"
           cp validation-*.txt "$dir/"
           if [ "${{ runner.os }}" = "Windows" ]; then archive="$dir.zip"; 7z a "$archive" "$dir"; else archive="$dir.tar.gz"; tar czf "$archive" "$dir"; fi
           if command -v sha256sum >/dev/null; then sha256sum "$archive"; else shasum -a 256 "$archive"; fi > "SHA256SUMS-${{ matrix.name }}.txt"

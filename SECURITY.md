@@ -19,7 +19,7 @@ Email the maintainer privately before opening a public issue. Until a project ad
 
 | Who | Can reach | Can do | Defence |
 |---|---|---|---|
-| Anything on the telemetry network | The UDP input port | Inject, replay or flood frames. Feed hostile bytes to the parsers | Parsers are fuzzed (docs/10-fuzzing.md). Bad frames are counted and recorded, never decoded. Overload drops and counts, never blocks. **No authentication: forged telemetry is accepted** |
+| Anything on the telemetry network | The UDP input port | Inject, replay or flood frames. Feed hostile bytes to the parsers | Parsers are fuzzed. Bad frames are counted and recorded, never decoded. Overload drops and counts, never blocks. **No authentication: forged telemetry is accepted** |
 | A local user on the ground computer | The client stream on loopback, the recording files | Read all telemetry. Read recordings if file permissions allow | None beyond operating-system permissions. The machine is assumed single-user |
 | A remote host | Nothing | Nothing. The client stream refuses to bind a non-loopback address | Enforced at startup and tested |
 | Whoever supplies a mission file | The schema parser | Ask for memory up to the budget (512 MB by default). Nothing more | The budget is enforced before anything is allocated. Dangerous settings produce warnings. The parser is fuzzed |
@@ -43,7 +43,7 @@ Downrange sends no commands to a vehicle. There is no uplink in the alpha. Any f
 - The client stream binds loopback only; other addresses are refused at startup (`the_client_stream_is_only_served_on_loopback`). A mission file that asks for a non-loopback stream address produces a warning that says the daemon will refuse to start.
 - A mission file that binds the UDP input to a non-loopback address produces a warning that the input is unauthenticated.
 - The wire parser rejects every single-bit corruption and every truncation of a valid frame.
-- Six fuzz entry points cover every place untrusted bytes are parsed. A mutation test runs them on every CI build; 4 million inputs per target have been run by hand. Details and limits in docs/10-fuzzing.md.
+- Six fuzz entry points cover every place untrusted bytes are parsed. A mutation test runs them on every CI build; 4 million inputs per target have been run by hand.
 - Client-stream decoding rejects truncated messages and oversized length fields without allocating.
 - The recorder opens files with `create_new`. It cannot overwrite an existing recording.
 - A panic inside an analysis module, or inside the MCAP reader, is contained.
@@ -61,4 +61,4 @@ Downrange sends no commands to a vehicle. There is no uplink in the alpha. Any f
 
 ## Planned
 
-Remote access through a separate relay process with mutual TLS, so the daemon never has a network-facing listener. Optional message authentication on the telemetry input. See docs/adr/011-stream-security.md.
+Remote access through a separate relay process with mutual TLS, so the daemon never has a network-facing listener. Optional message authentication on the telemetry input.

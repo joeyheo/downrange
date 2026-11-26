@@ -21,7 +21,7 @@ retention_s = 1800           # keep 30 minutes for packets that declare rate_hz
 memory_budget_mb = 256       # hard ceiling for all channel buffers together
 
 # Analysis module. Remove this section and Downrange is a plain recorder and plotter.
-# "rocket-vertical" assumes near-vertical flight: see docs/03-intelligence-spec.md.
+# "rocket-vertical" assumes near-vertical flight.
 [analysis]
 module = "rocket-vertical"
 

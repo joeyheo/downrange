@@ -1,4 +1,4 @@
-//! Mutation engine shared by the fuzz smoke tests. No coverage feedback: see docs/10-fuzzing.md.
+//! Mutation engine shared by the fuzz smoke tests. No coverage feedback.
 #![allow(dead_code)]
 
 struct Rng(u64);

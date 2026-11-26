@@ -7,7 +7,8 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 ### Changed
 - Renamed from VECTRA to Downrange, because Vectra AI already uses that name for software. The programs are now `downrange`, `downranged`, `downrange-ui`, `downrange-gen`, `downrange-feed`, `downrange-update` and `downrange-app`; the crates, the environment variables (`DOWNRANGE_*`) and the version keys at the top of each file (`downrange_schema`, `downrange_layout`, `downrange_workspace`, `downrange_system`) follow. Files with the old `vectra_*` keys still load.
 - One set of fonts in the app and on the website: Inter for text, IBM Plex Mono for numbers and code, Funnel Display for the name. All three under the SIL Open Font License, built in.
-- The website is redesigned around a pixel drawing of a launch site at dawn, where a rocket lifts off every 26 seconds and the status bar at the bottom counts down to it. It says how to connect real data: a log file, a serial port or text stream, or binary packets over UDP.
+- The website is redesigned around a pixel drawing of a launch range at dawn: a rocket lifts off every 26 seconds, an engine fires on a test stand, a survey drone works the range and a dish follows the satellites. A card beside it reads the rocket like telemetry, and the strip at the bottom counts down to the next launch. It says how to connect real data: a log file, a serial port or text stream, or binary packets over UDP.
+- The documentation keeps to what you need to use Downrange, and the website has a page on how it compares with other tools.
 - Plots: the unit sits over the value axis instead of down its side, there are no axis titles (the ticks read T-15, T+0), the value axis is as narrow as its numbers, there are more value labels, and only labelled grid lines are drawn.
 
 ### Added
@@ -24,7 +25,8 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - Four new templates and simulators: CubeSat ground pass (`pass`), thermal vacuum test (`tvac`), high-altitude balloon (`balloon`) and survey drone (`drone`). Every template now has a sequence, clocks and a self-ticking procedure.
 - The start screen shows each template as a picture; clicking one shows it large before it is opened. Three steps at the top say what to do first.
 - A website, https://joeyheo.github.io/downrange/: home page, downloads, use cases, the docs from `docs/` and the top-level files, and the browser version at `/try/`. Source in `website/`, built by `scripts/build-website.py`, published by the `pages` workflow when the site's sources change on `main`.
-- New screenshots of all four templates, CSV import, replay, limits, procedures, edit mode, the outdoor preset and the browser console, in `docs/img/` and the README.
+- New screenshots of all eight templates, CSV import, replay, limits, procedures, edit mode, the outdoor preset and the browser console, in `docs/img/` and the README.
+- A comparison page on the website: Downrange next to Open MCT, Yamcs, OpenC3 COSMOS, Synnax, LabVIEW, QGroundControl, Mission Planner and Grafana, including when to pick something else.
 
 ### Fixed
 - Pausing could show the view a moment back from where it was stopped, as reported. The plots page relied on egui_plot's remembered bounds while paused; it now sets the view from the moment of the hold every frame, and dashboard pages hold too. Checked by two screenshots 5 s apart while held: the pages are identical.
@@ -32,11 +34,14 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - Pages made by `downrange import` dropped to 9 columns on a 1600-pixel window and left a gap on the right. They now keep all 12, like the templates (`min_column_width = 84`).
 - With large text (the outdoor preset), a table split into two columns could draw names on top of values. It now stays in one column until both fit, and cuts a name short rather than overlap.
 - `docs/12-dashboards.md` still described dragging as swapping widgets.
+- In a window narrower than about 1,300 points, the buttons right of the page tabs were drawn on top of the tabs and under the channel list. They now move to a row of their own, and wrap if that row is too narrow.
+- With larger text (the outdoor preset), a state value such as DROGUE ran into the number under it, lines in the limits widget overlapped and long ones were cut off at the edge, and the joining lines of the sequence timeline ran through the labels beside them. Each now leaves room for the text size.
+- The docs index on the website ran each card's title and description together as one underlined link.
 
 ## 0.3.0-alpha.1: first public preview
 
 ### Changed
-- Open source: AGPL-3.0-only, with a commercial licence on the side (`LICENSING.md`, `COMMERCIAL.md`). Templates, examples, sample missions and systems are MIT. Enterprise code, when there is any, goes in `ee/` under `ee/LICENSE`. Contributors sign `CLA.md`. Replaces the closed-source licence from the same day.
+- Open source: AGPL-3.0-only (`LICENSING.md`). Templates, examples, sample missions and systems are MIT. Contributors sign `CLA.md`. Replaces the closed-source licence from the same day.
 
 ### Added
 - Downloadable builds: `scripts/package.sh linux|windows|macos` makes the archives, with a double-click starter (`Start Downrange.exe`, `Downrange.app`, `start-downrange`) and a `README.txt` that says how to get past the unsigned-app warnings.
@@ -60,13 +65,13 @@ Not released. Tests ran on Linux only. Each of the three was also tried once in 
 ## Unreleased: licence (branch `phase12-licence`)
 
 ### Changed
-- Downrange is no longer offered under MIT or Apache-2.0. It is free to use under LICENSE.md, a draft that a lawyer has not reviewed. The source stays private. File formats and interfaces may be implemented by anyone; the `examples` folder is MIT. docs/19-licensing.md.
+- Downrange is no longer offered under MIT or Apache-2.0. It is free to use under LICENSE.md, a draft that a lawyer has not reviewed. File formats and interfaces may be implemented by anyone; the `examples` folder is MIT.
 - Release and container builds are stripped of debug information and symbols.
 - Release archives carry LICENSE.md and THIRD-PARTY-NOTICES.txt.
 
 ## Unreleased: display changes from HMI research (branch `phase11-hmi`)
 
-Not released. docs/research/operator-displays.md, second pass, says what was read.
+Not released.
 
 ### Changed
 - A value inside its limits is drawn in plain text colour. Amber and red are the only colours on a healthy page. Lamps stay green when good. `[ui] quiet = false` or the view window turns this off.
@@ -115,7 +120,7 @@ Not released. See docs/18-workspaces.md.
 ### Added
 - Start screen: `downrange` with no arguments shows recent workspaces, the templates, a blank workspace in edit mode, and updates. A dropped folder opens; a dropped CSV is imported.
 - Workspaces: a folder with `mission.toml`, `layout.toml`, and optional `workspace.toml`, `system.toml` and recordings. `downrange new`, `downrange open` reads all of it.
-- Four built-in templates, one per scenario. Page 1 of each is the whole picture: state, headline values, a 3-D or diagram view, plots, limit lamps, alarms. docs/research/operator-displays.md says why.
+- Four built-in templates, one per scenario. Page 1 of each is the whole picture: state, headline values, a 3-D or diagram view, plots, limit lamps, alarms.
 - `[input]` in `workspace.toml`: serial, TCP, UDP or a growing file; CSV, JSON or name=value lines; a time column; names to rename. `downrange open --live` starts the reader.
 - `downrange-feed --format kv` and `--map <name>=<field>`.
 - `downrange-update` and `downrange update`: check, install with checksum and version checks, rollback. Only when asked; uses the system's curl. Not a signature check.
@@ -128,14 +133,13 @@ On `main`, not in a release. The version is still 0.2.0-alpha.1. See docs/16-fir
 - `downrange import <file.csv>` / `downranged import`: reads a CSV data log or a CSV table of fields and writes a project folder with a proposed mission file, dashboard pages, a report of every guess with its reason, and for a data log the rows as a recording. Rules only; the same file gives the same proposal.
 - Page templates: Overview, Trends, All channels, Fluids, Flight, Power, Alarms. Built only from channels that exist. `--pages` picks them.
 - `downrange-feed`: reads CSV or JSON lines from standard input, a growing file, TCP, UDP or a serial device and sends them to the daemon as frames. Serial is untested on hardware.
-- Browser console: `--web` on `downranged run` and `downranged replay`, `downranged web`, `downrange web`, `downrange open <dir> --web`. Loopback only, no login, read-only. Draws value, stat, bar, gauge, light, table, plot, alarms and text widgets from the same layout file as the desktop. Runs the import flow in the page. See docs/adr/019-browser-console.md.
+- Browser console: `--web` on `downranged run` and `downranged replay`, `downranged web`, `downrange web`, `downrange open <dir> --web`. Loopback only, no login, read-only. Draws value, stat, bar, gauge, light, table, plot, alarms and text widgets from the same layout file as the desktop. Runs the import flow in the page.
 - `downrange open <project dir>`: replay a project's recording, or with `--live` listen and record.
 - New crate `downrange-setup`: CSV reading, inference, templates, text-to-frame packing.
 - `scripts/web-smoke.py`: drives the setup flow in headless Chromium. Not in CI.
 - A static web version: `scripts/build-site.sh` builds `site-dist/`, six files, 1.3 MB. The import, dashboards, limits and replay with pause, speed and seek run in the visitor's tab as WebAssembly (new crate `downrange-wasm`). No server; the engine module has no imports. Not hosted yet. See docs/17-web-version.md.
 - CI job `site` builds that folder on every push, checks the module has no imports, and keeps it as the artifact `downrange-site`. Workflow `pages` publishes it to GitHub Pages when started by hand.
 - `scripts/site-smoke.py`: drives the static version in headless Chromium. Not in CI.
-- docs/briefs/phase7-full-web.md: the brief for bringing the rest of the workstation to the browser.
 
 ### Changed
 - Suggested limits are never active. They are comments in the proposed mission file.

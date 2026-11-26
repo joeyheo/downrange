@@ -38,7 +38,7 @@ tiles() {
 # Everything a user gets besides the programs.
 extras() {
   local dir=$1 start=$2 how=$3
-  cp LICENSE LICENSING.md COMMERCIAL.md THIRD-PARTY-NOTICES.txt "$dir/"
+  cp LICENSE LICENSING.md THIRD-PARTY-NOTICES.txt "$dir/"
   cp -r examples missions systems "$dir/"
   # Map imagery for the templates, if scripts/fetch-template-tiles.sh has been run. The
   # programs look for it in share/tiles beside bin/.

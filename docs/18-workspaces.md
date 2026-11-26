@@ -64,8 +64,7 @@ Page 1 is three columns: state, a dense status table and two trends on the left;
 in the middle; alarms, one more trend and raw telemetry on the right. It needs a window about
 1,100 points wide; narrower, it reflows.
 
-Pages 2 and 3 of each are plots by subsystem and every channel in tables. Why they are laid
-out this way is in [research/operator-displays.md](research/operator-displays.md).
+Pages 2 and 3 of each are plots by subsystem and every channel in tables.
 
 Each template carries `simulator = "..."` in its `workspace.toml`, so it moves as soon as you
 open it. Delete that line when you connect your own data.

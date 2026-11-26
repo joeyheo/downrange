@@ -3,7 +3,6 @@
 #   cargo install cargo-fuzz
 #   cargo +nightly fuzz run wire -- -max_total_time=3600
 #
-# See docs/10-fuzzing.md.
 [package]
 name = "downrange-fuzz"
 version = "0.0.0"

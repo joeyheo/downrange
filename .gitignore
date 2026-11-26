@@ -6,3 +6,4 @@
 site-dist/
 /dist
 /site-out
+/internal/

@@ -2,7 +2,7 @@
 
 One TOML file says what your machine is. The diagram, the model checks and the requirements all read it. Working example: `systems/demo-loop.system.toml`, used by `downrange demo --scenario loop`.
 
-It holds no positions (those are in the layout, per diagram) and no packet layouts (those are in the mission file). Why it is a separate file: `adr/016-system-definition.md`.
+It holds no positions (those are in the layout, per diagram) and no packet layouts (those are in the mission file).
 
 ```
 downranged system check my.system.toml --mission my-mission.toml
@@ -151,5 +151,5 @@ Every timestamp in a check or a requirement is vehicle time from the telemetry. 
 
 - One system per daemon. No library of reusable component definitions.
 - A component's "state" on a diagram is the state of its data, not of the hardware.
-- No import from DEXPI, XTCE or any other format (`research/standards.md`).
+- No import from DEXPI, XTCE or any other format.
 - Requirements are evaluated after a run, not during it.

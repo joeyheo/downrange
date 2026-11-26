@@ -6,7 +6,7 @@ Downrange is a developer preview. The fastest ways to help right now: run the te
 
 1. **Raw data first.** No change may reduce what gets recorded or make loss invisible. If a frame is dropped, a counter must say so.
 2. **Numbers need tests.** An estimator, predictor or detector comes with a test against known truth. State the bound and why.
-3. **No claims without measurements.** "Faster" needs a workload, hardware, and a reproducible command. See `docs/05-benchmarks.md`.
+3. **No claims without measurements.** "Faster" needs a workload, hardware, and a reproducible command.
 4. **Small, working increments.** No empty modules. No placeholder crates.
 5. **The core stays quiet.** `downrange-core` has no threads, sockets or clocks. Keep it that way so replay stays reproducible.
 6. **Nothing phones home.** No dependency that makes network connections goes into the daemon, generator, flight module or workstation.
@@ -36,12 +36,6 @@ Linux needs the usual windowing libraries for the UI. The daemon, generator, fli
 | A UI panel | `apps/downrange-ui` | A screenshot; the panel must only read the model |
 | A benchmark workload | `apps/downranged/src/bin/downrange-bench.rs` | The sample-rate arithmetic in the description |
 
-## Decisions
-
-Architecture decisions live in `docs/adr/`. If your change contradicts one, update the ADR in the same pull request and say what evidence changed.
-
 ## Sign-off
 
-Downrange is open source under the AGPL, with a commercial licence on the side ([LICENSING.md](LICENSING.md)). Before your first pull request is merged, sign the [Contributor Licence Agreement](CLA.md). A bot asks you to when you open the pull request. You keep your copyright. The agreement lets the project offer your code under the commercial licence too, and promises it stays in the open-source version.
-
-Code for paid enterprise features goes in `ee/` and is under [ee/LICENSE](ee/LICENSE). Nothing outside `ee/` may depend on it.
+Downrange is open source under the AGPL ([LICENSING.md](LICENSING.md)). Before your first pull request is merged, sign the [Contributor Licence Agreement](CLA.md). A bot asks you to when you open the pull request. You keep your copyright.

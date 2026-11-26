@@ -6,10 +6,11 @@
 
   // ---------------------------------------------------------------------------------------
   // The launch scene. A small canvas scaled up with crisp pixels: a desert range at dawn, a
-  // rocket on its pad that launches every LAUNCH_EVERY seconds, satellites crossing, and a
-  // ground station dish following them. The footer's countdown is to the same launches.
+  // rocket on its pad that launches every LAUNCH_EVERY seconds, an engine on a test stand, a
+  // survey drone, satellites crossing, and a ground station dish following them. The footer's countdown is to the same launches.
 
   var LAUNCH_EVERY = 26; // seconds between launches
+  var HOTFIRE_EVERY = 34; // seconds between test-stand firings
   var epoch = Date.now() / 1000 - 15; // the first launch comes 11 s after the page opens
   function tMinus() {
     var t = (Date.now() / 1000 - epoch) % LAUNCH_EVERY;
@@ -30,11 +31,13 @@
     var night = canvas.dataset.variant === "night";
     var ctx = canvas.getContext("2d");
     var W = 0, H = 0, img, px;
-    // The floor fades into whatever is below the canvas: data-fade, else the page colour.
-    var below = hex(canvas.dataset.fade || "#fbfbfd");
+    // The floor fades into what is below the canvas (data-fade), or stays solid ("none").
+    var noFade = canvas.dataset.fade === "none";
+    var below = hex(noFade ? "#000000" : canvas.dataset.fade || "#fbfbfd");
+    // Dawn: violet sky over a warm horizon. Night: the same site an hour before.
     var pal = night
-      ? { top: hex("#0d1440"), mid: hex("#1b2a86"), glow: hex("#3b4fc4"), mesa: hex("#0a1030"), ground: hex("#070b22"), page: below }
-      : { top: hex("#2340b8"), mid: hex("#4d68df"), glow: hex("#f4a766"), mesa: hex("#1a2a8a"), ground: hex("#141f6e"), page: below };
+      ? { top: hex("#0a0822"), mid: hex("#1d1650"), glow: hex("#3a2c86"), mesa: hex("#0e0b2a"), ground: hex("#0a0820"), page: below }
+      : { top: hex("#2b1f68"), mid: hex("#6a3f93"), glow: hex("#f0845c"), mesa: hex("#22195a"), ground: hex("#17123f"), page: below };
     var stars = [], mesas = [], sats = [], smoke = [];
     var rand = rng(night ? 7 : 3);
 
@@ -75,7 +78,7 @@
     }
     function rect(x, y, w, h, c, a) { for (var j = 0; j < h; j++) for (var i = 0; i < w; i++) put(x + i, y + j, c, a); }
 
-    var WHITE = [250, 251, 255], ORANGE = hex("#ff8a3d"), YELLOW = hex("#ffd56b"), RED = hex("#ff4b3e"), STEEL = hex("#9aa6d8"), DARK = hex("#0f1650");
+    var WHITE = [251, 250, 255], GREEN = hex("#5ee39a"), ORANGE = hex("#ff7a2f"), YELLOW = hex("#ffd56b"), RED = hex("#ff4b3e"), STEEL = hex("#a99fd8"), DARK = hex("#100c30");
 
     function draw(now) {
       var t = now / 1000;
@@ -117,7 +120,7 @@
         for (var x3 = 0; x3 < W; x3++) {
           var dd = BAYER[(y3 & 3) * 4 + (x3 & 3)] / 16;
           // The floor fades into the page below in an ordered dither, like the sea on a beach.
-          var into = Math.max(0, (f - 0.35) / 0.65);
+          var into = noFade ? -1 : Math.max(0, (f - 0.35) / 0.65);
           put(x3, y3, dd < into ? pal.page : pal.ground);
         }
       }
@@ -162,6 +165,37 @@
         put(rx - 2, ry - 1, DARK); put(rx + 2, ry - 1, DARK); // fins
         put(rx, ry - 6, DARK);
       }
+      // Engine test stand: two tanks and a horizontal engine on a concrete block. It fires for
+      // seven seconds out of every HOTFIRE_EVERY, flame to the right, then vents a steam cloud.
+      var sx = Math.round(W * 0.47), sy = horizon + 1;
+      rect(sx - 4, sy - 3, 13, 3, DARK); // the block
+      rect(sx - 3, sy - 11, 3, 8, STEEL); rect(sx + 1, sy - 9, 3, 6, STEEL); // tanks
+      put(sx - 2, sy - 12, STEEL); put(sx + 2, sy - 10, STEEL);
+      rect(sx - 2, sy - 4, 7, 1, STEEL); // feed line
+      rect(sx + 5, sy - 6, 3, 3, WHITE); // engine, chamber
+      put(sx + 8, sy - 7, STEEL); put(sx + 8, sy - 6, STEEL); put(sx + 8, sy - 5, STEEL); put(sx + 8, sy - 4, STEEL); // bell
+      var fire = (t + 9) % HOTFIRE_EVERY;
+      if (!reduce && fire < 7) {
+        // Ignition, a steady flame with shock diamonds, shutdown. The plume leaves steam behind.
+        var len = fire < 0.5 ? fire * 34 : fire > 6.3 ? (7 - fire) * 24 : 17;
+        for (var fl = 0; fl < len; fl++) {
+          var fc = fl < 2 ? WHITE : fl < 6 ? YELLOW : ORANGE;
+          var diamond = fl > 2 && fl % 4 === 1;
+          var half = fl < 3 ? 1 : fl < 10 ? 1 + (diamond ? 1 : 0) : (Math.random() < 0.5 ? 1 : 0);
+          for (var hh = -half; hh <= half - 1; hh++) put(sx + 9 + fl, sy - 5 + hh + (fl > 10 && Math.random() < 0.3 ? 1 : 0), diamond ? WHITE : fc, 1 - fl / 22);
+        }
+        if (Math.random() < 0.35) smoke.push({ x: sx + 11 + len, y: sy - 6 + Math.random() * 2, r: 1, life: 3, vx: 1.4 + Math.random() });
+      }
+      // A survey drone working back and forth over the range, rotors flickering.
+      var dx = Math.round(W * 0.62 + W * 0.07 * Math.sin(t * 0.23)), dy = Math.round(horizon - 18 + 3 * Math.sin(t * 0.51));
+      rect(dx - 3, dy, 7, 1, STEEL); // arms
+      rect(dx - 1, dy - 1, 3, 2, WHITE); // body
+      put(dx - 3, dy - 1, STEEL); put(dx + 3, dy - 1, STEEL); // rotor posts
+      if (Math.floor(t * 14) % 2) { rect(dx - 4, dy - 2, 3, 1, WHITE, 0.9); rect(dx + 2, dy - 2, 3, 1, WHITE, 0.9); }
+      else { put(dx - 3, dy - 2, WHITE); put(dx + 3, dy - 2, WHITE); }
+      put(dx - 2, dy + 1, STEEL); put(dx + 2, dy + 1, STEEL); // skids
+      put(dx, dy + 1, DARK); // camera
+      if (Math.floor(t * 2.5) % 2 === 0) { put(dx - 4, dy, RED); put(dx + 4, dy, GREEN); }
       // Ground station: a dish on a post, turned toward the nearest satellite.
       var gx = Math.round(W * 0.78), gy = horizon + 1;
       rect(gx, gy - 5, 1, 5, STEEL);
@@ -200,19 +234,46 @@
   document.querySelectorAll("canvas.scene").forEach(scene);
 
   // ---------------------------------------------------------------------------------------
-  // The footer status bar: UTC, and the countdown to the scene's next launch.
-  var clock = document.getElementById("statusclock");
+  // The mission card and the footer strip: UTC, and the scene's rocket read like telemetry.
+  // Altitude and velocity are a made-up small rocket: a 4.9 s burn, then coasting.
   function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function hms(s) { s = Math.max(0, Math.floor(s)); return pad(Math.floor(s / 3600)) + ":" + pad(Math.floor(s / 60) % 60) + ":" + pad(s % 60); }
+  function rocketState(since) {
+    if (since >= 14) return { step: "safed, next on the pad", alt: 0, vel: 0 };
+    var burn = 4.9, a = 56, alt, vel, step;
+    if (since < burn) { alt = 0.5 * a * since * since; vel = a * since; step = since < 0.6 ? "liftoff" : "boost"; }
+    else { var c = since - burn, v0 = a * burn; vel = v0 - 13 * c; alt = 0.5 * a * burn * burn + v0 * c - 6.5 * c * c; step = "coast"; }
+    return { step: step, alt: alt, vel: vel };
+  }
+  var el = function (id) { return document.getElementById(id); };
   function tick() {
-    if (!clock) return;
     var d = new Date();
-    var left = Math.ceil(tMinus());
-    var since = LAUNCH_EVERY - tMinus();
-    var count = since < 6 ? "T+00:00:" + pad(Math.floor(since)) : "T-00:00:" + pad(left);
-    clock.textContent = "UTC " + pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + ":" + pad(d.getUTCSeconds()) + "  ·  " + count;
+    var utc = pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + ":" + pad(d.getUTCSeconds());
+    var left = tMinus(), since = LAUNCH_EVERY - left;
+    var flying = since < 14;
+    var met = flying ? "T+" + hms(since) : "T-" + hms(Math.ceil(left));
+    if (el("strip-utc")) { el("strip-utc").textContent = utc; el("strip-next").textContent = "T-" + hms(Math.ceil(left)); }
+    if (el("mc-utc")) {
+      var r = flying ? rocketState(since) : { step: left < 10 ? "terminal count" : "on the pad", alt: 0, vel: 0 };
+      el("mc-utc").textContent = utc;
+      el("mc-met").textContent = met;
+      el("mc-step").textContent = r.step;
+      el("mc-alt").textContent = Math.round(r.alt).toLocaleString("en-US") + " m";
+      el("mc-vel").textContent = Math.round(r.vel) + " m/s";
+    }
   }
   tick();
-  setInterval(tick, 250);
+  setInterval(tick, 200);
+
+  // The download button: straight to the file for this computer, when that is clear.
+  var get = el("get-main");
+  if (get) {
+    var ua = navigator.userAgent, os = /Mac/.test(ua) ? ["mac", "macOS"] : /Win/.test(ua) ? ["win", "Windows"] : /Linux/.test(ua) && !/Android/.test(ua) ? ["linux", "Linux"] : null;
+    if (os && get.dataset[os[0]]) {
+      get.href = get.dataset[os[0]];
+      get.firstChild.textContent = "Download for " + os[1];
+    }
+  }
 
   // ---------------------------------------------------------------------------------------
   // Tabs: arrow keys move between them, as the ARIA pattern expects.

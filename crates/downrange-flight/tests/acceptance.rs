@@ -1,7 +1,7 @@
 //! Numerical acceptance tests for the first intelligence demonstration.
 //!
 //! Every test runs seeded simulated flights and checks a number against a bound.
-//! The bounds are looser than the measured values (see docs/05-benchmarks.md) so
+//! The bounds are looser than the measured values so
 //! the tests catch regressions without being brittle. All runs are deterministic.
 //!
 //! What these tests do not show: accuracy on a real vehicle. The truth model and

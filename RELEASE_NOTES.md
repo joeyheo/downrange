@@ -33,8 +33,7 @@ against `SHA256SUMS-<platform>.txt`.
 - **Browser console.** `downrange web` serves the same thing on this computer only.
 - **Updates from inside the app**, only when you press the button.
 - **Feedback button**, which opens the issue page in your browser.
-- **Open source.** AGPL-3.0, with a commercial licence for organisations that need one. See
-  `LICENSING.md`.
+- **Open source.** AGPL-3.0; templates and examples MIT. See `LICENSING.md`.
 
 ## What it is not
 

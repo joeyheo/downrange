@@ -8,7 +8,7 @@
 <meta property="og:title" content="{{title}}">
 <meta property="og:description" content="{{description}}">
 <meta property="og:image" content="{{site}}img/template-stand.png">
-<meta name="theme-color" content="#2340b8">
+<meta name="theme-color" content="#17123f">
 <link rel="icon" href="{{root}}assets/mark.svg" type="image/svg+xml">
 <link rel="preload" href="{{root}}assets/fonts/funnel-display-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{{root}}assets/fonts/inter-latin-var.woff2" as="font" type="font/woff2" crossorigin>
@@ -30,6 +30,7 @@
     <button class="menu" aria-expanded="false" aria-controls="nav">Menu</button>
     <nav id="nav" aria-label="Main">
       <a href="{{root}}use-cases/"{{cur_use}}>Use cases</a>
+      <a href="{{root}}compare/"{{cur_compare}}>Compare</a>
       <a href="{{root}}docs/"{{cur_docs}}>Docs</a>
       <a href="{{repo}}">GitHub</a>
       <a class="cta" href="{{root}}download/"{{cur_download}}>Download</a>
@@ -59,6 +60,7 @@
       <ul>
         <li><a href="{{root}}docs/">Documentation</a></li>
         <li><a href="{{root}}use-cases/">Use cases</a></li>
+        <li><a href="{{root}}compare/">How it compares</a></li>
         <li><a href="{{root}}docs/operations-time/">T-0 and clocks</a></li>
         <li><a href="{{root}}docs/release-notes/">Release notes</a></li>
       </ul>
@@ -69,17 +71,16 @@
         <li><a href="{{repo}}">Source code</a></li>
         <li><a href="{{issues}}">Feedback and bugs</a></li>
         <li><a href="{{root}}docs/contributing/">Contributing</a></li>
-        <li><a href="{{root}}docs/commercial/">Commercial licence</a></li>
+        <li><a href="{{root}}docs/licensing/">Licensing</a></li>
       </ul>
     </div>
   </div>
-  <div class="statusbar">
+  <div class="strip" aria-hidden="true">
     <div class="wrap">
-      <span class="name">[downrange]</span>
-      <a href="{{root}}docs/">0:docs</a>
-      <a href="{{root}}download/">1:download</a>
-      <a href="{{repo}}">2:source</a>
-      <span id="statusclock" aria-hidden="true"></span>
+      <div><small>utc</small><b id="strip-utc">--:--:--</b></div>
+      <div><small>next launch</small><b class="t" id="strip-next">T-00:00:00</b></div>
+      <div><small>version</small><b>{{version}}</b></div>
+      <div><small>telemetry</small><b class="ok">nominal</b></div>
     </div>
   </div>
 </footer>

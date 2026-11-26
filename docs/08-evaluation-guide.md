@@ -48,7 +48,7 @@ Five separate claims, because a build that compiles says nothing about whether t
 | Windows Server 2025 x86-64 (GitHub runner) | Yes, in CI | Yes, in CI | Yes, in CI: `validate-platform.sh` 11 of 11 | No. The workstation starts and stays up for 12 s in CI. Nobody has looked at it | **Automated checks pass. Never used by a person** |
 | Linux aarch64, Raspberry Pi, embedded Linux | No | No | No | Not a target | Untested. Headless only when it is |
 
-Evidence: `docs/validation/linux-x86_64-cloud-vm.txt` and `docs/validation/macos-arm64-m1pro.txt`. On the Mac, the 10-second W1b smoke run lost nothing but showed p99 2.6 ms and a 49.5 ms maximum, against 86 us and 0.5 ms on the Linux VM. Not investigated. The air-gap test is Linux-only, so offline operation on macOS has not been checked with networking off.
+On the Mac, the 10-second W1b smoke run lost nothing but showed p99 2.6 ms and a 49.5 ms maximum, against 86 us and 0.5 ms on the Linux VM. Not investigated. The air-gap test is Linux-only, so offline operation on macOS has not been checked with networking off.
 
 How a platform moves up: run `scripts/validate-platform.sh` on it (section 9). The script writes a report file. CI runs the same script on GitHub's Linux, macOS and Windows machines and uploads the reports, once the repository is on GitHub.
 
@@ -126,7 +126,7 @@ let latest = daemon.store.lock().unwrap().ring(downrange_core::ChannelId(0)).lat
 let summary = daemon.stop();                 // closes the recording
 ```
 
-A custom estimator or detector implements `downranged::analysis::Analyzer` (three methods) and is passed in through `Daemon::start_live_with`. See ADR-010.
+A custom estimator or detector implements `downranged::analysis::Analyzer` (three methods) and is passed in through `Daemon::start_live_with`.
 
 ## 6. Security assumptions
 
@@ -137,7 +137,7 @@ A custom estimator or detector implements `downranged::analysis::Analyzer` (thre
 - Recordings are plain files with the permissions of the user running the daemon. They are not encrypted.
 - Downrange makes no outbound connections. The air-gap test checks that no network client library is linked into the daemon.
 
-Details and the planned remote-access design are in ADR-011 and SECURITY.md.
+Details are in SECURITY.md.
 
 ## 7. What it does not do
 
@@ -148,9 +148,9 @@ Details and the planned remote-access design are in ADR-011 and SECURITY.md.
 - Your own estimator or detector runs as a separate program (docs/13-plugins.md). It is not sandboxed, and its throughput limit is unmeasured.
 - Several vehicles show in one workstation, one daemon each. Their clocks are not aligned with each other.
 - No user accounts, roles or audit log.
-- The longest run is one hour, on one machine (docs/05-benchmarks.md). Nothing longer has been tested.
+- The longest run is one hour, on one machine. Nothing longer has been tested.
 - No installer. Build from source.
-- Performance numbers come from one cloud VM (docs/05-benchmarks.md).
+- Performance numbers come from one cloud VM.
 
 ## 8. Developer-experience targets
 
@@ -187,7 +187,7 @@ What the script covers: clean build, unit and integration tests, lint, `--versio
 
 What it does not cover: offline operation as such. On Linux run `scripts/airgap-test.sh`. On macOS and Windows, turn networking off and run `target/release/downrange demo --headless` again.
 
-Expected differences: one test (`the_operating_systems_own_disk_full_error_is_handled`) is compiled only on Linux. The recording fuzz test is skipped on Windows (docs/10-fuzzing.md, finding F1). CPU and memory fields in benchmark output read zero outside Linux because they come from `/proc`. On Windows a parent process cannot send Ctrl-C to a child, so the `downrange` launcher asks the daemon to stop through a stop file (`downranged run --stop-file <path>`).
+Expected differences: one test (`the_operating_systems_own_disk_full_error_is_handled`) is compiled only on Linux. The recording fuzz test is skipped on Windows. CPU and memory fields in benchmark output read zero outside Linux because they come from `/proc`. On Windows a parent process cannot send Ctrl-C to a child, so the `downrange` launcher asks the daemon to stop through a stop file (`downranged run --stop-file <path>`).
 
 Things to look at by hand in the workstation: text sharpness on a high-density display, whether the window opens at a sensible size, plot pan and zoom while paused, a second monitor, the platform's quit shortcut.
 

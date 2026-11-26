@@ -6,7 +6,7 @@
 #   scripts/validate-platform.sh --ui       # then the interactive part: you look at the window
 #
 # It writes validation-<os>-<arch>.txt in the repository root. Nothing leaves the machine.
-# Send that file back, or commit it under docs/validation/, to move the platform up the matrix.
+# Send that file back to move the platform up the matrix.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 os=$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$(uname -m)

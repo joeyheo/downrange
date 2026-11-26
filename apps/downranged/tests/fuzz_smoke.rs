@@ -5,7 +5,7 @@
 //! targets use. A test fails if anything panics or if any single allocation exceeds 256 MB.
 //!
 //! This is a smoke test. It has no coverage feedback, so it explores far less than libFuzzer.
-//! Passing it does not show the parsers are safe. See docs/10-fuzzing.md.
+//! Passing it does not show the parsers are safe.
 //!
 //!   DOWNRANGE_FUZZ_ITERS=2000000 DOWNRANGE_FUZZ_SEED=7 cargo test --release -p downranged --test fuzz_smoke
 

@@ -1,7 +1,7 @@
 //! One command to run Downrange. It starts the daemon, the workstation and, for the demo, the
 //! simulated rocket, as separate processes, and stops them together.
 //!
-//! The daemon and the workstation stay separate programs (ADR-002). This launcher only saves
+//! The daemon and the workstation stay separate programs. This launcher only saves
 //! typing: everything it does can be done by hand with `downranged`, `downrange-gen` and `downrange-ui`.
 
 use std::net::{SocketAddr, TcpStream};

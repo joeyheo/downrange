@@ -395,7 +395,7 @@ pub fn read_file(path: &Path) -> io::Result<RecordedFile> {
 }
 
 pub fn read_bytes(buf: &[u8]) -> io::Result<RecordedFile> {
-    // The MCAP library can panic on some damaged files (fuzzing finding F2, docs/10-fuzzing.md).
+    // The MCAP library can panic on some damaged files (found by fuzzing).
     // A damaged recording must be an error the caller can report, never a crash.
     std::panic::catch_unwind(|| read_bytes_inner(buf)).unwrap_or_else(|_| {
         Err(io::Error::new(

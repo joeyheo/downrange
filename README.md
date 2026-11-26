@@ -1,8 +1,8 @@
 # Downrange
 
-**Mission control for rockets, engine test stands and small satellites. Open source (AGPL-3.0), with a commercial licence for organisations that need one.**
+**Mission control for rockets, engine test stands, small satellites and drones. Open source (AGPL-3.0).**
 
-[Website](https://joeyheo.github.io/downrange/) | [Download](https://joeyheo.github.io/downrange/download/) | [Try it in your browser](https://joeyheo.github.io/downrange/try/) | [Docs](https://joeyheo.github.io/downrange/docs/) | [Feedback](https://github.com/joeyheo/downrange/issues/new/choose)
+[Website](https://joeyheo.github.io/downrange/) | [Download](https://joeyheo.github.io/downrange/download/) | [Try it in your browser](https://joeyheo.github.io/downrange/try/) | [Docs](https://joeyheo.github.io/downrange/docs/) | [How it compares](https://joeyheo.github.io/downrange/compare/) | [Feedback](https://github.com/joeyheo/downrange/issues/new/choose)
 
 ![The engine test stand console after a firing: P&ID with live values, thrust and pressure plots, the sequence timeline and a procedure panel](docs/img/template-stand.png)
 
@@ -38,7 +38,7 @@ Maps show satellite imagery when the workspace has map tiles. Downrange never fe
 
 ![Live workstation during a simulated flight with an injected accelerometer bias](docs/img/ui-analysis-coast.png)
 
-*The analysis layer, from an earlier run of the demo: coast phase, 2.8 s after the monitor flagged an inconsistency between the barometer and the accelerometer-driven estimate. Measured traces are coloured, the estimate is white, the predicted apogee is the blue dashed line, and the prediction is marked SUSPECT because its inputs are in question.*
+*The analysis layer in the demo: coast phase, about 2 s after the monitor flagged an inconsistency between the barometer and the accelerometer-driven estimate. Measured traces are coloured, the estimate is white with its band, and the panel on the right says what was flagged and when.*
 
 ## Try it
 
@@ -144,37 +144,17 @@ Every line is covered by an automated test on Linux unless it says otherwise.
 - CSV and JSON export. Use `downranged` as a Rust library, or plug in your own estimator through one trait.
 - `downranged report flight.mcap --out report.html`: one self-contained HTML file with the link counters, limits, alarm log, analysis results and plots. No scripts, nothing fetched. Takes your own template.
 
-## What it measured
-
-On a 2-vCPU cloud VM, with the sender, daemon and a client sharing the machine. Full tables, method and what isn't measured: [docs/05-benchmarks.md](docs/05-benchmarks.md). Nothing here is a comparison with other software.
-
-| Workload | Channels | Samples/s | Loss in daemon | Latency p50 / p99 / max | CPU of one core | Peak RSS |
-|---|---|---|---|---|---|---|
-| W1a, radio downlink | 30 | 340 | 0 | 39 us / 172 us / 1.5 ms | 2.5% | 4 MB |
-| W1b, wired or HIL | 70 | 40,300 | 0 | 32 us / 82 us / 3.4 ms | 7.4% | 18 MB |
-| W2, large vehicle | 2,000 | 551,000 | 0 | 37 us / 229 us / 15.7 ms | 14.8% | 169 MB |
-| W3, 30 s backlog bursts | 10,000 | 314,700 | 0 | 14.7 ms / 79.7 ms / 80.1 ms | 6.4% | 228 MB |
-| Overload, no pacing | 2,000 | 12.7 M | counted per stage, sums exact | 63 ms / 101 ms / 108 ms | 192% | 310 MB |
-
-Latency is socket read to sample stored, 20 s runs (overload 8 s), recording on, one client attached, default 512 MB memory budget.
-
-**One hour** at the W1b rate with recording, a client, and the analysis module fed at 1 kHz: 3,672,000 frames sent, received, recorded and decoded, none lost. Latency p50 30 us, p95 53 us, p99 86 us, maximum 60.8 ms (one stall, cause not identified, on a shared VM). Memory 196 MB, growing 2.7 MB per hour at the end. A 32-bit clock wrap and a vehicle reboot were handled mid-run, and the 834 MB recording replayed to the same decode and analysis digests.
-
-In simulation, across 500 seeded flights: median apogee prediction error 0.38% two seconds after burnout; the true apogee fell inside the 2-sigma band 94.8% of the time when the drag prior was right and 67.8% when it was too confident by a factor of two; a 1 m/s^2 accelerometer bias was flagged in all 500 flights, median 1.7 s after onset, with 1 false event in 500 clean flights. That false-event rate holds at the sensor rates it was tuned for (100 Hz accelerometer, 50 Hz barometer). At 1 kHz it rises to about 1 clean flight in 9. Truth and estimator share one physics model here, so this shows the code is right. It doesn't show it matches a real rocket.
-
 ## What's missing
 
 - **Platforms.** Linux x86-64 and macOS on Apple silicon are validated; the Linux workstation only on a virtual display. The Windows build is cross-compiled and hasn't been run on Windows. Intel Macs need a build from source. `scripts/validate-platform.sh` produces the evidence for a new platform.
 - **Inputs.** UDP built in. Serial ports and text lines (CSV, JSON, key=value) through `downrange-feed`, which hasn't been tried with real serial hardware. No CAN, MAVLink or CCSDS. Fixed-size packets only: no arrays, strings or variable length.
 - **Analysis.** One-dimensional. No landing prediction, no wind, no attitude. Not validated against an independent simulator or flight data. The monitor's thresholds are only valid near the sensor rates it was tuned at.
-- **Workstation.** Cameras are live view only: no RTSP or H.264 without ffmpeg in front, no video recording, no video in replay. Schematics are typed by hand, read-only, with a small symbol set. Downrange cannot command anything. The map is a 1:110m coastline with no tiles, terrain or imagery. 3-D is line drawing with no hidden-line removal or shading. The globe draws telemetry; it does not propagate orbits or read TLEs. No undo in edit mode. Editing by mouse has been checked by screenshot, not by an automated click test. Two languages, and the Korean has had one reader.
+- **Workstation.** Cameras are live view only: no RTSP or H.264 without ffmpeg in front, no video recording, no video in replay. Schematics are typed by hand, read-only, with a small symbol set. Downrange cannot command anything. Map imagery needs tiles downloaded once (`scripts/fetch-tiles.py`); without them the map is a 1:110m coastline. No terrain. 3-D is line drawing with no hidden-line removal or shading. The globe draws telemetry; it does not propagate orbits or read TLEs. No undo in edit mode. Editing by mouse has been checked by screenshot, not by an automated click test. Two languages, and the Korean has had one reader.
 - **Model-driven work.** Proven on one simulated loop whose simulator shares the model's equations. Replay can pause, change speed and skip ahead, but not go back. Analysis results are recomputed on replay, not recorded. Requirements run after the run, not during it. No import from DEXPI, XTCE, DBC or OPC UA.
 - **Customization.** Plug-ins are separate programs, not sandboxed, one per mission, with no measured throughput limit. Derived channels with memory may read one channel each. One vehicle per daemon; the workstation joins several but does not align their clocks. No template variables or query language in dashboards.
 - **Operations.** No installer and no signed binaries: Windows and macOS warn on first open. The longest run is one hour.
-- **Security.** No authentication on the telemetry input or the client stream. The stream is only served on loopback; use an SSH tunnel for remote viewing. A damaged recording can make the offline tools request up to 4 GB (docs/10-fuzzing.md). Coverage-guided fuzzing is set up and has not run yet.
+- **Security.** No authentication on the telemetry input or the client stream. The stream is only served on loopback; use an SSH tunnel for remote viewing. A damaged recording can make the offline tools request up to 4 GB.
 - **People.** Few people outside the project have tried it yet. The time-to-first-plot targets are unmeasured.
-
-Every release requirement, its evidence and what is still open: [RELEASE_CHECKLIST.toml](RELEASE_CHECKLIST.toml). Plan: [docs/06-roadmap.md](docs/06-roadmap.md).
 
 ## Documentation
 
@@ -183,25 +163,17 @@ All of it is also on the website, easier to read: [joeyheo.github.io/downrange/d
 | | |
 |---|---|
 | [Evaluation guide](docs/08-evaluation-guide.md) | Ten-minute demo, supported platforms, connecting your own system, security assumptions, limits |
-| [Architecture](docs/02-architecture.md) | Processes, threads, queues, operating envelope, failure behaviour |
-| [Intelligence spec](docs/03-intelligence-spec.md) | The four record types, the maths, measured results, acceptance tests |
-| [Benchmarks](docs/05-benchmarks.md) | Workloads, results, what isn't measured |
-| [Roadmap](docs/06-roadmap.md) | Alpha checklist, release milestones, next tasks |
-| [Decisions](docs/adr/README.md) | Eighteen decision records, each with its evidence and its revisit condition |
-| [Versions and compatibility](docs/09-versioning.md) | What is versioned, what is refused, the pre-1.0 policy |
+| [Starting from a file you have](docs/16-first-run.md) | CSV import, what it guesses and how to tell, page templates, `downrange-feed`, the browser console and its limits |
+| [Workspaces and the start screen](docs/18-workspaces.md) | Templates, live input, limits, procedures, replay controls, moving widgets, updates |
+| [The web version](docs/17-web-version.md) | The browser console on your own computer, and the static version on the website |
 | [Mission file](docs/11-mission-file.md) | Packets, calibration, bit fields, states, limits, derived channels and the expression language |
-| [Dashboards](docs/12-dashboards.md) | Editing, operate and analyze modes, holding the display, windows, several vehicles, the twenty widget kinds, maps with imagery, system diagrams and their editor, schematics, cameras, branding, your own 3-D model, fonts and colours, window sizes, and how it compares with Grafana |
-| [T-0, sequences and clocks](docs/20-operations-time.md) | T-0 from a plan or from what happened, the planned sequence, the twelve kinds of clock and where each matters, procedures that tick themselves, and why plots don't move |
+| [Dashboards](docs/12-dashboards.md) | Editing, operate and analyze modes, holding the display, windows, several vehicles, the widget kinds, maps with imagery, system diagrams, schematics, cameras, branding, your own 3-D model, fonts and colours, window sizes |
+| [T-0, sequences and clocks](docs/20-operations-time.md) | T-0 from a plan or from what happened, the planned sequence, the twelve kinds of clock, procedures that tick themselves, and why plots don't move |
 | [System definition](docs/14-system-definition.md) | Components, ports, connections, checks, requirements, the four outcomes, every validation error |
 | [Model-based monitoring](docs/15-model-based-monitoring.md) | How checks decide, detection against isolation, measured delays and false events, what the numbers are not |
-| [Starting from a file you have](docs/16-first-run.md) | CSV import, what it guesses and how to tell, page templates, `downrange-feed`, the browser console and its limits |
-| [Audit](docs/audit/phase5-audit.md) and [research](docs/research/competitive-architecture.md) | What was wrong in 0.2.0-alpha.1, how ten other systems are built, which standards matter |
 | [Plug-ins](docs/13-plugins.md) | Your own estimator or detector as a separate program: the protocol, the failure cases, what it is not |
-| [Fuzzing and dependency checks](docs/10-fuzzing.md) | Six fuzz targets, what has been run, three findings |
-| [Release notes](RELEASE_NOTES.md) and [release checklist](RELEASE_CHECKLIST.toml) | What this release is, and the evidence for each requirement |
-| [Architecture audit](docs/01-audit.md) | What the first design got wrong, with experiments |
-| [UX spec](docs/04-ux-spec.md) | Workspaces, visual language, state model |
-| [Research direction](docs/07-research.md) | A fault-detection benchmark for rocket telemetry |
+| [Versions and compatibility](docs/09-versioning.md) | What is versioned, what is refused, the pre-1.0 policy |
+| [Release notes](RELEASE_NOTES.md) and [changelog](CHANGELOG.md) | What this release is, and every change |
 
 ## Repository layout
 
@@ -211,18 +183,19 @@ crates/downrange-flight   rocket module: simulator, Kalman filter, phase detecti
 apps/downranged           daemon: receive, record, decode, analyse, serve, replay, verify, export; the `downrange` launcher; benchmark and soak harnesses
 apps/downrange-gen        simulated telemetry with loss, corruption, reordering, duplication, bursts, sensor faults
 apps/downrange-ui         workstation
-missions/              example mission file
-examples/              a legacy vehicle over raw UDP; a Python stream client
-scripts/               demo, platform validation, air-gap acceptance test, UI smoke tests
+templates/             the eight workspace templates
+missions/, systems/    example mission files and system definitions
+examples/              a legacy vehicle over raw UDP, a Python stream client, layouts, plug-ins
+scripts/               packaging, map tiles, platform validation, smoke tests
 fuzz/                  libFuzzer targets (nightly toolchain)
-docs/                  design documents and decision records
-bench/results/         raw benchmark output
+docs/                  user documentation
+website/               the website
 ```
 
 ## Tests
 
 ```sh
-cargo test --release --workspace      # 266 tests, including a mutation fuzz smoke test
+cargo test --release --workspace      # includes a mutation fuzz smoke test
 scripts/validate-platform.sh          # build, test, lint, offline demo, replay, export; writes a report
 scripts/airgap-test.sh                # Linux: build and run with loopback as the only network
 scripts/ui-smoke.sh                   # Linux: workstation on a virtual display, saves screenshots
@@ -235,6 +208,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). The most useful things right now: a test
 
 ## License
 
-[AGPL-3.0-only](LICENSE). Free to use for any purpose. Templates, examples, sample missions and systems are MIT, so what you build from them is yours. The file formats and protocols may be implemented by anyone. A commercial licence and support are available for organisations that can't use the AGPL: see [COMMERCIAL.md](COMMERCIAL.md). Full breakdown in [LICENSING.md](LICENSING.md).
+[AGPL-3.0-only](LICENSE). Free to use for any purpose. Templates, examples, sample missions and systems are MIT, so what you build from them is yours. The file formats and protocols may be implemented by anyone. Full breakdown in [LICENSING.md](LICENSING.md).
 
-Contributions need a one-time [CLA](CLA.md). The name is covered by [TRADEMARKS.md](TRADEMARKS.md).
+Contributions need a one-time [CLA](CLA.md).

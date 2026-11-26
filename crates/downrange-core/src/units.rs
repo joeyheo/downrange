@@ -3,7 +3,7 @@
 //!
 //! This is a short table, not a unit system. It does not parse compound units, and a unit it
 //! does not know is not an error: it is reported as "not checked". UCUM would be the standard
-//! to follow if this grows (docs/research/standards.md).
+//! to follow if this grows.
 
 /// (unit, dimension name, size in the dimension's base unit). Temperature is handled apart.
 const TABLE: [(&str, &str, f64); 44] = [

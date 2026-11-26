@@ -7,7 +7,7 @@
 //!
 //! This is the in-process tier, for small deterministic code. Slow or untrusted
 //! analysis (learned models, plugins, language models) belongs in a separate
-//! process that reads the client stream. See docs/adr/010-ai-isolation.md.
+//! process that reads the client stream.
 
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};

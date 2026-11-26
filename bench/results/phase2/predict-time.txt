@@ -1,3 +1,0 @@
-unscented apogee prediction (7 trajectories, RK4 dt=10 ms, ~8.3 s horizon): 653.4 us
-single trajectory: 92.4 us   (checksum 5275324.0)
-a 1,000-trajectory Monte Carlo of the same model would cost about 92.4 ms

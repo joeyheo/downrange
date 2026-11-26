@@ -1,0 +1,73 @@
+<!-- title: How Downrange compares -->
+<!-- description: Downrange next to Open MCT, Yamcs, OpenC3 COSMOS, Synnax, LabVIEW, QGroundControl, Mission Planner and Grafana: what each is for, what it takes to set up, and when to pick which. -->
+<!-- current: compare -->
+<div class="wrap page-head">
+  <h1>How it compares</h1>
+  <p>Good tools for this already exist, and some of them fly real missions. Here's what each one is, where it's the better pick, and where Downrange fits. Checked against each project's own pages in November 2026.</p>
+</div>
+
+<section class="block" id="table">
+  <div class="wrap">
+    <div class="compare-scroll">
+      <table class="compare">
+        <thead>
+          <tr><th scope="col">Tool</th><th scope="col">What it is</th><th scope="col">Made for</th><th scope="col">What you install</th><th scope="col">Sends commands</th><th scope="col">Licence</th></tr>
+        </thead>
+        <tbody>
+          <tr class="us"><th scope="row">Downrange</th><td>A desktop console you download and open</td><td>Rocket flights, engine test stands, small satellites, drones, balloons, lab rigs</td><td>One program. Nothing else</td><td>No, watch only</td><td>AGPL-3.0. Templates MIT</td></tr>
+          <tr><th scope="row"><a href="https://nasa.github.io/openmct/">Open MCT</a></th><td>NASA's web framework for mission displays</td><td>Teams that build their own web app; used at JPL and Ames</td><td>Node.js, a web server, and a JavaScript plug-in for your data</td><td>Not on its own</td><td>Apache-2.0</td></tr>
+          <tr><th scope="row"><a href="https://yamcs.org/">Yamcs</a></th><td>A mission control server with a web interface</td><td>Spacecraft, payloads and ground equipment</td><td>Java, a mission database (usually XTCE), Yamcs Studio for displays</td><td>Yes</td><td>AGPL-3.0</td></tr>
+          <tr><th scope="row"><a href="https://openc3.com/">OpenC3 COSMOS</a></th><td>Command and control for hardware, in the browser</td><td>Integration and test, satellite operations</td><td>Docker and its containers</td><td>Yes, with scripts</td><td>COSMOS Builder's License (was AGPL until v7)</td></tr>
+          <tr><th scope="row"><a href="https://www.synnaxlabs.com/">Synnax</a></th><td>A telemetry server and a control console</td><td>Test stands and hardware teams</td><td>The Synnax server, the Console app (macOS, Windows)</td><td>Yes, with sequences in Python, C++ or TypeScript</td><td>Business Source License 1.1 (source available)</td></tr>
+          <tr><th scope="row"><a href="https://www.ni.com/">LabVIEW</a> and FlexLogger</th><td>NI's programming and logging tools</td><td>Test stands built on NI hardware</td><td>NI software and drivers</td><td>Yes</td><td>Commercial</td></tr>
+          <tr><th scope="row"><a href="https://qgroundcontrol.com/">QGroundControl</a>, <a href="https://ardupilot.org/planner/">Mission Planner</a></th><td>Ground stations for MAVLink autopilots</td><td>Drones running PX4 or ArduPilot</td><td>One program. Mission Planner is Windows only</td><td>Yes: flight modes, missions, setup</td><td>Apache-2.0 or GPLv3; GPLv3</td></tr>
+          <tr><th scope="row"><a href="https://grafana.com/">Grafana</a></th><td>Dashboards over databases</td><td>Monitoring anything that ends up in a time-series store</td><td>A Grafana server, a database or stream source</td><td>No</td><td>AGPL-3.0</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="where">
+  <div class="wrap">
+    <div class="intro">
+      <h2>Where Downrange is the better pick</h2>
+      <p>When a small team needs a console for the next test, not a ground segment project. These are things you can check yourself in a few minutes.</p>
+    </div>
+    <div class="reasons">
+      <div><h3>Nothing to set up first</h3><p>One download for macOS on Apple silicon, Linux or Windows. No Docker, Java, Node.js, database or server. It runs with the network off, and nothing leaves your computer.</p></div>
+      <div><h3>Starts from something that works</h3><p>Eight templates open with data already flowing. Or drop a CSV log on it: it names the columns, guesses units, says how sure it is, and builds the pages for you to check.</p></div>
+      <div><h3>Your vehicle code stays as it is</h3><p>Describe the UDP packets you already send in a text file. For serial ports or lines of CSV, JSON or key=value, pipe them into <code>downrange-feed</code>.</p></div>
+      <div><h3>Made for the run itself</h3><p>T-0, the planned sequence with holds, twelve kinds of clock, procedures that tick themselves off, plots that don't move while you're operating, and Space to hold the display.</p></div>
+      <div><h3>Honest about its numbers</h3><p>What was measured, estimated, predicted and flagged are kept apart and labelled. Loss is counted at every stage, and every packet is recorded raw for replay.</p></div>
+      <div><h3>Free, and open source</h3><p>AGPL-3.0 for the program, MIT for templates. What you make with it, mission files, layouts and recordings, is yours.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="instead">
+  <div class="wrap">
+    <div class="intro">
+      <h2>When to pick something else</h2>
+      <p>Downrange is an early preview. If one of these is what you need, the other tool is the right call today.</p>
+    </div>
+    <table class="notyet">
+      <tr><th>You need to send commands</th><td>Downrange can't command anything. Yamcs, OpenC3 COSMOS and Synnax can, and COSMOS and Synnax script whole sequences.</td></tr>
+      <tr><th>CCSDS packets or an XTCE database</th><td>Yamcs and COSMOS speak them. Downrange reads fixed-size UDP packets described in its own mission file.</td></tr>
+      <tr><th>A team across several sites, in browsers</th><td>Open MCT, often with Yamcs behind it. Downrange's browser console is read-only and serves this computer only.</td></tr>
+      <tr><th>Valve sequencing or NI hardware on a stand</th><td>Synnax or LabVIEW. Downrange shows and records the stand; it doesn't drive it.</td></tr>
+      <tr><th>Flying a MAVLink drone</th><td>QGroundControl or Mission Planner for setup, missions and failsafes. Downrange doesn't speak MAVLink yet.</td></tr>
+      <tr><th>Years of data with queries and alerts</th><td>Grafana on a time-series database. Downrange keeps recordings as files and replays them.</td></tr>
+      <tr><th>Anything flight-critical, today</th><td>A tool with flight heritage. Downrange hasn't been used during a real flight or test yet. Run it beside your ground station, not instead of it.</td></tr>
+    </table>
+  </div>
+</section>
+
+<section class="block alt" id="together">
+  <div class="wrap">
+    <div class="intro">
+      <h2>Using it beside what you have</h2>
+      <p>Downrange listens. It doesn't need to own the link. If another program already receives your telemetry, have it copy the packets to Downrange's UDP port, or print lines and pipe them into <code>downrange-feed</code>. <a href="{{root}}docs/evaluation-guide/">The evaluation guide</a> shows how.</p>
+    </div>
+  </div>
+</section>

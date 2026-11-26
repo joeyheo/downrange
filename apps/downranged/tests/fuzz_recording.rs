@@ -10,7 +10,7 @@
 //! affected.
 //!
 //! This test therefore checks for panics and bounds the allocation at 4 GB instead of 256 MB.
-//! It is skipped on Windows for the reason above. Tracked in docs/10-fuzzing.md, finding F1.
+//! It is skipped on Windows for the reason above.
 #![cfg(not(windows))]
 
 mod common;

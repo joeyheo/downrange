@@ -3,7 +3,7 @@
 #   cargo install cargo-deny --locked
 #   cargo deny check
 #
-# CI runs this on every push. See docs/10-fuzzing.md for what it does and does not show.
+# CI runs this on every push.
 
 [graph]
 all-features = true
@@ -16,9 +16,8 @@ ignore = []
 
 [licenses]
 version = 2
-# Permissive licences only for what Downrange is built from. Downrange itself is AGPL, but it is also
-# sold under a commercial licence, so no dependency may carry copyleft terms that would follow
-# it into the commercial build. Downrange's own crates are not checked here.
+# Permissive licences only for what Downrange is built from, so no dependency adds terms of its own
+# on top of Downrange's. Downrange's own crates are not checked here.
 allow = [
     "MIT",
     "Apache-2.0",

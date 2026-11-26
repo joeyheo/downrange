@@ -2,7 +2,7 @@
 # Ten minutes per target by default. A crash uploads the input that caused it.
 #
 # STATUS: written, not yet run. cargo-fuzz needs a nightly toolchain, which the machine this
-# was developed on could not install. See docs/10-fuzzing.md.
+# was developed on could not install.
 name: fuzz
 on:
   workflow_dispatch:
