@@ -13,6 +13,7 @@ anything else in the repository go to GitHub. All addresses are relative, so the
 under any path, which is how GitHub Pages serves a project (/downrange/).
 """
 
+import hashlib
 import html
 import json
 import os
@@ -185,11 +186,16 @@ def main():
         shutil.rmtree(OUT)
     OUT.mkdir()
 
+    # A short hash of the stylesheet and script goes on their URLs, so a browser holding an
+    # older copy fetches the new one instead of mixing old styles with new pages.
+    ASSET_V = hashlib.sha256(b"".join((ROOT / "website/assets" / n).read_bytes() for n in ("site.css", "site.js"))).hexdigest()[:10]
+
     def page(rel_dir, title, description, body, current="", raw=False, root=None, name="index.html"):
         """raw: the body is rendered Markdown, whose own {{...}} text must stay as it is."""
         if root is None:
             root = "../" * (0 if rel_dir == "" else rel_dir.strip("/").count("/") + 1)
         values = dict(common, root=root, title=html.escape(title), description=html.escape(description))
+        values["asset_v"] = ASSET_V
         for k in ("use", "compare", "docs", "download"):
             values[f"cur_{k}"] = ' aria-current="page"' if current == k else ""
         values["body"] = "{{body}}"

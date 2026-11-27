@@ -38,6 +38,7 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - With larger text (the outdoor preset), a state value such as DROGUE ran into the number under it, lines in the limits widget overlapped and long ones were cut off at the edge, and the joining lines of the sequence timeline ran through the labels beside them. Each now leaves room for the text size.
 - The docs index on the website ran each card's title and description together as one underlined link.
 - The release workflow assembled its own archives, which didn't match the downloads the website and release notes describe: no Downrange.app, no start-downrange, no "Start Downrange.exe", and a macOS .tar.gz where the site links a .zip. It now uploads what `scripts/package.sh` makes.
+- A browser that had the old stylesheet cached could show new pages with old styles. The stylesheet and script links now carry a version, so a changed file is always fetched fresh.
 
 ## 0.3.0-alpha.1: first public preview
 
