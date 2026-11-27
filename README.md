@@ -10,8 +10,6 @@ Downrange shows telemetry live, checks it against your limits, walks the crew th
 
 It runs entirely offline. There is no account, no licence server and no cloud service.
 
-Downrange was called VECTRA until November 2026. Files from then still load.
-
 Status: **0.3.0-alpha.1, early preview.** For evaluation and feedback. Used on Linux x86-64 and macOS (Apple silicon) with simulated telemetry and one real flight's log played back. The Windows build is cross-compiled and hasn't been run on Windows yet. It is not certified, hasn't been used during a real flight or test, and must not be used to make safety decisions about a vehicle.
 
 ## Eight templates to start from
