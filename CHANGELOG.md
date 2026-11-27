@@ -26,6 +26,7 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - The start screen shows each template as a picture; clicking one shows it large before it is opened. Three steps at the top say what to do first.
 - A website, https://joeyheo.github.io/downrange/: home page, downloads, use cases, the docs from `docs/` and the top-level files, and the browser version at `/try/`. Source in `website/`, built by `scripts/build-website.py`, published by the `pages` workflow when the site's sources change on `main`.
 - New screenshots of all eight templates, CSV import, replay, limits, procedures, edit mode, the outdoor preset and the browser console, in `docs/img/` and the README.
+- An app icon, the same mark as the website: on the Mac app, the Windows programs, the Linux menu entry and every window. `scripts/make-icons.py` draws it from `website/assets/mark.svg`.
 - A comparison page on the website: Downrange next to Open MCT, Yamcs, OpenC3 COSMOS, Synnax, LabVIEW, QGroundControl, Mission Planner and Grafana, including when to pick something else.
 
 ### Fixed
@@ -37,7 +38,7 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - In a window narrower than about 1,300 points, the buttons right of the page tabs were drawn on top of the tabs and under the channel list. They now move to a row of their own, and wrap if that row is too narrow.
 - With larger text (the outdoor preset), a state value such as DROGUE ran into the number under it, lines in the limits widget overlapped and long ones were cut off at the edge, and the joining lines of the sequence timeline ran through the labels beside them. Each now leaves room for the text size.
 - The docs index on the website ran each card's title and description together as one underlined link.
-- The release workflow assembled its own archives, which didn't match the downloads the website and release notes describe: no Downrange.app, no start-downrange, no "Start Downrange.exe", and a macOS .tar.gz where the site links a .zip. It now uploads what `scripts/package.sh` makes.
+- The release workflow assembled its own archives, which didn't match the downloads the website and release notes describe: no Downrange.app, no start-downrange, no "Start Downrange.exe", and a macOS .tar.gz where the site links a .zip. It now uploads what `scripts/package.sh` makes. It also failed before building anything when the tag already existed, because it passed the tag name where GitHub wants a branch or a commit.
 - A browser that had the old stylesheet cached could show new pages with old styles. The stylesheet and script links now carry a version, so a changed file is always fetched fresh.
 
 ## 0.3.0-alpha.1: first public preview

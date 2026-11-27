@@ -70,7 +70,14 @@ jobs:
         shell: bash
         run: |
           tag="${{ steps.plan.outputs.tag }}"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "${{ steps.plan.outputs.ref }}" --prerelease --title "Downrange $tag" --notes-file RELEASE_NOTES.md
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "release $tag is already there"
+          elif [ "${{ steps.plan.outputs.ref }}" = "$tag" ]; then
+            # The tag exists: GitHub only takes a branch or a commit as --target, so name the tag.
+            gh release create "$tag" --verify-tag --prerelease --title "Downrange $tag" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "Downrange $tag" --notes-file RELEASE_NOTES.md
+          fi
 
   build:
     needs: plan

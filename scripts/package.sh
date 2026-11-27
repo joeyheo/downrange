@@ -82,6 +82,7 @@ linux)
   rm -rf "dist/$name" && mkdir -p "dist/$name/bin"
   for p in "${programs[@]}"; do cp "$bin/$p" "dist/$name/bin/"; done
   mv "dist/$name/bin/downrange-app" "dist/$name/start-downrange"
+  cp packaging/icon/downrange-256.png "dist/$name/downrange.png"
   cat > "dist/$name/add-to-menu.sh" <<'EOF'
 #!/bin/sh
 # Adds Downrange to your desktop's application menu, pointing at this folder.
@@ -93,6 +94,7 @@ Type=Application
 Name=Downrange
 Comment=Mission control and telemetry
 Exec="$here/bin/downrange"
+Icon=$here/downrange.png
 Terminal=false
 Categories=Science;Engineering;
 EOD
@@ -129,6 +131,7 @@ macos)
   # The app: double-clicking runs the launcher, which shows the start screen.
   app="dist/$name/Downrange.app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+  cp packaging/icon/downrange.icns "$app/Contents/Resources/Downrange.icns"
   tiles "$app/Contents/Resources/tiles"
   for p in "${programs[@]}"; do [ "$p" = downrange-app ] || cp "$bin/$p" "$app/Contents/MacOS/"; done
   cat > "$app/Contents/Info.plist" <<EOF
@@ -142,6 +145,7 @@ macos)
   <key>CFBundleVersion</key><string>$version</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleExecutable</key><string>downrange</string>
+  <key>CFBundleIconFile</key><string>Downrange</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>

@@ -34,6 +34,7 @@ mod camera;
 mod dash;
 mod fonts;
 mod home;
+mod icon;
 mod sysview;
 
 /// Predicted quantities are always this blue and always dashed.
@@ -2527,11 +2528,14 @@ impl eframe::App for App {
             } else {
                 format!("{}: {}", self.brand.display_name(), p.name)
             };
-            let builder = egui::ViewportBuilder::default()
+            let mut builder = egui::ViewportBuilder::default()
                 .with_title(title)
                 .with_inner_size(w.size)
                 .with_min_inner_size(layout::MIN_WINDOW)
                 .with_max_inner_size(layout::MAX_WINDOW);
+            if let Some(icon) = icon::window_icon() {
+                builder = builder.with_icon(icon);
+            }
             let key = 10_000 * w.id as usize + w.page;
             let (banners, dash_state) = (self.ui.banners, &mut self.dash);
             let (close, size) = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(("downrange-window", w.id)), builder, |ui, _class| {
@@ -2624,6 +2628,9 @@ fn main() -> eframe::Result {
         .with_inner_size(size)
         .with_min_inner_size(layout::MIN_WINDOW)
         .with_max_inner_size(layout::MAX_WINDOW);
+    if let Some(icon) = icon::window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     if opts.kiosk {
         viewport = viewport.with_fullscreen(true);
     }
