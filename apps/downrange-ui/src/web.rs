@@ -1,19 +1,18 @@
-//! The console in a browser tab. There is no daemon here: the tab plays a recorded stream of
-//! one of the templates, so the start screen, plots, sequence, clocks and procedure are the
-//! real ones, running on recorded data. Live input in the tab comes later.
+//! The browser side of the console in a tab: start-up, the page's address, the browser's
+//! storage, files in and out, and the serial port. The console itself, and the daemon it
+//! reads, are the same code as on a computer (`downrange_ui::intab`).
+//!
+//! What is kept in this browser: the workspaces opened here, with any layout and limits saved
+//! in them, and the text of an imported CSV of up to 2 MB so it can replay again. Nothing is
+//! sent anywhere. Clearing the site's data in the browser removes all of it.
 
-use eframe::wasm_bindgen::JsCast as _;
+use std::sync::Mutex;
+
+use eframe::wasm_bindgen::{JsCast as _, JsValue};
 use eframe::web_sys;
+use eframe::{egui, wasm_bindgen};
 
-use downrange_ui::link::Link;
-
-/// The rocket template's pages, and the daemon stream it produced over 150 s.
-pub const LAYOUT: &str = include_str!("../../../templates/rocket/layout.toml");
-const STREAM: &[u8] = include_bytes!("../../../site/rocket.drstream");
-
-pub fn link() -> Link {
-    Link::replay("recorded flight".into(), STREAM, 1 << 18)
-}
+use downrange_ui::intab::Workspace;
 
 /// A phone-sized window: under 760 CSS pixels wide.
 pub fn narrow() -> bool {
@@ -37,4 +36,225 @@ pub fn start(app: impl FnOnce(&eframe::CreationContext<'_>) -> Box<dyn eframe::A
             web_sys::console::error_1(&e);
         }
     });
+}
+
+/// The part of the address after `#`: which workspace is open, so a reload or a link opens it.
+pub fn hash() -> String {
+    web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .map(|h| h.trim_start_matches('#').to_string())
+        .unwrap_or_default()
+}
+
+pub fn set_hash(h: &str) {
+    if let Some(w) = web_sys::window() {
+        let _ = w.location().set_hash(h);
+    }
+}
+
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
+const PREFIX: &str = "downrange/v1/";
+const INDEX: &str = "downrange/v1/index";
+/// Largest CSV kept so an import can replay after a reload. Browsers give a site about 5 MB.
+pub const MAX_KEPT_CSV: usize = 2 << 20;
+
+fn get(key: &str) -> Option<String> {
+    storage()?.get_item(key).ok().flatten()
+}
+
+fn set(key: &str, value: &str) -> Result<(), String> {
+    let s = storage().ok_or("this browser has no storage for this page (a private window can do this)")?;
+    s.set_item(key, value)
+        .map_err(|_| "the browser refused to store it: its storage for this page is full or turned off".to_string())
+}
+
+fn remove(key: &str) {
+    if let Some(s) = storage() {
+        let _ = s.remove_item(key);
+    }
+}
+
+fn index() -> Vec<String> {
+    get(INDEX)
+        .map(|t| t.lines().map(str::to_string).filter(|l| !l.is_empty()).collect())
+        .unwrap_or_default()
+}
+
+/// Keep a workspace in this browser, newest first in the list.
+pub fn save(ws: &Workspace) -> Result<(), String> {
+    let text = toml::to_string(ws).map_err(|e| e.to_string())?;
+    set(&format!("{PREFIX}ws/{}", ws.key), &text)?;
+    let mut keys = index();
+    keys.retain(|k| *k != ws.key);
+    keys.insert(0, ws.key.clone());
+    keys.truncate(24);
+    set(INDEX, &keys.join("\n"))
+}
+
+pub fn load(key: &str) -> Option<Workspace> {
+    toml::from_str(&get(&format!("{PREFIX}ws/{key}"))?).ok()
+}
+
+/// Workspaces kept in this browser, newest first.
+pub fn saved() -> Vec<Workspace> {
+    index().iter().filter_map(|k| load(k)).collect()
+}
+
+/// Take a workspace, and its kept data, off this browser.
+pub fn forget(key: &str) {
+    remove(&format!("{PREFIX}ws/{key}"));
+    remove(&format!("{PREFIX}csv/{key}"));
+    let mut keys = index();
+    keys.retain(|k| k != key);
+    let _ = set(INDEX, &keys.join("\n"));
+}
+
+/// Keep an imported CSV's text, so the import replays after a reload. Returns false if it is
+/// too big to keep.
+pub fn keep_csv(key: &str, name: &str, text: &str) -> bool {
+    text.len() <= MAX_KEPT_CSV && set(&format!("{PREFIX}csv/{key}"), &format!("{name}\n{text}")).is_ok()
+}
+
+/// The CSV kept for a workspace: its file name and text.
+pub fn kept_csv(key: &str) -> Option<(String, String)> {
+    let t = get(&format!("{PREFIX}csv/{key}"))?;
+    let (name, text) = t.split_once('\n')?;
+    Some((name.into(), text.into()))
+}
+
+/// Give the person a file: the browser saves it to their downloads.
+pub fn download(name: &str, bytes: &[u8], mime: &str) -> Result<(), String> {
+    let fail = |_| format!("the browser would not make {name}");
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let opts = web_sys::BlobPropertyBag::new();
+    opts.set_type(mime);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &opts).map_err(fail)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(fail)?;
+    let doc = web_sys::window().and_then(|w| w.document()).ok_or("no document")?;
+    let a: web_sys::HtmlAnchorElement = doc.create_element("a").map_err(fail)?.dyn_into().map_err(|_| "no link".to_string())?;
+    a.set_href(&url);
+    a.set_download(name);
+    a.click();
+    let _ = web_sys::Url::revoke_object_url(&url);
+    Ok(())
+}
+
+/// A file the person picked or dropped: its name, and its bytes or why they couldn't be read.
+pub type Arrived = (String, Result<Vec<u8>, String>);
+
+/// Files picked or dropped, read and waiting to be opened.
+static ARRIVED: Mutex<Vec<Arrived>> = Mutex::new(Vec::new());
+
+/// Files picked or dropped since the last call.
+pub fn arrived() -> Vec<Arrived> {
+    std::mem::take(&mut *ARRIVED.lock().unwrap())
+}
+
+/// Read files dropped on the page. They are read in the background and turn up in `arrived`.
+pub fn take_dropped(ctx: &egui::Context) {
+    let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+    for f in dropped {
+        let ctx = ctx.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let name = f
+                .path()
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "file".into());
+            let bytes = f.bytes_async().await;
+            ARRIVED.lock().unwrap().push((name, bytes));
+            ctx.request_repaint();
+        });
+    }
+}
+
+/// Ask for a file with the browser's own file picker. It turns up in `arrived`.
+pub fn pick_file(ctx: &egui::Context) {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    let Ok(input) = doc.create_element("input").map(|e| e.unchecked_into::<web_sys::HtmlInputElement>()) else {
+        return;
+    };
+    input.set_type("file");
+    input.set_accept(".csv,.tsv,.txt,.mcap,.toml");
+    let picked = input.clone();
+    let ctx = ctx.clone();
+    let on_change = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+        let Some(file) = picked.files().and_then(|l| l.get(0)) else { return };
+        let ctx = ctx.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let name = file.name();
+            let bytes = wasm_bindgen_futures::JsFuture::from(file.array_buffer())
+                .await
+                .map(|b| js_sys::Uint8Array::new(&b).to_vec())
+                .map_err(|_| format!("the browser could not read {name}"));
+            ARRIVED.lock().unwrap().push((name, bytes));
+            ctx.request_repaint();
+        });
+    });
+    input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
+    // The picker can be opened only once; the closure lives as long as the page.
+    on_change.forget();
+    input.click();
+}
+
+/// The serial port, through the Web Serial API. `app.html` holds the small piece of script
+/// that opens the port and splits what arrives into lines; this side reads those lines.
+/// Chrome, Edge and Opera have Web Serial. Firefox and Safari don't.
+pub mod serial {
+    use super::*;
+
+    fn shim() -> Option<JsValue> {
+        let w = web_sys::window()?;
+        js_sys::Reflect::get(&w, &JsValue::from_str("downrangeSerial"))
+            .ok()
+            .filter(|v| v.is_object())
+    }
+
+    pub fn supported() -> bool {
+        web_sys::window().is_some_and(|w| js_sys::Reflect::has(&w.navigator(), &JsValue::from_str("serial")).unwrap_or(false)) && shim().is_some()
+    }
+
+    fn call(name: &str, args: &[JsValue]) {
+        let Some(s) = shim() else { return };
+        let Ok(f) = js_sys::Reflect::get(&s, &JsValue::from_str(name)) else {
+            return;
+        };
+        let Ok(f) = f.dyn_into::<js_sys::Function>() else { return };
+        let _ = f.apply(&s, &args.iter().collect::<js_sys::Array>());
+    }
+
+    /// Ask the browser for a port and open it. The browser shows its own list of ports, and
+    /// the person picks one; this page never sees ports it wasn't given.
+    pub fn open(baud: u32) {
+        call("open", &[JsValue::from_f64(baud as f64)]);
+    }
+
+    pub fn close() {
+        call("close", &[]);
+    }
+
+    /// Lines read since the last call.
+    pub fn lines() -> Vec<String> {
+        let Some(s) = shim() else { return Vec::new() };
+        let Ok(arr) = js_sys::Reflect::get(&s, &JsValue::from_str("lines")) else {
+            return Vec::new();
+        };
+        let Ok(arr) = arr.dyn_into::<js_sys::Array>() else { return Vec::new() };
+        let out = arr.iter().filter_map(|v| v.as_string()).collect();
+        arr.set_length(0);
+        out
+    }
+
+    /// What the port is doing, in words: "", "open", "closed", or an error.
+    pub fn status() -> String {
+        shim()
+            .and_then(|s| js_sys::Reflect::get(&s, &JsValue::from_str("status")).ok())
+            .and_then(|v| v.as_string())
+            .unwrap_or_default()
+    }
 }

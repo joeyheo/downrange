@@ -1,6 +1,10 @@
 //! Data and view-model side of the workstation. No drawing code here, so it can be tested without a display.
+pub mod files;
 pub mod geo;
 pub mod i18n;
+// The daemon in a browser tab, and what feeds it there. Built for the browser, and for tests.
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod intab;
 pub mod layout;
 pub mod link;
 pub mod mesh;

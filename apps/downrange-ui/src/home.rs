@@ -39,8 +39,15 @@ pub struct Home {
     update: Update,
     /// Set when the person has chosen. The window then closes.
     pub chosen: Option<(PathBuf, Mode)>,
+    gallery: Gallery,
+}
+
+/// The templates as cards with their pictures, and one shown large before it is opened.
+/// The start screen on a computer and the one in a browser tab both show this.
+#[derive(Default)]
+pub struct Gallery {
     /// The template shown large, before it is opened.
-    selected: Option<&'static str>,
+    pub selected: Option<&'static str>,
     /// Template pictures, loaded on first draw.
     pictures: std::collections::HashMap<&'static str, egui::TextureHandle>,
 }
@@ -58,7 +65,7 @@ const PICTURES: &[(&str, &[u8])] = &[
 ];
 
 /// Where a template's data comes from, in a few words.
-fn source_of(id: &str) -> &'static str {
+pub(crate) fn source_of(id: &str) -> &'static str {
     match id {
         "rocket" => "Real flight data",
         "orbit" => "Simulated, plays 60 times fast",
@@ -69,19 +76,28 @@ fn source_of(id: &str) -> &'static str {
 }
 
 // The start screen's colours: the console's dark theme.
-const BG: Color32 = Color32::from_rgb(11, 13, 17);
-const PANEL: Color32 = Color32::from_rgb(19, 23, 29);
-const LINE: Color32 = Color32::from_rgb(42, 49, 58);
-const TEXT: Color32 = Color32::from_rgb(222, 227, 233);
-const DIM: Color32 = Color32::from_rgb(122, 133, 146);
-const ACCENT: Color32 = Color32::from_rgb(77, 163, 255);
+pub(crate) const BG: Color32 = Color32::from_rgb(11, 13, 17);
+pub(crate) const PANEL: Color32 = Color32::from_rgb(19, 23, 29);
+pub(crate) const LINE: Color32 = Color32::from_rgb(42, 49, 58);
+pub(crate) const TEXT: Color32 = Color32::from_rgb(222, 227, 233);
+pub(crate) const DIM: Color32 = Color32::from_rgb(122, 133, 146);
+pub(crate) const ACCENT: Color32 = Color32::from_rgb(77, 163, 255);
 
 /// Where feedback goes. Issue forms there ask what was tried and what happened.
 pub const FEEDBACK_URL: &str = "https://github.com/joeyheo/downrange/issues/new/choose";
 /// The source code, which the AGPL says users of the program must be able to get.
 pub const SOURCE_URL: &str = "https://github.com/joeyheo/downrange";
 
+/// Open a web page in a new browser tab. Nothing is sent unless the person sends it there.
+#[cfg(target_arch = "wasm32")]
+pub fn open_link(url: &str) {
+    if let Some(w) = eframe::web_sys::window() {
+        let _ = w.open_with_url_and_target(url, "_blank");
+    }
+}
+
 /// Open a web page in the system browser. Nothing is sent unless the person sends it there.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn open_link(url: &str) {
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("open");
@@ -140,22 +156,7 @@ fn ago(then: u64, now: u64) -> String {
     }
 }
 
-impl Home {
-    pub fn new(workspaces: PathBuf) -> Home {
-        let list = Recent::load(&workspace::recent_path());
-        let recent = list.entries.into_iter().map(|e| (e.clone(), workspace::inspect(&e.dir))).collect();
-        Home {
-            recent,
-            workspaces,
-            new_name: String::new(),
-            message: String::new(),
-            update: Update::Idle,
-            chosen: None,
-            selected: None,
-            pictures: Default::default(),
-        }
-    }
-
+impl Gallery {
     fn picture(&mut self, ctx: &egui::Context, id: &'static str) -> Option<egui::TextureHandle> {
         if let Some(t) = self.pictures.get(id) {
             return Some(t.clone());
@@ -219,47 +220,90 @@ impl Home {
         resp.clicked()
     }
 
-    /// The chosen template large, with what it shows and the button that opens it.
-    fn preview(&mut self, ui: &mut egui::Ui, id: &'static str) {
-        let Some(t) = TEMPLATES.iter().find(|t| t.id == id) else { return };
+    /// The chosen template large, with what it shows and the button that opens it. Returns
+    /// true when that button is pressed. `footer` says what opening it does.
+    fn preview(&mut self, ui: &mut egui::Ui, id: &'static str, footer: &str) -> bool {
+        let Some(t) = TEMPLATES.iter().find(|t| t.id == id) else { return false };
         let mut open = false;
         let mut back = false;
-        egui::Frame::new().fill(PANEL).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(8.0).inner_margin(16.0).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(t.title).size(22.0).color(TEXT));
-                ui.label(RichText::new(source_of(id)).color(if id == "rocket" { ACCENT } else { DIM }));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Back to all templates").clicked() {
-                        back = true;
-                    }
-                    let go = egui::Button::new(RichText::new(format!("Open {}", t.title)).size(15.0).color(Color32::BLACK)).fill(ACCENT);
-                    if ui.add(go).clicked() {
-                        open = true;
-                    }
+        egui::Frame::new()
+            .fill(PANEL)
+            .stroke(egui::Stroke::new(1.0, LINE))
+            .corner_radius(8.0)
+            .inner_margin(16.0)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(t.title).size(22.0).color(TEXT));
+                    ui.label(RichText::new(source_of(id)).color(if id == "rocket" { ACCENT } else { DIM }));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Back to all templates").clicked() {
+                            back = true;
+                        }
+                        let go = egui::Button::new(RichText::new(format!("Open {}", t.title)).size(15.0).color(Color32::BLACK)).fill(ACCENT);
+                        if ui.add(go).clicked() {
+                            open = true;
+                        }
+                    });
                 });
+                ui.add_space(6.0);
+                ui.label(RichText::new(t.what).color(TEXT));
+                ui.add_space(10.0);
+                if let Some(tex) = self.picture(ui.ctx(), id) {
+                    let w = ui.available_width();
+                    let size = tex.size_vec2();
+                    let h = w * size.y / size.x;
+                    ui.add(egui::Image::new(&tex).fit_to_exact_size(egui::vec2(w, h)).corner_radius(6.0));
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new(footer).color(DIM));
             });
-            ui.add_space(6.0);
-            ui.label(RichText::new(t.what).color(TEXT));
-            ui.add_space(10.0);
-            if let Some(tex) = self.picture(ui.ctx(), id) {
-                let w = ui.available_width();
-                let size = tex.size_vec2();
-                let h = w * size.y / size.x;
-                ui.add(egui::Image::new(&tex).fit_to_exact_size(egui::vec2(w, h)).corner_radius(6.0));
-            }
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new("It is copied into a new folder that is yours to change. It opens with data already flowing. To use your own data, open the workspace's mission file, or drop a CSV log on this window.")
-                    .color(DIM),
-            );
-        });
-        if open {
+        if open || back {
             self.selected = None;
-            self.use_template(id);
         }
-        if back {
-            self.selected = None;
+        open
+    }
+
+    /// The cards, or the selected one large. Returns the template to open.
+    pub fn show(&mut self, ui: &mut egui::Ui, footer: &str) -> Option<&'static str> {
+        if let Some(id) = self.selected {
+            return self.preview(ui, id, footer).then_some(id);
+        }
+        let gap = 14.0;
+        let width = ui.available_width();
+        let per_row = ((width + gap) / (260.0 + gap)).floor().clamp(1.0, 4.0) as usize;
+        let card_w = (width - gap * (per_row as f32 - 1.0)) / per_row as f32;
+        let mut clicked = None;
+        for row in TEMPLATES.chunks(per_row) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for t in row {
+                    if self.card(ui, t, card_w) {
+                        clicked = Some(t.id);
+                    }
+                }
+            });
+            ui.add_space(gap);
+        }
+        if clicked.is_some() {
+            self.selected = clicked;
+        }
+        None
+    }
+}
+
+impl Home {
+    pub fn new(workspaces: PathBuf) -> Home {
+        let list = Recent::load(&workspace::recent_path());
+        let recent = list.entries.into_iter().map(|e| (e.clone(), workspace::inspect(&e.dir))).collect();
+        Home {
+            recent,
+            workspaces,
+            new_name: String::new(),
+            message: String::new(),
+            update: Update::Idle,
+            chosen: None,
+            gallery: Gallery::default(),
         }
     }
 
@@ -470,31 +514,12 @@ impl Home {
             ui.label(RichText::new("Start from a template").size(19.0).strong().color(TEXT));
             ui.label(RichText::new("Click one to see it large. Each is a complete console: pages, limits, a planned sequence, clocks and a procedure.").color(DIM));
             ui.add_space(8.0);
-            match self.selected {
-                Some(id) => self.preview(ui, id),
-                None => {
-                    let gap = 14.0;
-                    let width = ui.available_width();
-                    let per_row = ((width + gap) / (260.0 + gap)).floor().clamp(1.0, 4.0) as usize;
-                    let card_w = (width - gap * (per_row as f32 - 1.0)) / per_row as f32;
-                    let mut clicked = None;
-                    for row in TEMPLATES.chunks(per_row) {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = gap;
-                            for t in row {
-                                if self.card(ui, t, card_w) {
-                                    clicked = Some(t.id);
-                                }
-                            }
-                        });
-                        ui.add_space(gap);
-                    }
-                    if let Some(id) = clicked {
-                        self.selected = Some(id);
-                    }
-                }
+            if let Some(id) = self.gallery.show(
+                ui,
+                "It is copied into a new folder that is yours to change. It opens with data already flowing. To use your own data, open the workspace's mission file, or drop a CSV log on this window.",
+            ) {
+                self.use_template(id);
             }
-
             ui.add_space(16.0);
             ui.label(RichText::new("Design a new one").size(18.0).strong());
             ui.horizontal(|ui| {

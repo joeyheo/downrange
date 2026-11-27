@@ -21,6 +21,13 @@ on:
       - "crates/downrange-setup/**"
       - "crates/downrange-core/**"
       - "apps/downrange-ui/**"
+      # The daemon, the simulators and their data run in the browser console too.
+      - "apps/downranged/src/**"
+      - "apps/downrange-gen/**"
+      - "crates/downrange-flight/**"
+      - "missions/**"
+      - "systems/**"
+      - "Cargo.lock"
       - "templates/**"
       - "scripts/build-site.sh"
       - "scripts/build-website.py"

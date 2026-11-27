@@ -857,6 +857,7 @@ dependencies = [
  "eframe",
  "egui_plot",
  "image",
+ "js-sys",
  "libc",
  "serde",
  "skrifa",
@@ -892,6 +893,7 @@ dependencies = [
  "serde_json",
  "socket2",
  "toml",
+ "web-time",
 ]
 
 [[package]]

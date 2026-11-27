@@ -12,7 +12,8 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use downrange_core::ipc::{encode_analysis, encode_hello, DataWriter, Health, Hello, PROTOCOL};
 use downrange_core::store::ChannelStore;
@@ -43,20 +44,7 @@ pub(crate) fn start(
     let listener = TcpListener::bind(addr)?;
     listener.set_nonblocking(true)?;
     let local = listener.local_addr()?;
-    let (estimated, info) = {
-        let a = analysis.lock().unwrap();
-        (a.series_info.clone(), a.info.clone())
-    };
-    let hello = Hello {
-        protocol: PROTOCOL,
-        mission: opts.mission.name.clone(),
-        channels: opts.mission.channels.clone(),
-        health_fields: Health::FIELDS.iter().map(|s| s.to_string()).collect(),
-        source: source.into(),
-        estimated,
-        analysis: info,
-        daemon_version: downrange_core::version::APP.into(),
-    };
+    let hello = hello_for(source, &opts.mission, &analysis.lock().unwrap());
     let period = Duration::from_micros(1_000_000 / opts.client_hz.max(1) as u64);
     let queue = opts.queue;
     threads.push(crate::spawn("downrange-accept", move || {
@@ -157,54 +145,11 @@ fn client_loop(
     encode_hello(hello, &mut buf);
     stream.write_all(&buf)?;
 
-    let mut cursors = start_cursors(&store.lock().unwrap());
-    let has_analysis = hello.analysis.is_some();
-    let mut est_cursors = start_cursors(&analysis.lock().unwrap().series);
-    // A new client gets every event and transition, and the most recent predictions.
-    let (mut pred_seq, mut event_rev, mut trans_seq) = (analysis.lock().unwrap().next_prediction_seq.saturating_sub(64), 0u64, 0u64);
-    let mut alarm_seq = 0u64;
+    let mut client = Client::new(hello, &store.lock().unwrap(), &analysis.lock().unwrap());
     let mut next = Instant::now();
     while !stop.load(Relaxed) {
         buf.clear();
-        let health = stats.health(start, queue);
-        {
-            let s = store.lock().unwrap();
-            let mut w = DataWriter::begin(&mut buf, &health);
-            write_blocks(&mut w, &s, &mut cursors);
-            w.finish();
-        }
-        if has_analysis {
-            let a = analysis.lock().unwrap();
-            let mark = buf.len();
-            let mut w = DataWriter::begin_estimated(&mut buf);
-            let n = write_blocks(&mut w, &a.series, &mut est_cursors);
-            w.finish();
-            if n == 0 {
-                buf.truncate(mark);
-            }
-            let update = a.update_since(pred_seq, event_rev, trans_seq);
-            pred_seq = a.next_prediction_seq;
-            event_rev = a.event_revision;
-            trans_seq = a.transitions.len() as u64;
-            drop(a);
-            if !update.is_empty() {
-                encode_analysis(&update, &mut buf);
-            }
-        }
-        // Limit state: sent on connect if anything is or was out of limits, then on every change.
-        {
-            let book = stats.alarms.lock().unwrap();
-            if book.seq != alarm_seq {
-                let update = downrange_core::ipc::AlarmUpdate {
-                    seq: book.seq,
-                    active: book.active(),
-                    changes: book.since(alarm_seq).cloned().collect(),
-                };
-                alarm_seq = book.seq;
-                drop(book);
-                downrange_core::ipc::encode_alarms(&update, &mut buf);
-            }
-        }
+        client.next(&mut buf, &stats.health(start, queue), store, analysis, stats);
         stream.write_all(&buf)?;
         next += period;
         match next.checked_duration_since(Instant::now()) {
@@ -213,4 +158,87 @@ fn client_loop(
         }
     }
     Ok(())
+}
+
+/// What a client is told first: the mission, its channels, the analysis outputs to expect.
+pub(crate) fn hello_for(source: &str, mission: &downrange_core::schema::Mission, analysis: &AnalysisState) -> Hello {
+    Hello {
+        protocol: PROTOCOL,
+        mission: mission.name.clone(),
+        channels: mission.channels.clone(),
+        health_fields: Health::FIELDS.iter().map(|s| s.to_string()).collect(),
+        source: source.into(),
+        estimated: analysis.series_info.clone(),
+        analysis: analysis.info.clone(),
+        daemon_version: downrange_core::version::APP.into(),
+    }
+}
+
+/// One client's place in the stream: what it has been sent of every channel, estimate,
+/// prediction, event and limit change. The TCP server keeps one per connection. The in-tab
+/// engine keeps one for the console in the same tab. Both send exactly these bytes.
+pub(crate) struct Client {
+    cursors: Vec<u64>,
+    est_cursors: Vec<u64>,
+    has_analysis: bool,
+    pred_seq: u64,
+    event_rev: u64,
+    trans_seq: u64,
+    alarm_seq: u64,
+}
+
+impl Client {
+    pub(crate) fn new(hello: &Hello, store: &ChannelStore, analysis: &AnalysisState) -> Client {
+        Client {
+            cursors: start_cursors(store),
+            est_cursors: start_cursors(&analysis.series),
+            has_analysis: hello.analysis.is_some(),
+            // A new client gets every event and transition, and the most recent predictions.
+            pred_seq: analysis.next_prediction_seq.saturating_sub(64),
+            event_rev: 0,
+            trans_seq: 0,
+            alarm_seq: 0,
+        }
+    }
+
+    /// Append the next messages to `buf`: new samples with `health`, new estimates, analysis
+    /// results and limit changes. Locks are held only while copying.
+    pub(crate) fn next(&mut self, buf: &mut Vec<u8>, health: &Health, store: &Mutex<ChannelStore>, analysis: &Mutex<AnalysisState>, stats: &Stats) {
+        {
+            let s = store.lock().unwrap();
+            let mut w = DataWriter::begin(buf, health);
+            write_blocks(&mut w, &s, &mut self.cursors);
+            w.finish();
+        }
+        if self.has_analysis {
+            let a = analysis.lock().unwrap();
+            let mark = buf.len();
+            let mut w = DataWriter::begin_estimated(buf);
+            let n = write_blocks(&mut w, &a.series, &mut self.est_cursors);
+            w.finish();
+            if n == 0 {
+                buf.truncate(mark);
+            }
+            let update = a.update_since(self.pred_seq, self.event_rev, self.trans_seq);
+            self.pred_seq = a.next_prediction_seq;
+            self.event_rev = a.event_revision;
+            self.trans_seq = a.transitions.len() as u64;
+            drop(a);
+            if !update.is_empty() {
+                encode_analysis(&update, buf);
+            }
+        }
+        // Limit state: sent on connect if anything is or was out of limits, then on every change.
+        let book = stats.alarms.lock().unwrap();
+        if book.seq != self.alarm_seq {
+            let update = downrange_core::ipc::AlarmUpdate {
+                seq: book.seq,
+                active: book.active(),
+                changes: book.since(self.alarm_seq).cloned().collect(),
+            };
+            self.alarm_seq = book.seq;
+            drop(book);
+            downrange_core::ipc::encode_alarms(&update, buf);
+        }
+    }
 }

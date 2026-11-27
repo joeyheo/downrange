@@ -58,6 +58,46 @@ impl Sink for File {
     }
 }
 
+/// A recording held in memory, for a browser tab, which has no files. `bytes` gives the MCAP
+/// file written so far; after `Recorder::finish` it is complete.
+#[derive(Clone, Default)]
+pub struct Memory(Arc<Mutex<io::Cursor<Vec<u8>>>>);
+
+impl Memory {
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.lock().unwrap().get_ref().clone()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap().get_ref().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl Write for Memory {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for Memory {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.0.lock().unwrap().seek(pos)
+    }
+}
+
+impl Sink for Memory {
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 struct Shared(Arc<Mutex<Box<dyn Sink>>>);
 

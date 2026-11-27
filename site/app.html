@@ -13,7 +13,52 @@
 </head>
 <body>
 <canvas id="downrange" tabindex="0"></canvas>
-<div id="loading">Loading Downrange, about 3 MB. It plays a recorded rocket flight in this tab.</div>
+<div id="loading">Loading Downrange, about 3 MB. Everything runs in this tab.</div>
+<script>
+  // The serial port, for the console's "input" window. The console reads `lines` once a frame
+  // and empties it. The browser asks the person which port to give; nothing else is reachable.
+  window.downrangeSerial = {
+    lines: [], status: "", port: null, reader: null, piped: null,
+    async open(baud) {
+      await this.close();
+      try {
+        this.port = await navigator.serial.requestPort();
+        await this.port.open({ baudRate: baud });
+      } catch (e) {
+        this.port = null;
+        this.status = e && e.name === "NotFoundError" ? "no port was chosen" : String((e && e.message) || e);
+        return;
+      }
+      this.status = "open at " + baud + " baud";
+      const text = new TextDecoderStream();
+      this.piped = this.port.readable.pipeTo(text.writable).catch(() => {});
+      this.reader = text.readable.getReader();
+      let rest = "";
+      try {
+        for (;;) {
+          const { value, done } = await this.reader.read();
+          if (done) break;
+          rest += value;
+          const parts = rest.split(/\r?\n/);
+          rest = parts.pop();
+          for (const p of parts) this.lines.push(p);
+          // A console that stopped reading must not take all the memory.
+          if (this.lines.length > 200000) this.lines.splice(0, this.lines.length - 200000);
+          if (rest.length > 65536) rest = "";
+        }
+      } catch (e) {
+        this.status = "lost: " + String((e && e.message) || e);
+      }
+    },
+    async close() {
+      try { if (this.reader) await this.reader.cancel(); } catch (e) {}
+      try { if (this.piped) await this.piped; } catch (e) {}
+      try { if (this.port) await this.port.close(); } catch (e) {}
+      if (this.port) this.status = "closed";
+      this.port = null; this.reader = null; this.piped = null;
+    },
+  };
+</script>
 <script type="module">
   import init from "./downrange.js";
   const note = document.getElementById("loading");

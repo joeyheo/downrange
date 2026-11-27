@@ -55,7 +55,7 @@ const BOX: Vec2 = Vec2::new(14.0, 9.0);
 
 impl SysView {
     pub fn load(path: &str, places: Places) -> SysView {
-        let (def, problem) = match std::fs::read_to_string(path)
+        let (def, problem) = match downrange_ui::files::read_to_string(path)
             .map_err(|e| format!("{path}: {e}"))
             .and_then(|t| SystemDef::from_toml(&t).map_err(|e| e.message))
         {
@@ -540,7 +540,7 @@ pub fn draw(ui: &mut egui::Ui, cx: &Ctx<'_>, rect: Rect, edit: bool, key: (usize
         ui.add(egui::TextEdit::singleline(&mut v.search).hint_text("find").desired_width(90.0));
         let save = ui.add_enabled(v.editor.dirty, egui::Button::new("save system file").small());
         if save.clicked() {
-            v.note = Some(match std::fs::write(&v.path, v.editor.def.to_toml()) {
+            v.note = Some(match downrange_ui::files::write(&v.path, &v.editor.def.to_toml()) {
                 Ok(()) => {
                     v.editor.dirty = false;
                     format!("saved {}", v.path)
@@ -697,7 +697,10 @@ mod tests {
             };
             let cx = Ctx::new(&self.model, &self.hello, 1);
             let view = &mut self.view;
-            let _ = self.ctx.run_ui(input, |ui| draw(ui, &cx, AREA, edit, (0, 0), view));
+            let mut out = self.ctx.run_ui(input, |ui| draw(ui, &cx, AREA, edit, (0, 0), view));
+            // No renderer here to take the font textures. egui asserts in debug builds that
+            // they were handled, so say they were.
+            out.textures_delta.clear();
         }
 
         fn press(&mut self, at: Pos2, down: bool, edit: bool) {

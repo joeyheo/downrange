@@ -225,7 +225,7 @@ impl Engine {
         let exec = &mut self.exec;
         let ok = catch_unwind(AssertUnwindSafe(|| {
             for s in samples {
-                let t = std::time::Instant::now();
+                let t = web_time::Instant::now();
                 analyzer.on_sample(s, out);
                 exec.record(t.elapsed().as_nanos() as u64);
             }

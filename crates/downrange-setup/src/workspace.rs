@@ -311,8 +311,9 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// A new workspace with a small example mission to edit, and no layout: the workstation makes
 /// pages from the channel list until you design your own.
-pub fn create_blank(name: &str, parent: &Path) -> Result<PathBuf, String> {
-    let dir = free_dir(parent, name);
+/// The two files of a new, blank workspace: a small mission file to rename, and
+/// workspace.toml with the [input] section written out as comments.
+pub fn blank_files(name: &str) -> Result<(String, String), String> {
     let mission_name = folder_name(name);
     let mission = format!(
         "# Your mission file. It says what arrives and what each number means.\n# Every key is described in docs/11-mission-file.md. Start by renaming these fields.\n\ndownrange_schema = 2\n\n[mission]\nname = \"{mission_name}\"\n\n[link]\nudp = \"127.0.0.1:48620\"\n\n[server]\ntcp = \"127.0.0.1:48621\"\n\n[[packet]]\nid = 1\nname = \"tm\"\nrate_hz = 10.0\n  [[packet.field]]\n  name = \"value_a\"\n  type = \"f32\"\n  unit = \"V\"\n  [[packet.field]]\n  name = \"value_b\"\n  type = \"f32\"\n  [[packet.field]]\n  name = \"state\"\n  type = \"u8\"\n  states = {{ \"0\" = \"IDLE\", \"1\" = \"RUN\" }}\n"
@@ -326,6 +327,12 @@ pub fn create_blank(name: &str, parent: &Path) -> Result<PathBuf, String> {
     ws_text.push_str(
         "\n# How live text lines get in. Uncomment and edit, then `downrange open <folder> --live`.\n# [input]\n# source = \"serial\"            # serial, tcp, udp or file\n# address = \"/dev/tty.usbmodem101\"\n# baud = 115200\n# format = \"csv\"               # csv, json or kv (name=value pairs)\n# time = \"time_ms:ms\"          # leave out to stamp lines on arrival\n# [input.map]                  # names in your text, and the field each one is\n# \"PT1\" = \"tm.value_a\"\n",
     );
+    Ok((mission, ws_text))
+}
+
+pub fn create_blank(name: &str, parent: &Path) -> Result<PathBuf, String> {
+    let dir = free_dir(parent, name);
+    let (mission, ws_text) = blank_files(name)?;
     write_all(&dir, &[("mission.toml", &mission), ("workspace.toml", &ws_text)])?;
     inspect(&dir)?;
     Ok(dir)

@@ -93,7 +93,7 @@ pub fn gather_frames<'a>(mission: Arc<Mission>, frames: impl Iterator<Item = (&'
     let t0_us = times().map(|t| t.0).min().unwrap_or(0);
     let t1_us = times().map(|t| t.1).max().unwrap_or(0);
     stats.store_evicted.store(store.evicted(), std::sync::atomic::Ordering::Relaxed);
-    let health = stats.health(std::time::Instant::now(), 0);
+    let health = stats.health(web_time::Instant::now(), 0);
     let analysis = std::mem::replace(&mut *state.lock().unwrap(), AnalysisState::new(None));
     Ok(ReportData {
         mission,

@@ -1,6 +1,7 @@
 //! Connection to downranged. A background thread reads the stream into a local
 //! copy of the channel store and the analysis results. The UI thread only ever
-//! reads that copy.
+//! reads that copy. In a browser tab the daemon's code runs in the tab and the stream is
+//! read from there, once per frame.
 //!
 //! The link has no way to send anything to the daemon. If the UI hangs or
 //! crashes, the daemon notices a closed or stalled socket and carries on.
@@ -149,9 +150,9 @@ pub struct Link {
     pub model: Arc<Mutex<Model>>,
     pub addr: String,
     stop: Arc<AtomicBool>,
-    /// In a browser tab there is no daemon to connect to: a recorded stream plays instead.
+    /// In a browser tab there is no daemon to connect to: the daemon's code runs in the tab.
     #[cfg(target_arch = "wasm32")]
-    replay: Mutex<Replay>,
+    local: Mutex<Local>,
 }
 
 impl Drop for Link {
@@ -212,73 +213,61 @@ fn session(addr: &str, capacity: usize, model: &Mutex<Model>, stop: &AtomicBool,
     Ok(())
 }
 
-/// A recorded daemon stream: for each message, milliseconds since the start (u32 LE), its
-/// length (u32 LE) and the message as the daemon sent it. `scripts/record-stream.py` writes it.
+/// The daemon in this tab, and where its stream is read up to.
 #[cfg(target_arch = "wasm32")]
-pub struct Replay {
-    data: &'static [u8],
-    pos: usize,
-    start: Option<Instant>,
+pub struct Local {
+    pub feed: crate::intab::Feed,
     health_len: usize,
     capacity: usize,
+    buf: Vec<u8>,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl Link {
-    pub fn replay(name: String, data: &'static [u8], capacity: usize) -> Link {
+    pub fn in_tab(name: String, feed: crate::intab::Feed, capacity: usize) -> Link {
         Link {
             model: Arc::new(Mutex::new(Model::default())),
             addr: name,
             stop: Arc::new(AtomicBool::new(false)),
-            replay: Mutex::new(Replay {
-                data,
-                pos: 0,
-                start: None,
+            local: Mutex::new(Local {
+                feed,
                 health_len: 0,
                 capacity,
+                buf: Vec::new(),
             }),
         }
     }
 
-    /// Apply every recorded message that is due by now. Called once per frame. At the end the
-    /// recording starts again, the way a reconnect would: its first message resets the model.
+    /// Move the in-tab daemon forward to now and apply what it sends. Called once per frame.
+    /// The messages are the bytes a TCP client would read, decoded by the same code.
     pub fn pump(&self) {
-        let mut r = self.replay.lock().unwrap();
-        let start = *r.start.get_or_insert_with(Instant::now);
-        let due = start.elapsed().as_millis() as u64;
+        let mut l = self.local.lock().unwrap();
+        let l = &mut *l;
+        l.buf.clear();
+        l.feed.step(&mut l.buf);
         let mut m = self.model.lock().unwrap();
-        loop {
-            let at = r.pos;
-            let Some(head) = r.data.get(at..at + 8) else {
-                r.pos = 0;
-                r.start = Some(Instant::now());
-                r.health_len = 0;
-                break;
-            };
-            let t = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as u64;
-            let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
-            if t > due {
+        let (mut r, mut scratch) = (&l.buf[..], Vec::new());
+        while !r.is_empty() {
+            if let Err(e) = ipc::read_message(&mut r, &mut scratch) {
+                m.conn = Conn::Lost(format!("in-tab stream: {e}"));
                 break;
             }
-            let Some(body) = r.data.get(at + 8..at + 8 + len) else {
-                m.conn = Conn::Lost("the recorded stream is cut short".into());
-                r.pos = r.data.len();
-                break;
-            };
-            match ipc::decode(body, r.health_len) {
-                Ok(mut msg) => {
-                    if let Message::Hello(h) = &mut msg {
-                        r.health_len = h.health_fields.len();
-                        // Recorded from a live run, played back here: say so, not LIVE.
-                        h.source = "replay".into();
+            match ipc::decode(&scratch, l.health_len) {
+                Ok(msg) => {
+                    if let Message::Hello(h) = &msg {
+                        l.health_len = h.health_fields.len();
                     }
-                    m.apply(msg, r.capacity);
+                    m.apply(msg, l.capacity);
                     m.last_message = Some(Instant::now());
                 }
-                Err(e) => m.conn = Conn::Lost(format!("recorded stream: {e}")),
+                Err(e) => m.conn = Conn::Lost(format!("in-tab stream: {e}")),
             }
-            r.pos = at + 8 + len;
         }
+    }
+
+    /// Do something with the in-tab daemon and its input.
+    pub fn local<R>(&self, f: impl FnOnce(&mut crate::intab::Feed) -> R) -> R {
+        f(&mut self.local.lock().unwrap().feed)
     }
 }
 

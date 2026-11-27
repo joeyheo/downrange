@@ -27,9 +27,18 @@ serde = { workspace = true }
 toml = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-# The browser build: start-up glue, the page's canvas, and WebGL for browsers without WebGPU.
+# In a browser tab there is no daemon to connect to. The daemon's decode, limits and analysis
+# run in the tab instead (downranged::tab), fed by the simulators, files and a serial port.
+downranged = { path = "../downranged" }
+downrange-gen = { path = "../downrange-gen" }
+# The browser build: start-up glue, the page's canvas, WebGL for browsers without WebGPU,
+# browser storage for saved layouts and limits, and file downloads and uploads.
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "console"] }
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "HtmlAnchorElement",
+    "Location", "Storage", "Blob", "BlobPropertyBag", "File", "FileList", "Url", "Event", "console",
+] }
 wgpu = { version = "30", default-features = false, features = ["webgl"] }
 
 [target.'cfg(unix)'.dependencies]

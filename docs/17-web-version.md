@@ -1,22 +1,61 @@
 # The web version
 
-Status: on `main`, not in a release. Built and driven in headless Chromium by a script. Not
-hosted anywhere yet: that takes one of the steps under "Putting it online", and they are yours.
+Status: in the repository and on [downrange.site/app/](https://downrange.site/app/). Built and
+driven in headless Chrome by hand for this change; not in a release yet.
 
 ## The console in your browser
 
-The website's [/app/](https://downrange.site/app/) is the desktop console itself, compiled to
-WebAssembly. Same pages, plots, sequence, clocks, procedure, limits and 3-D view. It plays the
-rocket template's flight from a recording of what the daemon sent the console (`site/rocket.drstream`),
-so the top bar says REPLAY. It loops after 150 s.
+[/app/](https://downrange.site/app/) is the desktop console compiled to WebAssembly, with the
+daemon's own code running in the same tab (`downranged::tab`). A browser can't start programs or
+open sockets, so instead of the console reading the daemon over TCP, the page hands each frame
+to the daemon's decoder and reads the same stream back. Decode, derived channels, limits,
+analysis and model checks are the daemon's code. A recording replayed in the tab gives the same
+sample digest as the daemon (tested in `apps/downranged/src/tab.rs`).
 
-What it doesn't do yet: open your own files, take live input, or show the start screen. On a
-phone the procedure panel starts closed. It draws with WebGPU where the browser has it and WebGL
-otherwise. About 3 MB to download.
+It opens on a start screen. From there:
 
-To build it: `scripts/build-site.sh` (it needs `wasm-bindgen` at the version in `Cargo.lock`; the
-script says how to get it). To record the flight again after the stream format changes:
-`cargo build --release && python3 scripts/record-stream.py`.
+- **Templates.** All eight, each with its simulator running in the tab: the same code as
+  `downrange-gen --scenario`, at the same speed as the desktop (the satellite plays 60 times
+  fast).
+- **Your files.** Drop a file on the page or press "Open a file". A CSV log goes through the
+  importer `downranged import` uses and its rows replay. A recording (`.mcap`) from the desktop
+  or from a tab replays. A mission file opens a console waiting for input.
+- **A blank console**, opened in the layout editor.
+- **Serial input.** The "input" button. Text lines are packed the way `downrange-feed` packs
+  them: CSV with a header line, `name=value` pairs, or JSON lines. Uses Web Serial, which Chrome,
+  Edge and Opera have and Firefox and Safari don't.
+- **Recording.** "record" starts; pressing it again stops and downloads the `.mcap`. A recording
+  made in a tab passes `downranged verify`. Held in memory, up to 256 MB.
+- **Saving.** "save layout" and "save limits" keep them in this browser's storage, with the
+  workspace. "download" gives `layout.toml`, `limits.toml`, `mission.toml` and `system.toml`,
+  so the desktop app can open the same workspace. An imported CSV of up to 2 MB is kept too, so
+  it replays after a reload. Nothing is uploaded; clearing the site's data removes it all.
+
+| | Desktop | In the tab |
+|---|---|---|
+| Templates with simulators | Yes | Yes |
+| Live input | UDP, TCP, serial, a followed file | Serial only (Web Serial) |
+| Import a CSV, replay it | Yes | Yes |
+| Replay controls | Pause, 0.25x to 16x, skip ahead | The same |
+| Recording | To disk, the whole run | On demand, in memory, up to 256 MB, then downloaded |
+| Limits, derived channels, analysis, model checks | Yes | Yes, same code, run inline instead of on their own threads |
+| Layout editor, procedure, clocks, sequence | Yes | Yes |
+| Where changes are saved | Files in the workspace folder | This browser, and downloads |
+| Map imagery | When the tiles are installed | Not yet: the map draws the coastline |
+| Camera widgets, 3-D model files, logo and font files | Yes | No |
+| Several vehicles at once | Yes (`--connect` more than once) | No |
+| Analysis plug-ins (external programs) | Yes | No |
+| Opening a layout file on its own | Yes | Not yet |
+| Reports and CSV export of a recording | Yes (`downranged report`, `export`) | No |
+
+Decode and analysis run one after the other in the page's frame. On the desktop they're on
+separate threads, so a slow analysis module there costs analysis input and never decode time.
+Here it slows the page instead. A tab the browser puts to sleep pauses its simulator and replay;
+they carry on when it's shown again. The download is about 3.5 MB compressed. It draws with
+WebGPU where the browser has it and WebGL otherwise. On a phone the procedure panel starts closed.
+
+To build it: `scripts/build-site.sh` (it needs `wasm-bindgen` at the version in `Cargo.lock`;
+the script says how to get it).
 
 ## The CSV import page
 

@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use downrange_core::schema::Mission;
 use downrange_core::store::ChannelStore;
@@ -157,8 +158,8 @@ impl Hub {
         let daemon = if replay {
             Daemon::start_replay(&recording, opts, 1.0).map_err(|e| format!("cannot replay {}: {e}", recording.display()))?
         } else {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            let stamp = web_time::SystemTime::now()
+                .duration_since(web_time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
             opts.record = Some(dir.join(format!("live-{stamp}.mcap")));

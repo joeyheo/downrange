@@ -28,7 +28,7 @@ grep -q 'engine.js' "$OUT/index.html"
 # Hosts that run Jekyll would skip nothing here, but say so anyway.
 touch "$OUT/.nojekyll"
 
-# The console itself, compiled for the browser, playing a recorded rocket flight. Served at /app/.
+# The console itself, compiled for the browser, with the daemon running in the tab. Served at /app/.
 # Needs wasm-bindgen at the version in Cargo.lock:
 #   cargo install wasm-bindgen-cli --version "$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')" --locked
 cargo build --profile web -p downrange-ui --target wasm32-unknown-unknown --locked "${EXTRA[@]}"

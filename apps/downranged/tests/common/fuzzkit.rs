@@ -129,7 +129,7 @@ pub fn seed() -> u64 {
 
 pub fn run(name: &str, seeds: &[Vec<u8>], text: bool, n: usize, f: fn(&[u8])) {
     assert!(!seeds.is_empty());
-    let mut rng = Rng(seed() ^ (name.len() as u64 * 0x9E37_79B9_7F4A_7C15));
+    let mut rng = Rng(seed() ^ (name.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     for s in seeds {
         f(s);
     }

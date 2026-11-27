@@ -31,6 +31,57 @@ pub const SCENARIOS: &[(&str, f64)] = &[
     ("drone", 1.0),
 ];
 
+/// One running scenario, by name. `downrange-gen --scenario` and the console in a browser tab
+/// both pick their simulator through this.
+pub enum Scenario {
+    Rocket(Box<DemoRocket>),
+    Flight(Box<realflight::RealFlight>),
+    Orbit(Box<orbit::OrbitSat>),
+    Stand(Box<stand::TestStand>),
+    Loop(Box<looprig::LoopRig>),
+    Pass(Box<pass::Pass>),
+    Tvac(Box<tvac::Tvac>),
+    Balloon(Box<balloon::Balloon>),
+    Drone(Box<drone::Drone>),
+}
+
+impl Scenario {
+    /// None for a name not in `SCENARIOS`.
+    pub fn new(name: &str, seed: u64) -> Option<Scenario> {
+        Some(match name {
+            "rocket" => Scenario::Rocket(Box::new(DemoRocket::new(seed, None))),
+            "flight" => Scenario::Flight(Box::default()),
+            "orbit" => Scenario::Orbit(Box::new(orbit::OrbitSat::new(seed))),
+            "stand" => Scenario::Stand(Box::new(stand::TestStand::new(seed))),
+            "loop" => Scenario::Loop(Box::new(looprig::LoopRig::new(seed, None))),
+            "pass" => Scenario::Pass(Box::new(pass::Pass::new(seed))),
+            "tvac" => Scenario::Tvac(Box::new(tvac::Tvac::new(seed))),
+            "balloon" => Scenario::Balloon(Box::new(balloon::Balloon::new(seed))),
+            "drone" => Scenario::Drone(Box::new(drone::Drone::new(seed))),
+            _ => return None,
+        })
+    }
+
+    /// How much faster than real time a workspace on this scenario plays by default.
+    pub fn default_speed(name: &str) -> f64 {
+        SCENARIOS.iter().find(|s| s.0 == name).map_or(1.0, |s| s.1)
+    }
+
+    pub fn next_packet(&mut self) -> Packet {
+        match self {
+            Scenario::Rocket(s) => s.next_packet(),
+            Scenario::Flight(s) => s.next_packet(),
+            Scenario::Orbit(s) => s.next_packet(),
+            Scenario::Stand(s) => s.next_packet(),
+            Scenario::Loop(s) => s.next_packet(),
+            Scenario::Pass(s) => s.next_packet(),
+            Scenario::Tvac(s) => s.next_packet(),
+            Scenario::Balloon(s) => s.next_packet(),
+            Scenario::Drone(s) => s.next_packet(),
+        }
+    }
+}
+
 pub const DEMO_MISSION_TOML: &str = include_str!("../../../missions/demo-rocket.toml");
 
 pub struct Packet {

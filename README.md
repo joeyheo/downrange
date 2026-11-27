@@ -50,7 +50,7 @@ Maps show satellite imagery when the workspace has map tiles. Downrange never fe
 
 The builds aren't signed yet, so Windows and macOS warn the first time. The `README.txt` inside each download says what to click. Intel Macs: build from source for now.
 
-Or [try it in your browser](https://downrange.site/app/) with nothing to install: the real console, playing a recorded rocket flight. To import your own CSV in the browser, use [the import page](https://downrange.site/try/).
+Or [try it in your browser](https://downrange.site/app/) with nothing to install: the same console, with the daemon's code running in the tab. Templates, your CSV logs and recordings, a serial port in Chrome or Edge, limits, layout editing and recording. What it can't do yet is in [the web version](docs/17-web-version.md).
 
 The start screen shows the eight templates with a picture of each. Click one to see it large, then open it. Each opens with data flowing, so there's something live in a few seconds. Then try your own data: drop a CSV log on the start screen and Downrange proposes a mission file and dashboards from it ([docs/16-first-run.md](docs/16-first-run.md), [docs/18-workspaces.md](docs/18-workspaces.md)).
 

@@ -33,13 +33,16 @@ use egui_plot::{HLine, Line, LineStyle, Plot, VLine};
 mod camera;
 mod dash;
 mod fonts;
-// The start screen is desktop only for now; the browser opens straight into a recorded run.
+// In a browser tab only the template gallery and the about lines are used; web_home.rs is
+// the start screen there.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod home;
 mod icon;
 mod sysview;
 #[cfg(target_arch = "wasm32")]
 mod web;
+#[cfg(target_arch = "wasm32")]
+mod web_home;
 
 /// Predicted quantities are always this blue and always dashed.
 const PREDICTED: Color32 = Color32::from_rgb(100, 170, 255);
@@ -181,6 +184,9 @@ struct App {
     /// Font paths already installed, so a file is read once.
     fonts: (Option<String>, Option<String>),
     fullscreen: bool,
+    /// In a browser tab: the workspace open here and the tab's own controls.
+    #[cfg(target_arch = "wasm32")]
+    web: Option<web_home::Opened>,
 }
 
 /// Read a font file and check it parses. egui panics on a font it cannot parse, so nothing
@@ -282,16 +288,12 @@ impl Session {
 }
 
 impl App {
+    #[cfg(not(target_arch = "wasm32"))]
     fn new(cc: &eframe::CreationContext<'_>, addrs: Vec<String>, opts: UiOptions) -> Self {
         fonts::install(&cc.egui_ctx);
         let mut note = None;
         let mut layout = Layout::default();
         let mut from_file = false;
-        #[cfg(target_arch = "wasm32")]
-        if let Ok(l) = Layout::from_toml(web::LAYOUT) {
-            layout = l;
-            from_file = true;
-        }
         if let Some(path) = &opts.layout {
             match std::fs::read_to_string(path)
                 .map_err(|e| e.to_string())
@@ -308,6 +310,45 @@ impl App {
                 Err(e) => note = Some(format!("{}: {e}. Using a generated layout.", path.display())),
             }
         }
+        let sessions = addrs.into_iter().map(|a| Session::new(a, cc.egui_ctx.clone())).collect();
+        Self::build(sessions, layout, from_file, note, opts)
+    }
+
+    /// A workspace opened in this browser tab, with the daemon running in the tab.
+    #[cfg(target_arch = "wasm32")]
+    fn open_web(ws: downrange_ui::intab::Workspace, link: Link, note: Option<String>) -> Self {
+        let (mut layout, mut from_file, mut note) = (Layout::default(), false, note);
+        if let Some(text) = &ws.layout {
+            match Layout::from_toml(text) {
+                Ok(l) => {
+                    layout = l;
+                    from_file = true;
+                }
+                Err(e) => note = Some(format!("layout.toml: {e}. Using a generated layout.")),
+            }
+        }
+        let opts = UiOptions {
+            layout: None,
+            // As `downrange open` does: the layout's own first page, built to be the whole
+            // picture, and not the built-in plots page.
+            page: from_file.then(|| layout.pages.first().map(|p| p.name.clone())).flatten(),
+            theme: None,
+            lang: None,
+            kiosk: false,
+            edit: false,
+            view: false,
+            remote_cameras: false,
+        };
+        let mut app = Self::build(vec![Session::with_link(link)], layout, from_file, note, opts);
+        // On a phone the procedure panel would take the whole screen. It's one tap away.
+        if web::narrow() {
+            app.show_proc = false;
+        }
+        app.web = Some(web_home::Opened::new(ws));
+        app
+    }
+
+    fn build(sessions: Vec<Session>, mut layout: Layout, from_file: bool, note: Option<String>, opts: UiOptions) -> Self {
         if let Some(t) = opts.theme {
             layout.theme = t;
         }
@@ -320,13 +361,6 @@ impl App {
             layout.ui.banners = false;
             layout.ui.hints = false;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        let sessions = addrs.into_iter().map(|a| Session::new(a, cc.egui_ctx.clone())).collect();
-        #[cfg(target_arch = "wasm32")]
-        let sessions = {
-            let _ = addrs;
-            vec![Session::with_link(web::link())]
-        };
         App {
             sessions,
             active: 0,
@@ -370,6 +404,8 @@ impl App {
             dirty: true,
             fonts: (None, None),
             fullscreen: opts.kiosk,
+            #[cfg(target_arch = "wasm32")]
+            web: None,
         }
     }
 
@@ -485,6 +521,16 @@ impl App {
     }
 
     fn save_layout(&mut self, mission: &str) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(mut w) = self.web.take() {
+            w.ws.layout = Some(self.layout_now().to_toml());
+            self.note = Some(match w.save() {
+                Ok(()) => "Layout saved in this browser. It opens with this workspace next time. Use \"download\" to get the file.".into(),
+                Err(e) => format!("Layout not saved: {e}"),
+            });
+            self.web = Some(w);
+            return;
+        }
         let path = self
             .layout_file
             .clone()
@@ -583,6 +629,11 @@ impl App {
                     self.dash.range_s = None;
                 }
                 ui.separator();
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let source = m.hello.as_ref().map_or("", |h| h.source.as_str()).to_string();
+                    self.web_controls(ui, &source, &mission);
+                }
                 // A replay can be paused, sped up and skipped ahead. Going back means opening
                 // the workspace again: the daemon decodes forward only.
                 if let (Some(path), true) = (self.replay_ctl.clone(), m.hello.as_ref().is_some_and(|h| h.source == "replay")) {
@@ -928,6 +979,11 @@ impl App {
             .as_ref()
             .and_then(|p| p.canonicalize().ok())
             .and_then(|p| p.parent().map(std::path::PathBuf::from));
+        // In a browser tab the limits go to the daemon in the tab and are kept with the workspace.
+        #[cfg(target_arch = "wasm32")]
+        let can_save = dir.is_some() || self.web.is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let can_save = dir.is_some();
         let mut open = true;
         let mut save = false;
         egui::Window::new(tr("Limits")).open(&mut open).default_size([560.0, 520.0]).show(ctx, |ui| {
@@ -956,10 +1012,10 @@ impl App {
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(dir.is_some(), egui::Button::new(tr("save limits"))).clicked() {
+                if ui.add_enabled(can_save, egui::Button::new(tr("save limits"))).clicked() {
                     save = true;
                 }
-                if dir.is_none() {
+                if !can_save {
                     ui.label(RichText::new("Open a workspace (downrange open <folder>) to save limits. This console was started without one.").color(dash::pal().warn));
                 }
             });
@@ -967,6 +1023,20 @@ impl App {
                 ui.label(RichText::new(self.limit_note.clone()).color(dash::pal().accent));
             }
         });
+        #[cfg(target_arch = "wasm32")]
+        if save && self.web.is_some() {
+            save = false;
+            self.limit_note = match limits_toml(channels, &self.limit_edit) {
+                Ok(text) => match self.save_web_limits(text) {
+                    Ok(()) => {
+                        self.limit_pending = Some(limit_specs(channels, &self.limit_edit));
+                        "In force from the next sample, and kept in this browser with the workspace.".into()
+                    }
+                    Err(e) => e,
+                },
+                Err(e) => e,
+            };
+        }
         if save {
             self.limit_note = match limits_toml(channels, &self.limit_edit) {
                 Ok(text) => {
@@ -2098,9 +2168,14 @@ impl Session {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // In a browser tab the recorded stream is played from here, a frame at a time.
+        // In a browser tab the daemon runs in the tab: lines from the serial port go in, then
+        // it is moved to now and what it sends is read, a frame at a time.
         #[cfg(target_arch = "wasm32")]
         for s in &self.sessions {
+            let lines = web::serial::lines();
+            if !lines.is_empty() {
+                s.link.local(|f| lines.into_iter().for_each(|l| f.line(l)));
+            }
             s.link.pump();
         }
         // Limits saved in the limits window: show them in this window's own bars and bands now.
@@ -2593,6 +2668,11 @@ impl eframe::App for App {
         self.clocks_window(&ctx);
         self.widget_window(&ctx, &channels, &units);
         self.limits_window(&ctx, &limit_channels);
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.input_window(&ctx);
+            self.keep_web_files();
+        }
         // Keep the "no telemetry for N s" clock and stale markers moving even if the stream stops.
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
@@ -2601,22 +2681,8 @@ impl eframe::App for App {
 #[cfg(target_arch = "wasm32")]
 fn main() {
     web::start(|cc| {
-        let opts = UiOptions {
-            layout: None,
-            page: Some("Flight".into()),
-            theme: None,
-            lang: None,
-            kiosk: false,
-            edit: false,
-            view: false,
-            remote_cameras: false,
-        };
-        let mut app = App::new(cc, Vec::new(), opts);
-        // On a phone the procedure panel would take the whole screen. It's one tap away.
-        if web::narrow() {
-            app.show_proc = false;
-        }
-        Box::new(app)
+        fonts::install(&cc.egui_ctx);
+        Box::new(web_home::Shell::new())
     });
 }
 

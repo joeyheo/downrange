@@ -26,6 +26,7 @@ pub mod report;
 pub mod require;
 pub mod rocket;
 pub mod server;
+pub mod tab;
 pub mod update;
 pub mod web;
 
@@ -36,7 +37,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+// The std types on a computer. In a browser tab, where std's clock panics, the browser's.
+use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use downrange_core::clock::{ClockTracker, ClockVerdict};
 use downrange_core::hist::Histogram;
@@ -536,6 +539,30 @@ fn make_engine(opts: &Options, analyzer: Option<Box<dyn Analyzer>>, stats: &Stat
     Ok((Engine::new(analyzer), state))
 }
 
+/// The telemetry socket, bound, and the receive buffer the kernel granted.
+#[cfg(not(target_arch = "wasm32"))]
+fn udp_socket(opts: &Options) -> io::Result<(UdpSocket, usize)> {
+    let sock = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
+    let addr: SocketAddr = opts
+        .udp
+        .parse()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("udp address '{}': {e}", opts.udp)))?;
+    // Best effort. A refusal here is not fatal; the granted size is reported.
+    let _ = sock.set_recv_buffer_size(opts.rcvbuf_bytes);
+    sock.bind(&addr.into())?;
+    let rcvbuf_granted = sock.recv_buffer_size().unwrap_or(0);
+    Ok((sock.into(), rcvbuf_granted))
+}
+
+/// A browser tab has no sockets. `tab::Tab` is fed frames directly instead.
+#[cfg(target_arch = "wasm32")]
+fn udp_socket(_opts: &Options) -> io::Result<(UdpSocket, usize)> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "a browser tab cannot listen on UDP; the in-tab engine is fed directly",
+    ))
+}
+
 impl Daemon {
     pub fn start_live(opts: Options) -> io::Result<Daemon> {
         Self::start_live_with(opts, Overrides::default())
@@ -553,16 +580,7 @@ impl Daemon {
         let (engine, ana_state) = make_engine(&opts, over.analyzer, &stats)?;
         let mut threads = Vec::new();
 
-        let sock = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
-        let addr: SocketAddr = opts
-            .udp
-            .parse()
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("udp address '{}': {e}", opts.udp)))?;
-        // Best effort. A refusal here is not fatal; the granted size is reported.
-        let _ = sock.set_recv_buffer_size(opts.rcvbuf_bytes);
-        sock.bind(&addr.into())?;
-        let rcvbuf_granted = sock.recv_buffer_size().unwrap_or(0);
-        let sock: UdpSocket = sock.into();
+        let (sock, rcvbuf_granted) = udp_socket(&opts)?;
         sock.set_read_timeout(Some(Duration::from_millis(50)))?;
         let udp_addr = sock.local_addr()?;
 
