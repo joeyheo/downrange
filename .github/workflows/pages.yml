@@ -1,6 +1,7 @@
 name: pages
-# Builds the website (website/, the docs, and the browser version at /try/) and publishes it to
-# GitHub Pages at https://joeyheo.github.io/downrange/.
+# Builds the website (website/, the docs, the console in the browser at /app/ and the CSV import
+# page at /try/) and publishes it to
+# GitHub Pages at https://downrange.site/ (Settings, Pages, Custom domain).
 #
 # Runs when something the site is made from changes on main, or by hand from the Actions tab.
 # Actions minutes are free for public repositories.
@@ -18,6 +19,9 @@ on:
       - "apps/downranged/web/**"
       - "crates/downrange-wasm/**"
       - "crates/downrange-setup/**"
+      - "crates/downrange-core/**"
+      - "apps/downrange-ui/**"
+      - "templates/**"
       - "scripts/build-site.sh"
       - "scripts/build-website.py"
       - ".github/workflows/pages.yml"
@@ -44,7 +48,11 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: The browser version, served at /try/
+      - name: wasm-bindgen, at the version in Cargo.lock
+        run: |
+          v=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')
+          wasm-bindgen --version 2>/dev/null | grep -q " $v$" || cargo install wasm-bindgen-cli --version "$v" --locked
+      - name: The browser versions, served at /app/ and /try/
         run: scripts/build-site.sh
       - uses: actions/setup-python@v5
         with:

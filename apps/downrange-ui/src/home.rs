@@ -594,6 +594,7 @@ impl eframe::App for HomeApp {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Downrange")

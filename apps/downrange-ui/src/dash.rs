@@ -402,7 +402,7 @@ pub struct OpsCtx {
     /// Vehicle time this run started, for the run clock.
     pub run_started: Option<i64>,
     /// When new telemetry last reached the screen, for the data-age clock.
-    pub last_data: Option<std::time::Instant>,
+    pub last_data: Option<web_time::Instant>,
 }
 
 fn mono(size: f32) -> FontId {
@@ -793,16 +793,26 @@ fn value(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
     let longest = s.state.as_ref().map_or(s.text.len(), |n| n.len()).max(3) as f32;
     // The caption line under the value has its own strip, so larger text never runs into it.
     let ts = STYLE.read().unwrap().text_scale.max(1.0);
-    let top = Rect::from_min_max(r.min, Pos2::new(r.max.x, (r.max.y - 15.0 * ts).max(r.min.y + 10.0)));
+    // A box too short for both lines shows only the big one.
+    let caption = r.height() >= 15.0 * ts + 18.0;
+    let top = if caption {
+        Rect::from_min_max(r.min, Pos2::new(r.max.x, r.max.y - 15.0 * ts))
+    } else {
+        r
+    };
     let big = (top.height() * 0.75).min(r.width() / (longest * 0.62)).clamp(10.0, 110.0) / ts;
     match &s.state {
         Some(name) => {
             painter.text(top.center(), Align2::CENTER_CENTER, name, prop(big * 0.9), s.color);
-            painter.text(r.center_bottom(), Align2::CENTER_BOTTOM, &s.text, mono(11.0), p.dim);
+            if caption {
+                painter.text(r.center_bottom(), Align2::CENTER_BOTTOM, &s.text, mono(11.0), p.dim);
+            }
         }
         None => {
             painter.text(top.center(), Align2::CENTER_CENTER, &s.text, mono(big), s.color);
-            painter.text(r.center_bottom(), Align2::CENTER_BOTTOM, &s.unit, prop(12.0), p.dim);
+            if caption {
+                painter.text(r.center_bottom(), Align2::CENTER_BOTTOM, &s.unit, prop(12.0), p.dim);
+            }
         }
     }
 }
@@ -2735,8 +2745,8 @@ pub fn is_stale(cx: &Ctx<'_>) -> bool {
 
 /// Seconds since 1970 from this computer's clock.
 pub fn unix_now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
 }
 

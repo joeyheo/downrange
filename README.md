@@ -2,7 +2,7 @@
 
 **Mission control for rockets, engine test stands, small satellites and drones. Open source (AGPL-3.0).**
 
-[Website](https://joeyheo.github.io/downrange/) | [Download](https://joeyheo.github.io/downrange/download/) | [Try it in your browser](https://joeyheo.github.io/downrange/try/) | [Docs](https://joeyheo.github.io/downrange/docs/) | [How it compares](https://joeyheo.github.io/downrange/compare/) | [Feedback](https://github.com/joeyheo/downrange/issues/new/choose)
+[Website](https://downrange.site/) | [Download](https://downrange.site/download/) | [Try it in your browser](https://downrange.site/app/) | [Docs](https://downrange.site/docs/) | [How it compares](https://downrange.site/compare/) | [Feedback](https://github.com/joeyheo/downrange/issues/new/choose)
 
 ![The engine test stand console after a firing: P&ID with live values, thrust and pressure plots, the sequence timeline and a procedure panel](docs/img/template-stand.png)
 
@@ -42,7 +42,7 @@ Maps show satellite imagery when the workspace has map tiles. Downrange never fe
 
 ## Try it
 
-**Download** the latest build from the [download page](https://joeyheo.github.io/downrange/download/) or [Releases](https://github.com/joeyheo/downrange/releases), unpack it, and open it:
+**Download** the latest build from the [download page](https://downrange.site/download/) or [Releases](https://github.com/joeyheo/downrange/releases), unpack it, and open it:
 
 | Computer | File | Open with |
 |---|---|---|
@@ -52,7 +52,7 @@ Maps show satellite imagery when the workspace has map tiles. Downrange never fe
 
 The builds aren't signed yet, so Windows and macOS warn the first time. The `README.txt` inside each download says what to click. Intel Macs: build from source for now.
 
-Or [try it in your browser](https://joeyheo.github.io/downrange/try/) with nothing to install: it runs the CSV import and the console on a sample hot-fire log.
+Or [try it in your browser](https://downrange.site/app/) with nothing to install: the real console, playing a recorded rocket flight. To import your own CSV in the browser, use [the import page](https://downrange.site/try/).
 
 The start screen shows the eight templates with a picture of each. Click one to see it large, then open it. Each opens with data flowing, so there's something live in a few seconds. Then try your own data: drop a CSV log on the start screen and Downrange proposes a mission file and dashboards from it ([docs/16-first-run.md](docs/16-first-run.md), [docs/18-workspaces.md](docs/18-workspaces.md)).
 
@@ -158,7 +158,7 @@ Every line is covered by an automated test on Linux unless it says otherwise.
 
 ## Documentation
 
-All of it is also on the website, easier to read: [joeyheo.github.io/downrange/docs](https://joeyheo.github.io/downrange/docs/).
+All of it is also on the website, easier to read: [downrange.site/docs](https://downrange.site/docs/).
 
 | | |
 |---|---|

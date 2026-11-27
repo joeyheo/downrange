@@ -5,11 +5,15 @@
 //! The link has no way to send anything to the daemon. If the UI hangs or
 //! crashes, the daemon notices a closed or stalled socket and carries on.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::io;
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
+use web_time::Instant;
 
 use downrange_core::analysis::{AnalysisUpdate, EventRec, PredictionRec, TransitionRec};
 use downrange_core::ipc::{self, Block, Health, Hello, Message};
@@ -145,6 +149,9 @@ pub struct Link {
     pub model: Arc<Mutex<Model>>,
     pub addr: String,
     stop: Arc<AtomicBool>,
+    /// In a browser tab there is no daemon to connect to: a recorded stream plays instead.
+    #[cfg(target_arch = "wasm32")]
+    replay: Mutex<Replay>,
 }
 
 impl Drop for Link {
@@ -153,6 +160,7 @@ impl Drop for Link {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Link {
     /// `capacity`: samples kept per channel on the UI side.
     /// `on_update` is called after every message, from the link thread.
@@ -178,6 +186,7 @@ impl Link {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn session(addr: &str, capacity: usize, model: &Mutex<Model>, stop: &AtomicBool, on_update: &impl Fn()) -> io::Result<()> {
     let sock = addr
         .to_socket_addrs()?
@@ -201,6 +210,76 @@ fn session(addr: &str, capacity: usize, model: &Mutex<Model>, stop: &AtomicBool,
         on_update();
     }
     Ok(())
+}
+
+/// A recorded daemon stream: for each message, milliseconds since the start (u32 LE), its
+/// length (u32 LE) and the message as the daemon sent it. `scripts/record-stream.py` writes it.
+#[cfg(target_arch = "wasm32")]
+pub struct Replay {
+    data: &'static [u8],
+    pos: usize,
+    start: Option<Instant>,
+    health_len: usize,
+    capacity: usize,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Link {
+    pub fn replay(name: String, data: &'static [u8], capacity: usize) -> Link {
+        Link {
+            model: Arc::new(Mutex::new(Model::default())),
+            addr: name,
+            stop: Arc::new(AtomicBool::new(false)),
+            replay: Mutex::new(Replay {
+                data,
+                pos: 0,
+                start: None,
+                health_len: 0,
+                capacity,
+            }),
+        }
+    }
+
+    /// Apply every recorded message that is due by now. Called once per frame. At the end the
+    /// recording starts again, the way a reconnect would: its first message resets the model.
+    pub fn pump(&self) {
+        let mut r = self.replay.lock().unwrap();
+        let start = *r.start.get_or_insert_with(Instant::now);
+        let due = start.elapsed().as_millis() as u64;
+        let mut m = self.model.lock().unwrap();
+        loop {
+            let at = r.pos;
+            let Some(head) = r.data.get(at..at + 8) else {
+                r.pos = 0;
+                r.start = Some(Instant::now());
+                r.health_len = 0;
+                break;
+            };
+            let t = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as u64;
+            let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+            if t > due {
+                break;
+            }
+            let Some(body) = r.data.get(at + 8..at + 8 + len) else {
+                m.conn = Conn::Lost("the recorded stream is cut short".into());
+                r.pos = r.data.len();
+                break;
+            };
+            match ipc::decode(body, r.health_len) {
+                Ok(mut msg) => {
+                    if let Message::Hello(h) = &mut msg {
+                        r.health_len = h.health_fields.len();
+                        // Recorded from a live run, played back here: say so, not LIVE.
+                        h.source = "replay".into();
+                    }
+                    m.apply(msg, r.capacity);
+                    m.last_message = Some(Instant::now());
+                }
+                Err(e) => m.conn = Conn::Lost(format!("recorded stream: {e}")),
+            }
+            r.pos = at + 8 + len;
+        }
+    }
 }
 
 #[cfg(test)]

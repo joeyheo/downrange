@@ -3,7 +3,24 @@
 Status: on `main`, not in a release. Built and driven in headless Chromium by a script. Not
 hosted anywhere yet: that takes one of the steps under "Putting it online", and they are yours.
 
-There are two browser versions. They share one page script and one layout format.
+## The console in your browser
+
+The website's [/app/](https://downrange.site/app/) is the desktop console itself, compiled to
+WebAssembly. Same pages, plots, sequence, clocks, procedure, limits and 3-D view. It plays the
+rocket template's flight from a recording of what the daemon sent the console (`site/rocket.drstream`),
+so the top bar says REPLAY. It loops after 150 s.
+
+What it doesn't do yet: open your own files, take live input, or show the start screen. On a
+phone the procedure panel starts closed. It draws with WebGPU where the browser has it and WebGL
+otherwise. About 3 MB to download.
+
+To build it: `scripts/build-site.sh` (it needs `wasm-bindgen` at the version in `Cargo.lock`; the
+script says how to get it). To record the flight again after the stream format changes:
+`cargo build --release && python3 scripts/record-stream.py`.
+
+## The CSV import page
+
+There are two more browser versions, for importing a CSV. They share one page script and one layout format.
 
 | | Hosted (static) | Local (`--web`) |
 |---|---|---|
@@ -83,8 +100,8 @@ page as read on 2026-11-24.
 1. Make the repository public (your decision; it is private today).
 2. Settings, Pages, Source: "GitHub Actions".
 3. Actions, "pages", "Run workflow".
-The address will be `https://joeyheo.github.io/downrange/`. The workflow only runs when started
-by hand.
+The address is `https://<owner>.github.io/<repo>/`, or your own domain once it's set under
+Settings, Pages, "Custom domain". Downrange's own site is at https://downrange.site/.
 
 Whichever you pick, the page works under any path. It uses relative addresses only.
 

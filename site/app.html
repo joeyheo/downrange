@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Downrange in your browser</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d11; overflow: hidden; }
+  canvas#downrange { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #9aa4b2; font: 15px system-ui, sans-serif; text-align: center; padding: 2rem; }
+</style>
+</head>
+<body>
+<canvas id="downrange" tabindex="0"></canvas>
+<div id="loading">Loading Downrange, about 3 MB. It plays a recorded rocket flight in this tab.</div>
+<script type="module">
+  import init from "./downrange.js";
+  const note = document.getElementById("loading");
+  init().then(() => { note.remove(); document.getElementById("downrange").focus(); })
+        .catch(e => { note.textContent = "Downrange couldn't start in this browser: " + e; });
+</script>
+</body>
+</html>

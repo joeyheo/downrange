@@ -33,9 +33,13 @@ use egui_plot::{HLine, Line, LineStyle, Plot, VLine};
 mod camera;
 mod dash;
 mod fonts;
+// The start screen is desktop only for now; the browser opens straight into a recorded run.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod home;
 mod icon;
 mod sysview;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 /// Predicted quantities are always this blue and always dashed.
 const PREDICTED: Color32 = Color32::from_rgb(100, 170, 255);
@@ -104,7 +108,7 @@ struct Session {
     hold_us: i64,
     /// Newest vehicle time seen, and when it last changed, for the data-age clock.
     last_now: i64,
-    last_data: Option<std::time::Instant>,
+    last_data: Option<web_time::Instant>,
     /// Vehicle time of the first telemetry of this connection.
     run_started: Option<i64>,
 }
@@ -192,9 +196,14 @@ fn read_font(path: &str) -> Result<Vec<u8>, String> {
 }
 
 impl Session {
+    #[cfg(not(target_arch = "wasm32"))]
     fn new(addr: String, ctx: egui::Context) -> Session {
+        Session::with_link(Link::spawn(addr, 1 << 18, move || ctx.request_repaint()))
+    }
+
+    fn with_link(link: Link) -> Session {
         Session {
-            link: Link::spawn(addr, 1 << 18, move || ctx.request_repaint()),
+            link,
             generation: 0,
             selected: Vec::new(),
             selected_est: Vec::new(),
@@ -278,6 +287,11 @@ impl App {
         let mut note = None;
         let mut layout = Layout::default();
         let mut from_file = false;
+        #[cfg(target_arch = "wasm32")]
+        if let Ok(l) = Layout::from_toml(web::LAYOUT) {
+            layout = l;
+            from_file = true;
+        }
         if let Some(path) = &opts.layout {
             match std::fs::read_to_string(path)
                 .map_err(|e| e.to_string())
@@ -306,7 +320,13 @@ impl App {
             layout.ui.banners = false;
             layout.ui.hints = false;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         let sessions = addrs.into_iter().map(|a| Session::new(a, cc.egui_ctx.clone())).collect();
+        #[cfg(target_arch = "wasm32")]
+        let sessions = {
+            let _ = addrs;
+            vec![Session::with_link(web::link())]
+        };
         App {
             sessions,
             active: 0,
@@ -2078,6 +2098,11 @@ impl Session {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // In a browser tab the recorded stream is played from here, a frame at a time.
+        #[cfg(target_arch = "wasm32")]
+        for s in &self.sessions {
+            s.link.pump();
+        }
         // Limits saved in the limits window: show them in this window's own bars and bands now.
         if let Some(specs) = self.limit_pending.take() {
             if let Some(session) = self.sessions.get(self.active) {
@@ -2183,7 +2208,7 @@ impl eframe::App for App {
         }
 
         // Move each vehicle's run along: T-0 and step starts from what the telemetry shows.
-        let wall = std::time::Instant::now();
+        let wall = web_time::Instant::now();
         for (i, s) in self.sessions.iter_mut().enumerate() {
             let Some(mm) = models.get(i) else { continue };
             let Some(h) = mm.hello.as_ref() else { continue };
@@ -2573,6 +2598,29 @@ impl eframe::App for App {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    web::start(|cc| {
+        let opts = UiOptions {
+            layout: None,
+            page: Some("Flight".into()),
+            theme: None,
+            lang: None,
+            kiosk: false,
+            edit: false,
+            view: false,
+            remote_cameras: false,
+        };
+        let mut app = App::new(cc, Vec::new(), opts);
+        // On a phone the procedure panel would take the whole screen. It's one tap away.
+        if web::narrow() {
+            app.show_proc = false;
+        }
+        Box::new(app)
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {

@@ -27,4 +27,14 @@ sed -e 's#<script src="/app.js"></script>#<script src="engine.js"></script>\n<sc
 grep -q 'engine.js' "$OUT/index.html"
 # Hosts that run Jekyll would skip nothing here, but say so anyway.
 touch "$OUT/.nojekyll"
+
+# The console itself, compiled for the browser, playing a recorded rocket flight. Served at /app/.
+# Needs wasm-bindgen at the version in Cargo.lock:
+#   cargo install wasm-bindgen-cli --version "$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')" --locked
+cargo build --profile web -p downrange-ui --target wasm32-unknown-unknown --locked "${EXTRA[@]}"
+want=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')
+have=$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')
+[ "$have" = "$want" ] || { echo "wasm-bindgen $want is needed (found: ${have:-none}); see the comment above"; exit 1; }
+wasm-bindgen --target web --no-typescript --out-dir "$OUT/app" --out-name downrange target/wasm32-unknown-unknown/web/downrange-ui.wasm
+cp site/app.html "$OUT/app/index.html"
 ls -la "$OUT"

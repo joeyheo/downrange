@@ -1,6 +1,6 @@
 # The website
 
-Source for https://joeyheo.github.io/downrange/. The `pages` workflow builds and publishes it when
+Source for https://downrange.site/. The `pages` workflow builds and publishes it when
 something it's made from changes on `main`.
 
 | Path | What it is |

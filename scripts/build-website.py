@@ -29,10 +29,11 @@ from mdit_py_plugins.anchors import anchors_plugin
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "site-out"
-# Where the code and the site live. A fork, or the site on its own domain, sets these.
+# Where the code and the site live. A fork sets these: DOWNRANGE_SITE to its own address, for
+# example https://<owner>.github.io/<repo>/.
 OWNER_REPO = os.environ.get("DOWNRANGE_REPO", "joeyheo/downrange")
 REPO = f"https://github.com/{OWNER_REPO}"
-SITE = os.environ.get("DOWNRANGE_SITE", f"https://{OWNER_REPO.split('/')[0]}.github.io/{OWNER_REPO.split('/')[1]}/")
+SITE = os.environ.get("DOWNRANGE_SITE", "https://downrange.site/")
 SITE_PATH = "/" + SITE.split("://", 1)[-1].split("/", 1)[-1].strip("/") + "/" if SITE.split("://", 1)[-1].count("/") > 1 else "/"
 
 # (group, slug, source, sidebar label). Order is the sidebar order.
@@ -235,7 +236,9 @@ def main():
     shutil.copytree(ROOT / "docs/img", OUT / "img")
     dist = ROOT / "site-dist"
     if (dist / "index.html").exists():
-        shutil.copytree(dist, OUT / "try")
+        shutil.copytree(dist, OUT / "try", ignore=shutil.ignore_patterns("app"))
+        if (dist / "app").is_dir():
+            shutil.copytree(dist / "app", OUT / "app")
     else:
         print("note: site-dist/ not built; /try/ gets a pointer instead. Run scripts/build-site.sh first.", file=sys.stderr)
         page("try/", "Try Downrange in your browser", "", '<div class="wrap page-head"><h1>Try it in your browser</h1><p>This build of the site was made without the browser version. Run <code>scripts/build-site.sh</code> before building the site.</p></div>')
