@@ -46,9 +46,10 @@ Maps show satellite imagery when the workspace has map tiles. Downrange never fe
 |---|---|---|
 | Windows 10/11, 64-bit | `downrange-v…-windows-x86_64.zip` | `Start Downrange.exe` |
 | Mac with Apple silicon (M1 and later) | `downrange-v…-macos-arm64.zip` | `Downrange.app` |
+| Mac with Intel, from the next release | `downrange-v…-macos-x86_64.zip` | `Downrange.app` |
 | Linux x86-64 (glibc 2.31+) | `downrange-v…-linux-x86_64.tar.gz` | `./start-downrange` |
 
-The builds aren't signed yet, so Windows and macOS warn the first time. The `README.txt` inside each download says what to click. Intel Macs: build from source for now.
+The builds aren't signed yet, so Windows and macOS warn the first time. The `README.txt` inside each download says what to click. The Intel Mac build is cross-compiled and hasn't been run on an Intel Mac yet. Until it's in a release, Intel Macs build from source.
 
 Or [try it in your browser](https://downrange.site/app/) with nothing to install: the same console, with the daemon's code running in the tab. Templates, your CSV logs and recordings, a serial port in Chrome or Edge, limits, layout editing and recording. What it can't do yet is in [the web version](docs/17-web-version.md).
 
@@ -144,7 +145,7 @@ Every line is covered by an automated test on Linux unless it says otherwise.
 
 ## What's missing
 
-- **Platforms.** Linux x86-64 and macOS on Apple silicon are validated; the Linux workstation only on a virtual display. The Windows build is cross-compiled and hasn't been run on Windows. Intel Macs need a build from source. `scripts/validate-platform.sh` produces the evidence for a new platform.
+- **Platforms.** Linux x86-64 and macOS on Apple silicon are validated; the Linux workstation only on a virtual display. The Windows build is cross-compiled and hasn't been run on Windows. The Intel Mac build is cross-compiled from the Apple silicon runner and hasn't been run on an Intel Mac. `scripts/validate-platform.sh` produces the evidence for a new platform.
 - **Inputs.** UDP built in. Serial ports and text lines (CSV, JSON, key=value) through `downrange-feed`, which hasn't been tried with real serial hardware. No CAN, MAVLink or CCSDS. Fixed-size packets only: no arrays, strings or variable length.
 - **Analysis.** One-dimensional. No landing prediction, no wind, no attitude. Not validated against an independent simulator or flight data. The monitor's thresholds are only valid near the sensor rates it was tuned at.
 - **Workstation.** Cameras are live view only: no RTSP or H.264 without ffmpeg in front, no video recording, no video in replay. Schematics are typed by hand, read-only, with a small symbol set. Downrange cannot command anything. Map imagery needs tiles downloaded once (`scripts/fetch-tiles.py`); without them the map is a 1:110m coastline. No terrain. 3-D is line drawing with no hidden-line removal or shading. The globe draws telemetry; it does not propagate orbits or read TLEs. No undo in edit mode. Editing by mouse has been checked by screenshot, not by an automated click test. Two languages, and the Korean has had one reader.

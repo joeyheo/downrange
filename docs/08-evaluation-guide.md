@@ -44,7 +44,7 @@ Five separate claims, because a build that compiles says nothing about whether t
 |---|---|---|---|---|---|
 | Linux x86-64 (cloud VM, and Ubuntu on a GitHub runner) | Yes | Yes: 136 tests | Yes: `validate-platform.sh` 11 of 11, air-gap test 16 of 16 | **No.** Run on a virtual display with software rendering and checked from screenshots. No person has used it on a real screen | **Supported for evaluation, headless parts validated** |
 | macOS 26, Apple silicon (M1 Pro by hand, M2 Pro virtual in CI) | Yes | Yes | Yes: `validate-platform.sh` 11 of 11 | **Yes**: six checks answered by a person, all pass | **Supported for evaluation** |
-| macOS, Intel | No | No | No | No | Untested |
+| macOS, Intel | Cross-compiled in the release workflow, from the next release | No | No | No | Untested. Started once under Rosetta in CI if the runner has it |
 | Windows Server 2025 x86-64 (GitHub runner) | Yes, in CI | Yes, in CI | Yes, in CI: `validate-platform.sh` 11 of 11 | No. The workstation starts and stays up for 12 s in CI. Nobody has looked at it | **Automated checks pass. Never used by a person** |
 | Linux aarch64, Raspberry Pi, embedded Linux | No | No | No | Not a target | Untested. Headless only when it is |
 

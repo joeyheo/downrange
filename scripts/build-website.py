@@ -184,6 +184,7 @@ def main():
     files = {
         "windows": f"downrange-{tag}-windows-x86_64.zip",
         "macos": f"downrange-{tag}-macos-arm64.zip",
+        "macos_intel": f"downrange-{tag}-macos-x86_64.zip",
         "linux": f"downrange-{tag}-linux-x86_64.tar.gz",
     }
 
@@ -208,6 +209,15 @@ def main():
         common[f"dl_{os_name}"] = dl + f
         common[f"file_{os_name}"] = f
         common[f"size_{os_name}"] = size(f)
+    # The Intel Mac build starts with the release after v0.3.0-alpha.1. When GitHub says the
+    # release has no such file, the page says so instead of linking to nothing. Offline, it
+    # links anyway.
+    intel = files["macos_intel"]
+    intel_out = bool(info["sizes"]) and intel not in info["sizes"]
+    common["intel_hidden"] = " hidden" if intel_out else ""
+    common["intel_missing_hidden"] = "" if intel_out else " hidden"
+    # The home page button only goes straight to a file that exists.
+    common["dl_macos_intel_ready"] = "" if intel_out else common["dl_macos_intel"]
 
     template = (ROOT / "website/templates/page.html").read_text()
     if OUT.exists():

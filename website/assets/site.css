@@ -88,6 +88,9 @@ code, pre, kbd { font-family: var(--code); font-size: 0.9em; }
 .get .go:hover { background: #ff9050; }
 .get .go small { font-weight: 400; opacity: 0.75; margin-left: 0.4rem; }
 .get .alt { color: var(--sky-dim); font-size: 0.95rem; }
+.get .which { flex-basis: 100%; order: 3; margin-top: -0.6rem; color: var(--sky-dim); font-size: 0.9rem; }
+.get .which:empty { display: none; }
+.get .which a { color: var(--sky-ink); }
 .get .alt a { color: var(--sky-ink); margin-right: 1rem; }
 
 /* The mission card: what the rocket in the scene is doing, read like a console. */
@@ -180,9 +183,12 @@ code, pre, kbd { font-family: var(--code); font-size: 0.9em; }
 /* Page heads for the inner pages. */
 .page-head { padding-top: 3.5rem; padding-bottom: 2.5rem; }
 .page-head p { color: var(--ink-2); margin-top: 1rem; max-width: 42rem; font-size: 1.1rem; }
-.platforms { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.2rem; }
-.platform { background: #fff; border: 1px solid var(--rule); padding: 1.5rem; border-radius: 10px; }
+.platforms { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1.2rem; }
+.platform { background: #fff; border: 1px solid var(--rule); padding: 1.5rem; border-radius: 10px; display: flex; flex-direction: column; align-items: flex-start; }
+.platform > .button { margin-top: auto; }
+.platform [hidden] { display: none; }
 .platform h3 { margin-bottom: 0.4rem; }
+.platform.mine { border-color: var(--plume); box-shadow: 0 0 0 1px var(--plume); }
 .platform .file { font-family: var(--code); font-size: 0.85rem; color: var(--ink-2); word-break: break-all; margin: 0.5rem 0 1rem; }
 .notyet, .other, .licences, .figures, .strip, .live { margin-top: 1rem; }
 

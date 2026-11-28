@@ -121,12 +121,25 @@ jobs:
           pip install cargo-zigbuild
           sudo apt-get update && sudo apt-get install -y mingw-w64
           rustup component add rust-src
+      # Both Mac builds come from the Apple silicon runner. The Intel one is cross-compiled; if
+      # the runner has Rosetta it is also started once, and the log says whether it was.
+      - name: Mac targets
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin
       - name: Package and upload
         shell: bash
         run: |
           case "${{ runner.os }}" in
             Linux) scripts/package.sh linux && scripts/package.sh windows ;;
-            macOS) scripts/package.sh macos ;;
+            macOS)
+              scripts/package.sh macos && scripts/package.sh macos-intel
+              intel=target/x86_64-apple-darwin/release/downranged
+              if arch -x86_64 /usr/bin/true 2>/dev/null; then
+                arch -x86_64 "$intel" --version
+              else
+                echo "No Rosetta on this runner: the Intel build was compiled but not started."
+              fi
+              ;;
           esac
           mkdir -p dist && cp validation-*.txt dist/
           shopt -s nullglob

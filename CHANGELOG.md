@@ -12,6 +12,8 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - Plots: the unit sits over the value axis instead of down its side, there are no axis titles (the ticks read T-15, T+0), the value axis is as narrow as its numbers, there are more value labels, and only labelled grid lines are drawn.
 
 ### Added
+- A build for Intel Macs, `downrange-v…-macos-x86_64.zip`, cross-compiled on the Apple silicon runner. Not yet run on an Intel Mac. `downrange update` finds it.
+- The website's download button goes straight to the file for the visitor's computer: Windows, Linux, or a Mac, where Chrome and Edge also tell Apple silicon from Intel. Phones and tablets get the browser version instead. The download page marks the visitor's computer.
 - Operate and analyze modes. Operating (the default), plots don't zoom, pan or scroll, 3-D views don't turn, and pages fit the window without scrolling. Analyzing gives back the shared time cursor, turning views and the time range.
 - Plots say what they show: "time from T-0" on the time axis, the unit on the value axis, round tick steps, limit lines with their values, a dot and the newest value at the end of the trace, and the sequence's steps as dotted lines. The time axis is fixed relative to T-0 (`x_range`) or fills from the left and then moves on. The value scale is `min`/`max`, or grows to fit the run and never shrinks back within it. `log = true` for a logarithmic scale.
 - Hold (Space, or the button in the tab row) freezes every page at that instant: plots, values, the sequence, the mission clocks and the procedure's values. Telemetry is still received and recorded, and the limit band stays live.

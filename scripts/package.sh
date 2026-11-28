@@ -3,7 +3,10 @@
 #
 #   scripts/package.sh linux     # on Linux. Needs cargo-zigbuild and zig, so it runs on glibc 2.31+
 #   scripts/package.sh windows   # on Linux. Needs the mingw-w64 cross compiler
-#   scripts/package.sh macos     # on a Mac. Makes Downrange.app in a zip, and the plain archive
+#   scripts/package.sh macos        # on a Mac. Makes Downrange.app in a zip, and the plain archive,
+#                                   # for Apple silicon
+#   scripts/package.sh macos-intel  # the same for Intel Macs, cross-compiled on either kind of Mac.
+#                                   # Needs `rustup target add x86_64-apple-darwin`
 #
 # Output goes to dist/. Each archive is downrange-v<version>-<platform>.<tar.gz|zip>, with the
 # programs in a bin/ folder, which is the layout `downrange update` expects. A SHA256SUMS file
@@ -14,7 +17,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-what=${1:?usage: scripts/package.sh linux|windows|macos}
+what=${1:?usage: scripts/package.sh linux|windows|macos|macos-intel}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 tag="v$version"
 programs=(downrange downrange-app downranged downrange-ui downrange-gen downrange-feed downrange-update)
@@ -120,10 +123,16 @@ windows)
     "The first time, Windows may say it protected your PC, because the program isn't signed yet. Click \"More info\", then \"Run anyway\". Windows Firewall may ask about network access: Downrange only listens on this computer (127.0.0.1), so you can choose Cancel."
   (cd dist && rm -f "$name.zip" && zip -qr "$name.zip" "$name" && sha "$name.zip" > "SHA256SUMS-$platform.txt")
   ;;
-macos)
-  platform=macos-arm64
-  cargo build --release --locked "${crates[@]}"
-  bin=target/release
+macos | macos-intel)
+  if [ "$what" = macos-intel ]; then
+    platform=macos-x86_64
+    cargo build --release --locked --target x86_64-apple-darwin "${crates[@]}"
+    bin=target/x86_64-apple-darwin/release
+  else
+    platform=macos-arm64
+    cargo build --release --locked "${crates[@]}"
+    bin=target/release
+  fi
   name=downrange-$tag-$platform
   rm -rf "dist/$name" && mkdir -p "dist/$name/bin"
   for p in "${programs[@]}"; do cp "$bin/$p" "dist/$name/bin/"; done

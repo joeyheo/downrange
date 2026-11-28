@@ -1,5 +1,5 @@
 <!-- title: Download Downrange -->
-<!-- description: Download Downrange for Windows, macOS on Apple silicon, or Linux. Free and open source. -->
+<!-- description: Download Downrange for Windows, macOS (Apple silicon or Intel), or Linux. Free and open source. -->
 <!-- current: download -->
 <div class="wrap page-head">
   <h1>Download Downrange</h1>
@@ -13,10 +13,16 @@
       <div><p class="file">{{file_windows}}{{size_windows}}</p><p class="need" data-mine hidden>This looks like your computer.</p><p class="need">Open <b>Start Downrange.exe</b> in the unpacked folder. Not yet run on real Windows: tell us how it goes.</p></div>
       <a class="button" href="{{dl_windows}}">Download</a>
     </div>
-    <div class="platform" data-os="macos">
-      <div><h3>macOS</h3><p class="need">Apple silicon (M1 and later), macOS 12 or later</p></div>
-      <div><p class="file">{{file_macos}}{{size_macos}}</p><p class="need" data-mine hidden>This looks like your computer.</p><p class="need">Drag <b>Downrange.app</b> to Applications. Intel Macs: build from source for now.</p></div>
+    <div class="platform" data-os="mac-arm">
+      <div><h3>Mac with Apple silicon</h3><p class="need">M1 and later, macOS 12 or later</p></div>
+      <div><p class="file">{{file_macos}}{{size_macos}}</p><p class="need" data-mine hidden>This looks like your computer.</p><p class="need">Drag <b>Downrange.app</b> to Applications.</p></div>
       <a class="button" href="{{dl_macos}}">Download</a>
+    </div>
+    <div class="platform" data-os="mac-intel">
+      <div><h3>Mac with Intel</h3><p class="need">macOS 12 or later</p></div>
+      <div{{intel_hidden}}><p class="file">{{file_macos_intel}}{{size_macos_intel}}</p><p class="need" data-mine hidden>This looks like your computer.</p><p class="need">Drag <b>Downrange.app</b> to Applications. Built on an Apple silicon Mac and not yet run on an Intel one: tell us how it goes.</p></div>
+      <div{{intel_missing_hidden}}><p class="need" data-mine hidden>This looks like your computer.</p><p class="need">Coming in the next release. Until then, <a href="https://github.com/joeyheo/downrange#from-source">build it from source</a> or <a href="{{root}}app/">use it in your browser</a>.</p></div>
+      <a class="button" href="{{dl_macos_intel}}"{{intel_hidden}}>Download</a>
     </div>
     <div class="platform" data-os="linux">
       <div><h3>Linux</h3><p class="need">x86-64, glibc 2.31 or newer: Ubuntu 20.04, Debian 11, Fedora 32 and later</p></div>
@@ -24,7 +30,7 @@
       <a class="button" href="{{dl_linux}}">Download</a>
     </div>
   </div>
-  <p style="margin-top:1rem;color:var(--ink-2)">Or <a href="{{root}}app/">try it in your browser</a> first, with nothing to download.</p>
+  <p style="margin-top:1rem;color:var(--ink-2)">Not sure which Mac you have? Apple menu, About This Mac: "Chip" means Apple silicon, "Processor" means Intel. Or <a href="{{root}}app/">try it in your browser</a> first, with nothing to download.</p>
 </div>
 
 <section class="block" style="margin-top:3rem">

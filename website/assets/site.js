@@ -276,14 +276,79 @@
   tick();
   setInterval(tick, 200);
 
-  // The download button: straight to the file for this computer, when that is clear.
+  // The visitor's computer, as far as the browser says: "win", "linux", "mac-arm", "mac-intel",
+  // "mac" (a Mac, chip not known), "mobile" (a phone or tablet, which gets the browser version)
+  // or null. Safari and Firefox don't say which chip a Mac has; Chrome and Edge do, through
+  // userAgentData, which answers later, so `then` may run twice.
+  function detect(then) {
+    var ua = navigator.userAgent, touchMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+    if (/iPhone|iPad|iPod|Android/.test(ua) || touchMac) return then("mobile");
+    if (/CrOS/.test(ua)) return then("mobile");
+    if (/Win/.test(ua)) return then("win");
+    if (/Linux/.test(ua)) return then("linux");
+    if (!/Mac/.test(ua)) return then(null);
+    then("mac");
+    var uad = navigator.userAgentData;
+    if (uad && uad.getHighEntropyValues) {
+      uad.getHighEntropyValues(["architecture"]).then(function (v) {
+        if (v.architecture === "arm") then("mac-arm");
+        else if (v.architecture === "x86") then("mac-intel");
+      }, function () {});
+    }
+  }
+
+  // The home page button: straight to the file for this computer, when that is clear. A Mac
+  // whose chip the browser won't say gets the Apple silicon build, which is what Apple has
+  // sold since 2020, and a line under the button for Intel.
   var get = el("get-main");
   if (get) {
-    var ua = navigator.userAgent, os = /Mac/.test(ua) ? ["mac", "macOS"] : /Win/.test(ua) ? ["win", "Windows"] : /Linux/.test(ua) && !/Android/.test(ua) ? ["linux", "Linux"] : null;
-    if (os && get.dataset[os[0]]) {
-      get.href = get.dataset[os[0]];
-      get.firstChild.textContent = "Download for " + os[1];
-    }
+    var d = get.dataset, label = get.firstChild, page = get.getAttribute("href");
+    var note = document.createElement("span");
+    note.className = "which";
+    get.parentNode.insertBefore(note, get.nextSibling);
+    detect(function (os) {
+      // It can be called twice (see detect), so start from the page's own button each time.
+      note.textContent = "";
+      get.href = page;
+      label.textContent = "Download";
+      var to = null, name = null;
+      if (os === "win") { to = d.win; name = "Windows"; }
+      else if (os === "linux") { to = d.linux; name = "Linux"; }
+      else if (os === "mac-arm") { to = d.mac; name = "Mac"; }
+      else if (os === "mac-intel") {
+        to = d.macIntel; name = "Intel Mac";
+        if (!to) note.textContent = "The Intel Mac build comes with the next release.";
+      }
+      else if (os === "mac") {
+        to = d.mac; name = "Mac";
+        note.innerHTML = 'For Macs with Apple silicon. <a href="' + page + '">Intel Mac?</a>';
+      } else if (os === "mobile") {
+        get.href = d.web;
+        label.textContent = "Open it in your browser";
+        note.textContent = "The download is for Windows, macOS and Linux.";
+        // The version and the "Try it in your browser" link say nothing more here.
+        var small = get.querySelector("small"), again = document.querySelector('.get .alt a[href$="app/"]');
+        if (small) small.hidden = true;
+        if (again) again.hidden = true;
+        return;
+      }
+      if (to) {
+        get.href = to;
+        label.textContent = "Download for " + name;
+      }
+    });
+  }
+
+  // The download page: mark the visitor's computer.
+  if (document.querySelector(".platform[data-os]")) {
+    detect(function (os) {
+      var mark = { win: ["windows"], linux: ["linux"], "mac-arm": ["mac-arm"], "mac-intel": ["mac-intel"], mac: [] }[os] || [];
+      document.querySelectorAll(".platform[data-os]").forEach(function (p) {
+        var mine = mark.indexOf(p.dataset.os) >= 0;
+        p.classList.toggle("mine", mine);
+        p.querySelectorAll("[data-mine]").forEach(function (m) { m.hidden = !mine; });
+      });
+    });
   }
 
   // ---------------------------------------------------------------------------------------
