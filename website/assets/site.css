@@ -61,6 +61,12 @@ code, pre, kbd { font-family: var(--code); font-size: 0.9em; }
 .top nav { margin-left: auto; display: flex; gap: 1.6rem; align-items: center; }
 .top nav a { color: var(--sky-ink); text-decoration: none; font-size: 1rem; }
 .top nav a:hover, .top nav a[aria-current] { text-decoration: underline; text-underline-offset: 0.3em; }
+/* GitHub, with the star count. */
+.top nav a.gh { display: inline-flex; align-items: center; gap: 0.45rem; }
+.top nav a.gh .stars { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.55rem; border-radius: 999px; background: rgba(251, 250, 255, 0.1); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.top nav a.gh .stars[hidden] { display: none; }
+.top nav a.gh .stars svg { color: #f2c94c; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .top nav a.cta { border: 1px solid var(--plume); color: var(--plume); padding: 0.55rem 1.1rem; font-weight: 500; border-radius: 999px; }
 .top nav a.cta:hover { text-decoration: none; background: var(--plume); color: var(--sky-deep); }
 .menu { display: none; margin-left: auto; background: none; border: 1px solid var(--sky-dim); color: var(--sky-ink); font: inherit; padding: 0.35rem 0.8rem; }

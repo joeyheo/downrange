@@ -84,6 +84,29 @@ def release_info(tag):
         return {"date": "", "sizes": {}}
 
 
+def repo_stars():
+    """The repository's star count, if GitHub answers. None offline; the button then has no number."""
+    try:
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{OWNER_REPO}",
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "downrange-website"},
+        )
+        if os.environ.get("GH_TOKEN"):
+            req.add_header("Authorization", "Bearer " + os.environ["GH_TOKEN"])
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return int(json.load(r)["stargazers_count"])
+    except Exception as e:
+        print(f"note: no star count ({e.__class__.__name__}); the GitHub button shows none", file=sys.stderr)
+        return None
+
+
+def short_count(n):
+    """1234 as 1.2k, the way GitHub shows it. site.js does the same in the browser."""
+    if n < 1000:
+        return str(n)
+    return f"{n / 1000:.1f}".rstrip("0").rstrip(".") + "k"
+
+
 def fill(text, values):
     def sub(m):
         key = m.group(1)
@@ -176,7 +199,11 @@ def main():
         "release_url": f"{REPO}/releases/tag/{tag}",
         "released": f", released {info['date']}" if info["date"] else "",
         "site": SITE,
+        "owner_repo": OWNER_REPO,
     }
+    stars = repo_stars()
+    common["stars"] = short_count(stars) if stars is not None else ""
+    common["stars_hidden"] = "" if stars is not None else " hidden"
     for os_name, f in files.items():
         common[f"dl_{os_name}"] = dl + f
         common[f"file_{os_name}"] = f

@@ -323,7 +323,33 @@
     });
   });
 
-  // The menu on narrow screens.
+  // The star count on the GitHub button. The page is built with the count at the time; this
+  // brings it up to date. One request to GitHub's public API per visitor an hour, no cookies.
+  // If GitHub doesn't answer (offline, or its limit of 60 an hour per address), the built
+  // number stays.
+  var stars = document.querySelector(".gh .stars");
+  if (stars && window.fetch) {
+    var key = "downrange-stars", short = function (n) {
+      return n < 1000 ? String(n) : (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+    };
+    var show = function (n) { stars.querySelector(".n").textContent = short(n); stars.hidden = false; };
+    var kept = null;
+    try { kept = JSON.parse(localStorage.getItem(key) || "null"); } catch (e) {}
+    if (kept && Date.now() - kept.t < 3600e3) {
+      show(kept.n);
+    } else {
+      fetch("https://api.github.com/repos/" + stars.dataset.repo, { headers: { Accept: "application/vnd.github+json" } })
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+        .then(function (d) {
+          if (typeof d.stargazers_count !== "number") return;
+          show(d.stargazers_count);
+          try { localStorage.setItem(key, JSON.stringify({ n: d.stargazers_count, t: Date.now() })); } catch (e) {}
+        })
+        .catch(function () {});
+    }
+  }
+
+  // The menu on narrow screens.  // The menu on narrow screens.
   var menu = document.querySelector(".menu");
   if (menu) {
     menu.addEventListener("click", function () {
