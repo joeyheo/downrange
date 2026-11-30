@@ -77,6 +77,11 @@ fn mission_for(mix: Mix, retention_s: Option<f64>, budget_mb: usize) -> (Mission
         for _ in 0..*count {
             id += 1;
             packets.push(PacketDef {
+                apid: None,
+                can_id: None,
+                can_extended: false,
+                timecode: None,
+                select: Vec::new(),
                 id,
                 name: format!("p{id}"),
                 rate_hz: Some(*hz as f64),
@@ -91,11 +96,13 @@ fn mission_for(mix: Mix, retention_s: Option<f64>, budget_mb: usize) -> (Mission
                         time: None,
                         endian: None,
                         bits: None,
+                        signed: false,
                         at: None,
                         poly: None,
                         table: None,
                         states: None,
                         limit: None,
+                        sensor: None,
                     })
                     .collect(),
             });

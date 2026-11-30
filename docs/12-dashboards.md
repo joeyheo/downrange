@@ -108,7 +108,7 @@ Widgets fill the grid left to right, top to bottom, each in the first free space
 | `plot` | Line plot against time from T-0 (or vehicle time). Axes are labelled with what they measure and the channel's unit. The scale is fixed: `min`/`max`, or else it grows to fit the run and never shrinks back. One channel: its limit lines are drawn with their values. The sequence's steps are dotted lines. `values = true` lists the channels and their newest values beside the plot. | `channels`, `x_range`, `window_s`, `min`, `max`, `log`, `values` |
 | `alarms` | Channels outside limits now, then the log of changes. | |
 | `attitude` | A 3-D body turned by a quaternion, with roll, pitch and yaw. Drag to orbit, scroll to zoom. | `quat = [w, x, y, z]`, `model = "rocket"`, `"satellite"`, `"axes"`, or a path to your own `.stl` or `.obj` file |
-| `map` | Ground track. With `tiles`, over satellite imagery kept in the workspace, at a fixed scale around `centre`, with range rings, a scale bar and the distance and bearing from the site. Without, on a world map with coastlines. | `lat`, `lon`, `tiles`, `centre`, `radius_m`, `window_s` |
+| `map` | Ground track. With `tiles`, over satellite imagery kept in the workspace, at a fixed scale around `centre`, with range rings and a scale bar. Without, on a world map with coastlines. Both show the last fix, its distance and bearing from `station` (the ground station or pad; without it from `centre`, then from the first fix), the altitude when `alt` is set, and how old the fix is, in the warning colour from 30 s. | `lat`, `lon`, `alt`, `station`, `tiles`, `centre`, `radius_m`, `window_s` |
 | `horizon` | An attitude indicator: sky over ground, pitch ladder, bank scale, heading tape. | `quat`, or `angles = [roll, pitch, heading]` |
 | `sky` | A sky plot from a ground station: north up, zenith in the middle, the pass drawn so far. | `angles = [azimuth, elevation]` |
 | `clock` | Clocks from the console's list, or the ones named. | `clocks = ["dwell", "next"]` |
@@ -293,7 +293,31 @@ Rules it follows:
 - Only this computer is contacted unless you start with `downrange-ui --allow-remote-cameras`. A layout file is something people pass around. Opening one must not make your computer connect to an address its author chose.
 - Frames over 16 MB or 8192 pixels a side are refused. Wide frames are scaled to 1920 before drawing.
 
-What it does not do: no RTSP, H.264 or HTTPS by itself, no audio, no recording of video, no timestamp tying a frame to vehicle time, no playback during replay. Video beside a replayed flight is the part that matters most after a test, and it is not built.
+### Recording a camera with the data
+
+The widget only shows frames. To keep them, the daemon reads the camera too and records it in the same file as the telemetry:
+
+```
+downranged run --mission m.toml --record run.mcap \
+  --camera pad=http://127.0.0.1:8080/stream --camera-out video
+downranged replay run.mcap --camera-out video
+```
+
+with the widget's `source = "video/pad.jpg"`. Then:
+
+- Each frame is recorded on the channel `camera/pad`, as the camera sent it, stamped with this computer's clocks the way telemetry frames are. Both come off one clock, so they stay in step.
+- `--camera-out video` keeps `video/pad.jpg` as the newest frame. Live, the widget shows the camera through it, so the camera has one reader, not two. On replay, each frame is written when the replay reaches its time, so the picture follows the plots, pauses with them and jumps with a skip.
+- `--camera` can be given more than once. `--camera-fps` (default 10) caps frames a second per camera. The camera's extra frames are dropped, not queued.
+- A frame that doesn't look like a whole JPEG or PNG is dropped and logged. If writing falls behind, frames are dropped and counted in `cam_dropped`, and telemetry recording carries on.
+- `downranged export` writes each frame to `camera/pad/` with a `frames.csv` of its `t_rx_s`, the same column the packet CSVs have.
+
+Tested with a simulated MJPEG camera on loopback: frames are recorded at the capped rate, in order, between telemetry frames, and the replay writes the frame due at each point. Not tested with a real camera yet.
+
+Sizes: a 640 x 480 JPEG is tens of kilobytes. At 80 KB a frame, 10 a second is about 3 GB an hour. Replay reads the whole recording into memory, so long runs with video need the memory, or a lower `--camera-fps`, or a smaller picture (ffmpeg's `-vf scale=640:-1`).
+
+A replay that's paused shows FROZEN on the picture after 2 s, as a live camera that stops would. The picture is still the one for the paused moment.
+
+What it does not do: no RTSP, H.264 or HTTPS by itself (bridge with ffmpeg as above), no audio, no video file out. Frames are matched to telemetry by the time they arrived, not by vehicle time, so a camera's own delay, which can be a few hundred milliseconds for an IP camera, is in the recording as it was live.
 
 ## Your own 3-D model
 

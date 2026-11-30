@@ -4,6 +4,8 @@
 //! deterministic, which is what makes replay reproducible and tests cheap.
 
 pub mod analysis;
+pub mod asrun;
+pub mod calib;
 pub mod clock;
 pub mod crc;
 pub mod decimate;
@@ -11,6 +13,7 @@ pub mod expr;
 pub mod hist;
 pub mod ipc;
 pub mod limits;
+pub mod nmea;
 pub mod schema;
 pub mod store;
 pub mod system;

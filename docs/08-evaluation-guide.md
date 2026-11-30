@@ -107,6 +107,10 @@ target/release/downranged replay flight.mcap              # serve it again as if
 t_vehicle_s,t_rx_s,imu.ax [m/s^2],imu.ay [m/s^2],imu.az [m/s^2],imu.gx [rad/s],imu.gy [rad/s],imu.gz [rad/s]
 ```
 
+`out/channels.json` says what each column is: its unit, its state names, and whether it's measured or derived.
+
+**In pandas.** `examples/python/downrange_recording.py` is one file, standard library and pandas. `load("flight.mcap")` runs the export above and gives one DataFrame per packet, indexed by vehicle time, with units in `rec.units` and state names from `rec.state_names("tm.state")`. `rec.to_parquet("out/")` writes Parquet when pyarrow is installed. The pandas side is tested on a real EuRoC log; the Parquet call hasn't been run yet, because pyarrow couldn't be installed where it was built.
+
 The recording itself is MCAP and opens in any MCAP tool. Each message is one raw datagram.
 
 **As a library (Rust).**

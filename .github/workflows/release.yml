@@ -1,5 +1,6 @@
-# Builds unsigned archives for the three desktop platforms and attaches them to a GitHub
-# pre-release, with SHA-256 sums.
+# Builds archives for the desktop platforms and attaches them to a GitHub pre-release, with
+# SHA-256 sums. They're unsigned unless the signing secrets below are set; docs/09-versioning.md
+# lists them. With none set, nothing about the build changes.
 #
 # A release happens when the version in Cargo.toml changes on main. The workflow creates the
 # tag v<version> at that commit and the pre-release with it. Nobody has to push a tag by hand.
@@ -96,6 +97,9 @@ jobs:
       # What ships carries no debug information, symbol names or source paths.
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CARGO_PROFILE_RELEASE_STRIP: "symbols"
+      # Whether each signing secret is set. A step can't test its own env in its `if`.
+      HAVE_MAC_CERT: ${{ secrets.APPLE_CERT_P12_BASE64 != '' }}
+      HAVE_WIN_PFX: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -126,11 +130,52 @@ jobs:
       - name: Mac targets
         if: runner.os == 'macOS'
         run: rustup target add x86_64-apple-darwin
-      - name: Package and upload
+      # Signing. Each step runs only when its secret is set, and puts what package.sh needs in
+      # the environment. The certificates go in a keychain or file that the runner throws away.
+      - name: Mac signing certificate
+        if: runner.os == 'macOS' && env.HAVE_MAC_CERT == 'true'
+        env:
+          MAC_CERT: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          MAC_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         shell: bash
         run: |
+          kc="$RUNNER_TEMP/signing.keychain-db"; pw=$(openssl rand -hex 16)
+          echo "$MAC_CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          echo "DOWNRANGE_MAC_IDENTITY=$MAC_IDENTITY" >> "$GITHUB_ENV"
+      - name: Windows signing certificate
+        if: runner.os == 'Linux' && env.HAVE_WIN_PFX == 'true'
+        env:
+          WIN_PFX: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+        shell: bash
+        run: |
+          sudo apt-get install -y osslsigncode
+          echo "$WIN_PFX" | base64 --decode > "$RUNNER_TEMP/win.pfx"
+          echo "DOWNRANGE_WIN_PFX=$RUNNER_TEMP/win.pfx" >> "$GITHUB_ENV"
+      - name: Package and upload
+        shell: bash
+        env:
+          # Empty unless set as repository secrets; package.sh skips notarization without them.
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          DOWNRANGE_WIN_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
           case "${{ runner.os }}" in
-            Linux) scripts/package.sh linux && scripts/package.sh windows ;;
+            Linux)
+              scripts/package.sh linux && scripts/package.sh windows
+              # The bill of materials: every crate the programs are built from, with licences
+              # and Cargo.lock checksums. Fails the release if a crate has no licence metadata.
+              python3 scripts/sbom.py --check
+              python3 scripts/sbom.py > "dist/downrange-$TAG-sbom.cdx.json"
+              ;;
             macOS)
               scripts/package.sh macos && scripts/package.sh macos-intel
               intel=target/x86_64-apple-darwin/release/downranged
@@ -143,6 +188,6 @@ jobs:
           esac
           mkdir -p dist && cp validation-*.txt dist/
           shopt -s nullglob
-          files=(dist/downrange-"$TAG"-*.tar.gz dist/downrange-"$TAG"-*.zip dist/SHA256SUMS-*.txt dist/validation-*.txt)
+          files=(dist/downrange-"$TAG"-*.tar.gz dist/downrange-"$TAG"-*.zip dist/downrange-"$TAG"-sbom.cdx.json dist/SHA256SUMS-*.txt dist/validation-*.txt)
           ls -l "${files[@]}"
           gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"

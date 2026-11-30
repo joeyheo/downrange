@@ -51,7 +51,7 @@ Maps show satellite imagery when the workspace has map tiles. Downrange never fe
 
 The builds aren't signed yet, so Windows and macOS warn the first time. The `README.txt` inside each download says what to click. The Intel Mac build is cross-compiled and hasn't been run on an Intel Mac yet. Until it's in a release, Intel Macs build from source.
 
-Or [try it in your browser](https://downrange.site/app/) with nothing to install: the same console, with the daemon's code running in the tab. Templates, your CSV logs and recordings, a serial port in Chrome or Edge, limits, layout editing and recording. What it can't do yet is in [the web version](docs/17-web-version.md).
+Or [try it in your browser](https://downrange.site/app/) with nothing to install: the same console, with the daemon's code running in the tab. Templates, your CSV logs and recordings, a serial port or ground device in Chrome or Edge, limits, layout editing, the procedure's as-run record and recording. What it can't do yet is in [the web version](docs/17-web-version.md).
 
 The start screen shows the eight templates with a picture of each. Click one to see it large, then open it. Each opens with data flowing, so there's something live in a few seconds. Then try your own data: drop a CSV log on the start screen and Downrange proposes a mission file and dashboards from it ([docs/16-first-run.md](docs/16-first-run.md), [docs/18-workspaces.md](docs/18-workspaces.md)).
 
@@ -140,16 +140,22 @@ Every line is covered by an automated test on Linux unless it says otherwise.
 
 **Integration**
 - A one-way TCP stream any language can read. `examples/python/stream_client.py` does it with the standard library.
+- Recordings in pandas: `examples/python/downrange_recording.py` gives one DataFrame per packet, with units and state names.
+- Modbus TCP input for DAQs and PLCs, such as a LabJack T7, read only. See [workspaces](docs/18-workspaces.md).
+- CCSDS space packets with a mission made from an XTCE file, PUS services on one APID and CUC or CDS time codes included, and CAN with a mission made from a DBC file, multiplexed messages included, and frames from candump. See [the mission file](docs/11-mission-file.md).
+- UTC from a GPS receiver's NMEA, with this computer's offset from it shown and recorded. See [operations time](docs/20-operations-time.md).
+- A camera recorded in the same file as the telemetry and shown in step with the replay. See [dashboards](docs/12-dashboards.md).
+- Calibration records per sensor, and an as-run record of the procedure, in the report.
 - CSV and JSON export. Use `downranged` as a Rust library, or plug in your own estimator through one trait.
 - `downranged report flight.mcap --out report.html`: one self-contained HTML file with the link counters, limits, alarm log, analysis results and plots. No scripts, nothing fetched. Takes your own template.
 
 ## What's missing
 
 - **Platforms.** Linux x86-64 and macOS on Apple silicon are validated; the Linux workstation only on a virtual display. The Windows build is cross-compiled and hasn't been run on Windows. The Intel Mac build is cross-compiled from the Apple silicon runner and hasn't been run on an Intel Mac. `scripts/validate-platform.sh` produces the evidence for a new platform.
-- **Inputs.** UDP built in. Serial ports and text lines (CSV, JSON, key=value) through `downrange-feed`, which hasn't been tried with real serial hardware. No CAN, MAVLink or CCSDS. Fixed-size packets only: no arrays, strings or variable length.
+- **Inputs.** UDP built in. Serial ports and text lines (CSV, JSON, key=value) through `downrange-feed`, which hasn't been tried with real serial hardware. CCSDS and CAN over UDP or candump, not from a CAN interface directly. No MAVLink. Fixed-size packets only: no arrays, strings or variable length. GPS time from NMEA is good to tens of milliseconds, not better.
 - **Analysis.** One-dimensional. No landing prediction, no wind, no attitude. Not validated against an independent simulator or flight data. The monitor's thresholds are only valid near the sensor rates it was tuned at.
-- **Workstation.** Cameras are live view only: no RTSP or H.264 without ffmpeg in front, no video recording, no video in replay. Schematics are typed by hand, read-only, with a small symbol set. Downrange cannot command anything. Map imagery needs tiles downloaded once (`scripts/fetch-tiles.py`); without them the map is a 1:110m coastline. No terrain. 3-D is line drawing with no hidden-line removal or shading. The globe draws telemetry; it does not propagate orbits or read TLEs. No undo in edit mode. Editing by mouse has been checked by screenshot, not by an automated click test. Two languages, and the Korean has had one reader.
-- **Model-driven work.** Proven on one simulated loop whose simulator shares the model's equations. Replay can pause, change speed and skip ahead, but not go back. Analysis results are recomputed on replay, not recorded. Requirements run after the run, not during it. No import from DEXPI, XTCE, DBC or OPC UA.
+- **Workstation.** Cameras need ffmpeg in front for RTSP or H.264. Recorded video is matched to the data by arrival time, has been tried only with a simulated camera, and is held in memory on replay. Schematics are typed by hand, read-only, with a small symbol set. Downrange cannot command anything. Map imagery needs tiles downloaded once (`scripts/fetch-tiles.py`); without them the map is a 1:110m coastline. No terrain. 3-D is line drawing with no hidden-line removal or shading. The globe draws telemetry; it does not propagate orbits or read TLEs. No undo in edit mode. Editing by mouse has been checked by screenshot, not by an automated click test. Two languages, and the Korean has had one reader.
+- **Model-driven work.** Proven on one simulated loop whose simulator shares the model's equations. Replay can pause, change speed and skip ahead, but not go back. Analysis results are recomputed on replay, not recorded. Requirements run after the run, not during it. No import from DEXPI or OPC UA.
 - **Customization.** Plug-ins are separate programs, not sandboxed, one per mission, with no measured throughput limit. Derived channels with memory may read one channel each. One vehicle per daemon; the workstation joins several but does not align their clocks. No template variables or query language in dashboards.
 - **Operations.** No installer and no signed binaries: Windows and macOS warn on first open. The longest run is one hour.
 - **Security.** No authentication on the telemetry input or the client stream. The stream is only served on loopback; use an SSH tunnel for remote viewing. A damaged recording can make the offline tools request up to 4 GB.
@@ -170,6 +176,8 @@ All of it is also on the website, easier to read: [downrange.site/docs](https://
 | [T-0, sequences and clocks](docs/20-operations-time.md) | T-0 from a plan or from what happened, the planned sequence, the twelve kinds of clock, procedures that tick themselves, and why plots don't move |
 | [System definition](docs/14-system-definition.md) | Components, ports, connections, checks, requirements, the four outcomes, every validation error |
 | [Model-based monitoring](docs/15-model-based-monitoring.md) | How checks decide, detection against isolation, measured delays and false events, what the numbers are not |
+| [Ground devices](docs/22-ground-devices.md) | An APRS tracker through Dire Wolf, or an Altus Metrum flight computer through a TeleDongle, with no mission file to write |
+| [Static fire report](docs/21-static-fire-report.md) | `downranged hotfire`: the IREC CSV, total impulse, burn time, motor class, Isp and a RASP .eng file from a recording or CSV |
 | [Plug-ins](docs/13-plugins.md) | Your own estimator or detector as a separate program: the protocol, the failure cases, what it is not |
 | [Versions and compatibility](docs/09-versioning.md) | What is versioned, what is refused, the pre-1.0 policy |
 | [Release notes](RELEASE_NOTES.md) and [changelog](CHANGELOG.md) | What this release is, and every change |

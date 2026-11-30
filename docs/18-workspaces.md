@@ -129,7 +129,20 @@ Press "procedure" in the tab row for a side panel of steps.
 - Turn on "edit" to reword, reorder or remove steps.
 - "save layout" keeps the list in the layout file, so whoever runs it next gets the same steps.
 
-Ticks are not saved. They belong to one run.
+### The as-run record
+
+Type your name in "Operator" at the top of the panel. From then on the console writes what happens to the procedure into the workspace's `as-run` folder, one file per session, a line per event as it happens. Each line is one of:
+- a tick or untick, with who, the mission time, and the value of the step's channel at that moment
+- a step that ticked itself
+- a reset
+- a note typed in "a note for the record"
+- a change saved in the limits window, with each old and new value
+
+A crash loses nothing already written.
+
+`downranged as-run as-run/20261129-214622.jsonl` turns a file into a page: every step and where it ended up (done, ticked itself, unticked, or not done), then the whole log in order. `downranged report data.mcap --out report.html --as-run as-run/20261129-214622.jsonl` puts the same thing in the flight report.
+
+The name is whatever was typed: there are no accounts, so it says who was at the console, not who signed in. In the browser version the record stays in the tab and isn't saved yet. A console started without a workspace says so in the panel and keeps it in memory only.
 
 ## Reading it outdoors or across a room
 
@@ -174,6 +187,25 @@ records to `live-<time>.mcap`, and opens the console.
 
 A mapping to a field the mission doesn't have stops at start and names the field. A line that
 can't be read is counted and skipped. Counts print every 5 seconds.
+
+For a DAQ or PLC that speaks Modbus TCP, such as a LabJack T7 over Ethernet or WiFi, `source = "modbus"` polls it:
+
+```toml
+[input]
+source = "modbus"
+address = "192.168.1.50"          # port 502 unless you give one
+poll_hz = 100
+[input.map]
+"AIN0" = "stand.pc"               # a LabJack analog input: FLOAT32 at address 2n
+"AIN1" = "stand.thrust"
+"ir10:i16" = "stand.status"       # input register 10; "hr10" or "10" is a holding register
+```
+
+Downrange only reads: it sends function 3 and 4 requests and nothing that writes. Registers next to each other go in one request. A register the device refuses (an exception) is counted and named in the feed's output, and the rest still arrive. If the connection drops, the feed reconnects every second. 32-bit values are read most significant word first, as Modbus and LabJack do; `word_order = "swapped"` reads devices that send the low word first.
+
+This is command-response polling, so the rate it can keep up is set by the round trip to the device. The feed counts polls that ran late, so you can see when you've asked for more than it gets. LabJack's stream mode, for kilohertz rates, isn't supported yet. Checked against a request and reply LabJack published, and against a simulated device; not yet against a real T7.
+
+For a ground device that has its own format, `device = "aprs"` or `device = "altos"` in `[input]` reads that format instead of text, and `callsign` follows one sender. "Connect a device" on the start screen writes these for you. `docs/22-ground-devices.md` has the devices.
 
 If your sender packs binary itself, leave `[input]` out and send frames to the mission's UDP
 port. `examples/publish` is 30 lines of Python that does it.

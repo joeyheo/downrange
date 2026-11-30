@@ -6,7 +6,8 @@
 //! prints. The numbers come from the same decode, limit and analysis code as live and replay.
 //!
 //! A template is an HTML file with placeholders: {{title}} {{generated}} {{summary}} {{limits}}
-//! {{alarms}} {{analysis}} {{plots}} {{channels}} {{notes}} {{style}}. Any of them may be left out.
+//! {{alarms}} {{analysis}} {{plots}} {{channels}} {{calibration}} {{as_run}} {{notes}} {{style}}.
+//! {{as_run}} carries its own heading, and is empty when no as-run record was given. Any of them may be left out.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -31,6 +32,8 @@ pub const DEFAULT_TEMPLATE: &str = r#"<!doctype html>
 <h2>Analysis</h2>{{analysis}}
 <h2>Plots</h2>{{plots}}
 <h2>Channels</h2>{{channels}}
+<h2>Calibration</h2>{{calibration}}
+{{as_run}}
 <h2>Notes</h2>{{notes}}
 </body></html>
 "#;
@@ -40,7 +43,7 @@ h1{font-size:22px;margin-bottom:2px}h2{font-size:16px;margin-top:28px;border-bot
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:3px 10px 3px 0;border-bottom:1px solid #eceef1;vertical-align:top}\
 td.n,th.n{text-align:right;font-family:ui-monospace,monospace}.dim{color:#70757d}.ok{color:#1e7a3c}.warn{color:#b06f00}.alarm{color:#c0281e;font-weight:600}\
 .plot{margin:14px 0}.plot svg{width:100%;height:auto;border:1px solid #e3e5e9}.plot .cap{font-size:12px;color:#40454c}\
-code{font-family:ui-monospace,monospace;font-size:12px}@media print{h2{break-after:avoid}.plot{break-inside:avoid}}";
+code{font-family:ui-monospace,monospace;font-size:12px}h3{font-size:14px;margin-top:18px}@media print{h2{break-after:avoid}.plot{break-inside:avoid}}";
 
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
@@ -293,6 +296,8 @@ pub struct ReportOptions {
     /// Shown in the header. The caller supplies it so the report itself reads no clock.
     pub generated: String,
     pub source: String,
+    /// The procedure's as-run record, if one was given. Shown as its own section.
+    pub as_run: Vec<downrange_core::asrun::Event>,
 }
 
 pub fn render(d: &ReportData, o: &ReportOptions) -> Result<String, String> {
@@ -323,6 +328,20 @@ pub fn render(d: &ReportData, o: &ReportOptions) -> Result<String, String> {
             d.t1_us as f64 * 1e-6,
             (d.t1_us - d.t0_us) as f64 * 1e-6
         ),
+    );
+    let offs: Vec<i64> = d.info.time.iter().filter_map(|n| n.offset_us).collect();
+    row(
+        "Time source",
+        esc(&match (d.info.time.first(), offs.iter().min(), offs.iter().max()) {
+            (None, ..) => "this computer's clock, uncorrected".to_string(),
+            (Some(n), Some(lo), Some(hi)) => format!(
+                "{}. This computer minus GPS UTC: {:+.1} ms to {:+.1} ms",
+                n.source,
+                *lo as f64 / 1e3,
+                *hi as f64 / 1e3
+            ),
+            (Some(n), ..) => format!("{}, which never had a fix: this computer's clock, uncorrected", n.source),
+        }),
     );
     row("Frames in file / decoded", format!("{} / {}", d.info.frames, h.decoded_frames));
     row("Samples", format!("{}", h.samples));
@@ -592,6 +611,44 @@ pub fn render(d: &ReportData, o: &ReportOptions) -> Result<String, String> {
 <li>Downrange is experimental software. This report is not a certified record.</li></ul>";
 
     let template = o.template.as_deref().unwrap_or(DEFAULT_TEMPLATE);
+    // Calibration as of the day the run was recorded, so a later lapse doesn't mark old data.
+    let mut calibration = String::new();
+    let day = crate::calib::recorded_on(&d.info);
+    let rows = day.map(|day| crate::calib::rows(m, day)).unwrap_or_default();
+    if m.channels.iter().all(|c| c.sensor.is_none()) {
+        calibration.push_str("<p class=\"dim\">No channel names its sensor in the mission file.</p>");
+    } else if let Some(day) = day {
+        let _ = write!(
+            calibration,
+            "<p class=\"dim\">As of {}, the day this was recorded.</p><table><tr><th>Channel</th><th>Sensor</th><th>Calibrated</th><th>By</th><th>Certificate</th><th>Due</th><th>Conversion</th><th>Status</th></tr>",
+            downrange_core::calib::civil_from_days(day)
+        );
+        for r in &rows {
+            let s = &r.sensor.def;
+            let class = if r.status.is_problem() {
+                "alarm"
+            } else if matches!(r.status, downrange_core::calib::Status::DueSoon(_)) {
+                "warn"
+            } else {
+                "ok"
+            };
+            let _ = write!(
+                calibration,
+                "<tr><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><code>{}</code></td><td class=\"{class}\">{}</td></tr>",
+                esc(r.channel),
+                esc(&r.sensor.label()),
+                esc(&s.calibrated),
+                esc(&s.by),
+                esc(&s.certificate),
+                esc(&r.sensor.due_date),
+                esc(&r.sensor.conversion),
+                esc(&r.status.words())
+            );
+        }
+        calibration.push_str("</table>");
+    } else {
+        calibration.push_str("<p class=\"dim\">The recording has no receive times, so the calibration status on the day can't be worked out.</p>");
+    }
     Ok(template
         .replace("{{style}}", STYLE)
         .replace("{{title}}", &esc(&title))
@@ -602,5 +659,14 @@ pub fn render(d: &ReportData, o: &ReportOptions) -> Result<String, String> {
         .replace("{{analysis}}", &an)
         .replace("{{plots}}", &plots)
         .replace("{{channels}}", &chans)
+        .replace("{{calibration}}", &calibration)
+        .replace(
+            "{{as_run}}",
+            &if o.as_run.is_empty() {
+                String::new()
+            } else {
+                format!("<h2>As run</h2>{}", crate::asrun::section(&o.as_run))
+            },
+        )
         .replace("{{notes}}", notes))
 }

@@ -162,7 +162,27 @@ health! {
     ana_exec_max_ns,
     /// Recording segment files opened so far. More than 1 means recording failed and resumed.
     rec_segments,
+    /// Where time comes from: TIME_HOST, TIME_GPS or TIME_GPS_WAITING.
+    time_source,
+    /// This computer's clock minus GPS UTC, microseconds, as i64 bits. Positive: this computer is ahead.
+    /// Only meaningful while time_source is TIME_GPS.
+    time_offset_us,
+    /// Milliseconds since the GPS last gave a usable time. u64::MAX before the first one.
+    time_age_ms,
+    /// GPS lines that were unreadable or failed their checksum.
+    time_bad,
+    /// Camera frames written to the recording, all cameras together.
+    cam_frames,
+    /// Camera frames that didn't reach the recording: the queue to it was full, or it had failed.
+    cam_dropped,
 }
+
+/// Every time is this computer's clock. No GPS time source is configured.
+pub const TIME_HOST: u64 = 0;
+/// A GPS time source is giving time, and time_offset_us says how far this computer is from it.
+pub const TIME_GPS: u64 = 1;
+/// A GPS time source is configured but has no fix, or has gone quiet.
+pub const TIME_GPS_WAITING: u64 = 2;
 
 pub const REC_OFF: u64 = 0;
 pub const REC_ON: u64 = 1;

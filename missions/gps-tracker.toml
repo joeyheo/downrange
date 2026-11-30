@@ -1,0 +1,45 @@
+# Mission schema for a GPS tracker heard over APRS: Big Red Bee, Altus Metrum with APRS on,
+# or any tracker that sends APRS position reports. `downrange-feed --device aprs` packs what a
+# KISS TNC (Dire Wolf on TCP 8001, or a hardware TNC on a serial port) hears into this.
+#
+# One tracker per console. If more than one is on the frequency, pick yours with --callsign.
+
+downrange_schema = 2
+
+[mission]
+name = "gps-tracker"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 65536
+retention_s = 7200
+
+[[packet]]
+id = 1
+name = "trk"
+rate_hz = 0.2
+  [[packet.field]]
+  name = "lat"
+  type = "f64"
+  unit = "deg"
+  [[packet.field]]
+  name = "lon"
+  type = "f64"
+  unit = "deg"
+  [[packet.field]]
+  name = "alt"
+  type = "f32"
+  unit = "m"
+  [[packet.field]]
+  name = "speed"
+  type = "f32"
+  unit = "m/s"
+  [[packet.field]]
+  name = "course"
+  type = "f32"
+  unit = "deg"

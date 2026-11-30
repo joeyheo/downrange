@@ -1,4 +1,5 @@
 //! Data and view-model side of the workstation. No drawing code here, so it can be tested without a display.
+pub mod asrun;
 pub mod files;
 pub mod geo;
 pub mod i18n;

@@ -226,6 +226,12 @@ code, pre, kbd { font-family: var(--code); font-size: 0.9em; }
 .foot li { margin: 0.35rem 0; }
 .foot a { color: var(--sky-ink); text-decoration: none; }
 .foot a:hover { text-decoration: underline; }
+/* The maker's school, in the footer: the label in the footer's heading style, the identifier in white. */
+.foot .made { display: inline-flex; flex-direction: column; gap: 0.6rem; margin-top: 1.8rem; padding-top: 1.2rem; border-top: 1px solid rgba(251, 250, 255, 0.14); }
+.foot .made span { font-family: var(--code); font-size: 0.85rem; color: var(--sky-dim); }
+.foot .made img { width: 11.5rem; height: auto; opacity: 0.88; transition: opacity 0.15s; }
+.foot .made:hover { text-decoration: none; }
+.foot .made:hover img, .foot .made:focus-visible img { opacity: 1; }
 /* The footer strip: the same clock strip the console has under its top bar. */
 .strip { background: var(--console); font-family: var(--code); color: var(--console-ink); border-top: 1px solid rgba(251, 250, 255, 0.08); }
 .strip .wrap { display: grid; grid-template-columns: repeat(4, 1fr); }

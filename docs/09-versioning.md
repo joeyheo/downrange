@@ -49,3 +49,28 @@ The constants live in one place: `crates/downrange-core/src/version.rs`.
 | `release::a_recording_made_with_different_analysis_models_says_so_on_verify` | Model mismatch is reported; a fresh recording matches |
 | `ipc::tests::hello_round_trip_and_version_check` | Protocol mismatch names both versions and the side to upgrade |
 | `release::every_binary_reports_its_version` | `--version` |
+
+## What a release carries
+
+Besides the archives and their SHA-256 sums:
+- **Validation logs.** `validation-<platform>.txt` comes from each platform's build, tests and offline demo.
+- **Bill of materials.** `downrange-<tag>-sbom.cdx.json` is in CycloneDX 1.5 format. It lists every crate the programs are built from, with its version, licence and the checksum `Cargo.lock` pins. `scripts/sbom.py` writes it, and the same `Cargo.lock` gives the same file. The release fails if any crate has no licence in its metadata.
+
+## Signed releases
+
+Release archives are unsigned until the repository has signing secrets. Each one is optional, and with none set the release builds exactly as before. `scripts/package.sh` reads the same settings from the environment, so a signed build on your own Mac works too.
+
+| Secret | What it is |
+|---|---|
+| `APPLE_CERT_P12_BASE64` | A Developer ID Application certificate and its key, exported as .p12, then base64 |
+| `APPLE_CERT_PASSWORD` | The .p12 password |
+| `APPLE_SIGNING_IDENTITY` | The identity name, like `Developer ID Application: Your Name (TEAMID)` |
+| `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | For notarization: the Apple ID, team id, and an app-specific password made at account.apple.com |
+| `WINDOWS_CERT_PFX_BASE64` | A code-signing certificate as .pfx, base64 |
+| `WINDOWS_CERT_PASSWORD` | The .pfx password |
+
+With the Apple certificate, every program and Downrange.app are signed with the hardened runtime and a timestamp. With the notarization secrets as well, the whole archive goes to Apple's notary service, the ticket is stapled to the app, and `spctl` checks it before upload. A failed notarization fails the release instead of shipping an unnotarized app.
+
+With the Windows certificate, each .exe is signed on the Linux runner with osslsigncode and a timestamp. Most code-signing certificates sold since mid-2023 live on a hardware token or a cloud HSM and can't be exported as a .pfx. For those, Azure Artifact Signing or SignPath needs its own signing step, which isn't written yet.
+
+None of this has run yet: the repository has no signing secrets.

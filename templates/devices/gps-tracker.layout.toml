@@ -1,0 +1,47 @@
+# GPS tracker heard over APRS: where the rocket is, how high, and when it was last heard.
+# Goes with missions/gps-tracker.toml and `downrange-feed --device aprs`.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[[page]]
+name = "Tracker"
+columns = 12
+
+  [[page.widget]]
+  kind = "map"
+  title = "Last position"
+  lat = "trk.lat"
+  lon = "trk.lon"
+  radius_m = 3000.0
+  span = [8, 10]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "value"
+  title = "Altitude"
+  channel = "trk.alt"
+  span = [4, 2]
+  at = [8, 0]
+
+  [[page.widget]]
+  kind = "value"
+  title = "Speed"
+  channel = "trk.speed"
+  span = [2, 2]
+  at = [8, 2]
+
+  [[page.widget]]
+  kind = "value"
+  title = "Course"
+  channel = "trk.course"
+  span = [2, 2]
+  at = [10, 2]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Altitude"
+  channels = ["trk.alt"]
+  span = [4, 6]
+  at = [8, 4]

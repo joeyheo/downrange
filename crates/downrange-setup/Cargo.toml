@@ -14,3 +14,5 @@ downrange-core = { path = "../downrange-core" }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+# Already in the tree (through the font stack). Reads XTCE files: xtce.rs.
+roxmltree = "0.21"

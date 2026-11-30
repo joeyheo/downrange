@@ -840,6 +840,7 @@ name = "downrange-setup"
 version = "0.3.0-alpha.1"
 dependencies = [
  "downrange-core",
+ "roxmltree",
  "serde",
  "serde_json",
  "toml",
@@ -860,6 +861,7 @@ dependencies = [
  "js-sys",
  "libc",
  "serde",
+ "serde_json",
  "skrifa",
  "toml",
  "wasm-bindgen-futures",

@@ -179,3 +179,64 @@ fn stream_messages() {
     assert!(kinds.len() >= 3, "expected hello, data and analysis messages, got kinds {kinds:?}");
     check("stream", &seeds, false, common::fuzzkit::iters(), fuzzing::stream);
 }
+
+#[test]
+fn ccsds_packets() {
+    let mut a = vec![0x00, 100, 0xc0, 0x05, 0x00, 0x05];
+    a.extend_from_slice(&1_000u32.to_be_bytes());
+    a.extend_from_slice(&0x7ff8u16.to_be_bytes());
+    let mut b = vec![0x07, 0xff, 0xc0, 0x00, 0x00, 0x07];
+    b.extend_from_slice(&1.5f64.to_be_bytes());
+    check("ccsds", &[a, b], false, common::fuzzkit::iters(), fuzzing::ccsds);
+}
+
+#[test]
+fn can_frames() {
+    let mut a = 291u32.to_be_bytes().to_vec();
+    a.extend_from_slice(&[0x2e, 0xe0, 1, 2, 3, 4, 5, 6]);
+    let mut b = (0x18fef100u32 | 0x8000_0000).to_be_bytes().to_vec();
+    b.push(7);
+    check("can", &[a, b], false, common::fuzzkit::iters(), fuzzing::can);
+}
+
+#[test]
+fn device_streams() {
+    let mut aprs = vec![0u8, 0xc0, 0x00];
+    aprs.extend_from_slice(&downrange_setup::aprs::ax25_frame(
+        "APRS",
+        "KD9XYZ-11",
+        b"!3259.00N/10658.50WO090/050/A=004600",
+    ));
+    aprs.push(0xc0);
+    let mut altos = vec![1u8];
+    altos.extend_from_slice(b"TELEM 224f01080b05765e00701f1a1bbeb8d7b60b070605140c000600000000000000003fa988\r\n");
+    let modbus = vec![2u8, 0, 1, 0, 0, 0, 7, 0, 4, 4, 64, 82, 72, 16];
+    let mut candump = vec![3u8];
+    candump.extend_from_slice(b"(1700000000.0) can0 123#DEADBEEF\n  can0  18FEF100   [2]  01 02\n(1.0) can0 7##1AABB\n");
+    // GPS time sentences go through the same line branch.
+    candump.extend_from_slice(
+        b"$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A\n$GNZDA,123520.25,23,03,1994,00,00\n$GPGGA,123521,,,,,1,08,,,,,,,*\n",
+    );
+    let mut kiss = vec![4u8];
+    kiss.extend_from_slice(&downrange_setup::aprs::kiss_frame(&downrange_setup::aprs::ax25_frame(
+        "APRS",
+        "N0CALL",
+        b"`c51!f>/>\"4^}",
+    )));
+    check(
+        "devices",
+        &[aprs, altos, modbus, candump, kiss],
+        false,
+        common::fuzzkit::iters(),
+        fuzzing::devices,
+    );
+}
+
+#[test]
+fn imported_files() {
+    let dbc = b"BO_ 291 ENGINE: 8 ECU\n SG_ RPM : 7|16@0+ (0.25,0) [0|16383.75] \"rpm\" X\n SG_ T : 36|12@1- (0.5,0) [0|1] \"\" X\nVAL_ 291 RPM 0 \"off\" ;\n".to_vec();
+    let xtce = br#"<SpaceSystem name="S"><TelemetryMetaData><ParameterTypeSet><IntegerParameterType name="U11"><IntegerDataEncoding sizeInBits="11"/></IntegerParameterType><IntegerParameterType name="U5"><IntegerDataEncoding sizeInBits="5"/></IntegerParameterType><IntegerParameterType name="U32"><IntegerDataEncoding sizeInBits="32"/></IntegerParameterType></ParameterTypeSet><ParameterSet><Parameter name="APID" parameterTypeRef="U11"/><Parameter name="X" parameterTypeRef="U5"/><Parameter name="H" parameterTypeRef="U32"/><Parameter name="V" parameterTypeRef="U32"/></ParameterSet><ContainerSet><SequenceContainer name="P" abstract="true"><EntryList><ParameterRefEntry parameterRef="X"/><ParameterRefEntry parameterRef="APID"/><ParameterRefEntry parameterRef="H"/></EntryList></SequenceContainer><SequenceContainer name="HK"><EntryList><ParameterRefEntry parameterRef="V"/></EntryList><BaseContainer containerRef="P"><RestrictionCriteria><Comparison parameterRef="APID" value="5"/></RestrictionCriteria></BaseContainer></SequenceContainer></ContainerSet></TelemetryMetaData></SpaceSystem>"#.to_vec();
+    let altos = b"#version,serial,flight,call,time,state,state_name,acceleration,pressure,altitude,height\n6, 5115, 1,VA3NPN,    -0.30, 3,   boost,   -0.00,  86444.00, 1319.67,   -0.19\n".to_vec();
+    let cats = b"link,ts[deciseconds],state,errors,lat[deg/10000],lon[deg/10000],altitude[m],velocity[m/s],battery[decivolts],pyro1,pyro2\n1,992,3,0,393897,-82899,0,5,99,0,0\n".to_vec();
+    check("imports", &[dbc, xtce, altos, cats], true, common::fuzzkit::iters() / 4, fuzzing::imports);
+}

@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use downrange_core::limits::LimitSpec;
 use downrange_core::schema::Mission;
+use downrange_setup::devices::DeviceFeed;
 use downrange_setup::feed::{Encoder, Format, LineFeed};
 use downrange_setup::workspace::{Input, WorkspaceFile, TEMPLATES};
 use downranged::tab::Tab;
@@ -78,6 +79,24 @@ impl Workspace {
             limits: None,
             simulator: ws.simulator,
             input: ws.input,
+        })
+    }
+
+    /// A ground device's own console: its mission and layout, waiting for its serial port.
+    pub fn device(id: &str) -> Option<Workspace> {
+        let d = downrange_setup::devices::device(id)?;
+        Some(Workspace {
+            key: format!("device-{id}"),
+            name: d.title.into(),
+            about: format!("{}. Connect its serial port under Input.", d.what),
+            mission: d.mission.into(),
+            layout: Some(d.layout.into()),
+            input: Some(Input {
+                source: "serial".into(),
+                device: id.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
         })
     }
 
@@ -275,6 +294,11 @@ enum Data {
         feed: Box<LineFeed>,
         queue: VecDeque<String>,
     },
+    /// A ground device's bytes, through its decoder, as `downrange-feed --device` reads them.
+    Device {
+        feed: Box<DeviceFeed>,
+        queue: VecDeque<Vec<u8>>,
+    },
     Nothing,
 }
 
@@ -290,6 +314,8 @@ pub struct Feed {
     pub clock: Clock,
     /// Lines dropped because they came faster than the page read them.
     pub lines_dropped: u64,
+    /// The same for a device's bytes.
+    pub bytes_dropped: u64,
 }
 
 impl Feed {
@@ -319,6 +345,7 @@ impl Feed {
             data,
             clock: Clock::new(speed),
             lines_dropped: 0,
+            bytes_dropped: 0,
         })
     }
 
@@ -331,7 +358,35 @@ impl Feed {
     }
 
     pub fn reads_lines(&self) -> bool {
-        matches!(self.data, Data::Lines { .. })
+        matches!(self.data, Data::Lines { .. } | Data::Device { .. })
+    }
+
+    /// Read a ground device's bytes from now on.
+    pub fn use_device(&mut self, feed: DeviceFeed) {
+        self.data = Data::Device {
+            feed: Box::new(feed),
+            queue: VecDeque::new(),
+        };
+    }
+
+    /// Bytes from the device, read when the page next steps. Past 4 MB waiting, the oldest go.
+    pub fn bytes(&mut self, chunk: Vec<u8>) {
+        if let Data::Device { queue, .. } = &mut self.data {
+            while queue.iter().map(Vec::len).sum::<usize>() > 4 << 20 {
+                if let Some(c) = queue.pop_front() {
+                    self.bytes_dropped += c.len() as u64;
+                }
+            }
+            queue.push_back(chunk);
+        }
+    }
+
+    /// Device counters, if a device is being read.
+    pub fn device_stats(&self) -> Option<&downrange_setup::devices::DeviceStats> {
+        match &self.data {
+            Data::Device { feed, .. } => Some(&feed.stats),
+            _ => None,
+        }
     }
 
     /// Line counters, if lines are being read: lines, frames, unreadable lines, unknown names.
@@ -404,6 +459,16 @@ impl Feed {
                 let now = tab.now_ns();
                 while let Some(line) = queue.pop_front() {
                     feed.line(&line, now / 1000, |b| tab.push(b, now));
+                    handled += 1;
+                    if handled >= MAX_FRAMES_PER_STEP {
+                        break;
+                    }
+                }
+            }
+            Data::Device { feed, queue } => {
+                let now = tab.now_ns();
+                while let Some(chunk) = queue.pop_front() {
+                    feed.push(&chunk, now / 1000, |b| tab.push(b, now));
                     handled += 1;
                     if handled >= MAX_FRAMES_PER_STEP {
                         break;

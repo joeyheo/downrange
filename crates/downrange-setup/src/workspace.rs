@@ -17,7 +17,7 @@ pub const RECENT_KEPT: usize = 12;
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Input {
-    /// "serial", "tcp", "udp" or "file".
+    /// "serial", "tcp", "udp", "file" or "modbus".
     pub source: String,
     /// Device path, host:port, listen address or file path, by source.
     pub address: String,
@@ -36,6 +36,22 @@ pub struct Input {
     /// Names in the incoming text, and the field each one is: `"PT1" = "tm.pt_ox"`.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub map: std::collections::BTreeMap<String, String>,
+    /// A ground device read in its own format instead of text lines: one of `devices::DEVICES`,
+    /// e.g. "aprs". `format`, `time`, `columns` and `map` don't apply then.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub device: String,
+    /// With a device: take readings from this sender only (an APRS callsign with SSID).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub callsign: String,
+    /// Modbus: polls a second. `map` then names registers: `"AIN0" = "stand.pc"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poll_hz: Option<f64>,
+    /// Modbus unit id. Default 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_id: Option<u8>,
+    /// Modbus: "swapped" for devices that send 32-bit values low word first.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub word_order: String,
 }
 
 impl Input {
@@ -55,7 +71,40 @@ impl Input {
             "tcp" => a.extend(["--tcp".into(), self.address.clone()]),
             "udp" => a.extend(["--udp".into(), self.address.clone()]),
             "file" => a.extend(["--file".into(), self.address.clone(), "--follow".into()]),
-            other => return Err(format!("[input] source '{other}': use serial, tcp, udp or file")),
+            "modbus" => {
+                if self.map.is_empty() {
+                    return Err("[input] modbus needs [input.map] with registers and fields, like \"AIN0\" = \"stand.pc\"".into());
+                }
+                a.extend(["--modbus".into(), self.address.clone()]);
+                for (reg, field) in &self.map {
+                    crate::modbus::parse_reg(reg).map_err(|e| format!("[input.map] {e}"))?;
+                    a.extend(["--register".into(), format!("{reg}={field}")]);
+                }
+                if let Some(h) = self.poll_hz {
+                    a.extend(["--poll-hz".into(), h.to_string()]);
+                }
+                if let Some(u) = self.unit_id {
+                    a.extend(["--unit".into(), u.to_string()]);
+                }
+                if !self.word_order.is_empty() {
+                    a.extend(["--word-order".into(), self.word_order.clone()]);
+                }
+                return Ok(a);
+            }
+            other => return Err(format!("[input] source '{other}': use serial, tcp, udp, file or modbus")),
+        }
+        if !self.device.is_empty() {
+            crate::devices::device(&self.device).ok_or(format!("[input] device '{}' isn't one Downrange reads", self.device))?;
+            if self.source == "udp" {
+                return Err("[input] a device is read from tcp, serial or file, not udp".into());
+            }
+            // A device stream is bytes, not lines: a file is read once, not followed.
+            a.retain(|x| x != "--follow");
+            a.extend(["--device".into(), self.device.clone()]);
+            if !self.callsign.is_empty() {
+                a.extend(["--callsign".into(), self.callsign.clone()]);
+            }
+            return Ok(a);
         }
         if !self.format.is_empty() {
             a.extend(["--format".into(), self.format.clone()]);
@@ -100,6 +149,8 @@ pub struct Info {
     pub has_system: bool,
     /// `data.mcap`: a recording to replay.
     pub has_recording: bool,
+    /// A channel in a force unit, so a static fire report can be made from the recording.
+    pub has_force: bool,
     pub simulator: Option<String>,
     pub input: Option<Input>,
 }
@@ -142,8 +193,22 @@ pub fn inspect(dir: &Path) -> Result<Info, String> {
         has_layout: dir.join("layout.toml").is_file(),
         has_system: dir.join("system.toml").is_file(),
         has_recording: dir.join("data.mcap").is_file(),
+        has_force: mission.channels.iter().any(|c| newtons_per(&c.unit).is_some()),
         simulator: file.simulator,
         input: file.input,
+    })
+}
+
+/// Newtons per unit of force, for the units mission files use. None: not a force unit.
+pub fn newtons_per(unit: &str) -> Option<f64> {
+    Some(match unit.trim() {
+        "N" => 1.0,
+        "kN" => 1e3,
+        "mN" => 1e-3,
+        "lbf" | "lb" | "lbs" => 4.448_221_615_260_5,
+        "kgf" => 9.806_65,
+        "gf" | "g" => 9.806_65e-3,
+        _ => return None,
     })
 }
 
@@ -338,6 +403,38 @@ pub fn create_blank(name: &str, parent: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// A workspace for a ground device: its mission and layout, and [input] pointing at where the
+/// device is usually found (`address`, e.g. Dire Wolf's KISS port). Opens live.
+pub fn create_device(device: &str, source: &str, address: &str, callsign: &str, parent: &Path) -> Result<PathBuf, String> {
+    let d = crate::devices::device(device).ok_or(format!("no device called '{device}'"))?;
+    let input = Input {
+        source: source.into(),
+        address: address.into(),
+        device: d.id.into(),
+        callsign: callsign.trim().into(),
+        ..Default::default()
+    };
+    input.feed_args()?;
+    let ws = WorkspaceFile {
+        downrange_workspace: 1,
+        name: d.title.into(),
+        about: d.what.into(),
+        simulator: None,
+        input: Some(input),
+    };
+    let ws_text = format!(
+        "# A ground device read directly. Change [input] to where yours is. docs/18-workspaces.md\n{}",
+        toml::to_string(&ws).map_err(|e| e.to_string())?
+    );
+    let dir = free_dir(parent, d.title);
+    write_all(
+        &dir,
+        &[("mission.toml", d.mission), ("layout.toml", d.layout), ("workspace.toml", &ws_text)],
+    )?;
+    inspect(&dir)?;
+    Ok(dir)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecentEntry {
     pub dir: PathBuf,
@@ -497,7 +594,7 @@ mod tests {
             "downrange_workspace = 1\n[input]\nsource = \"carrier pigeon\"\naddress = \"x\"\n",
         )
         .unwrap();
-        assert!(inspect(&dir).unwrap_err().contains("use serial, tcp, udp or file"));
+        assert!(inspect(&dir).unwrap_err().contains("use serial, tcp, udp, file or modbus"));
     }
 
     #[test]
@@ -529,6 +626,52 @@ mod tests {
         };
         assert_eq!(file.feed_args().unwrap(), ["--file", "log.csv", "--follow", "--columns", "a,b"]);
         assert!(Input::default().feed_args().is_err());
+        let aprs = Input {
+            source: "tcp".into(),
+            address: "127.0.0.1:8001".into(),
+            device: "aprs".into(),
+            callsign: "KD9XYZ-11".into(),
+            format: "kv".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            aprs.feed_args().unwrap(),
+            ["--tcp", "127.0.0.1:8001", "--device", "aprs", "--callsign", "KD9XYZ-11"]
+        );
+        assert!(Input {
+            device: "nope".into(),
+            ..aprs.clone()
+        }
+        .feed_args()
+        .is_err());
+        assert!(Input {
+            source: "udp".into(),
+            ..aprs
+        }
+        .feed_args()
+        .is_err());
+        let mut mb = Input {
+            source: "modbus".into(),
+            address: "192.168.1.50".into(),
+            poll_hz: Some(100.0),
+            ..Default::default()
+        };
+        assert!(mb.feed_args().is_err(), "no registers");
+        mb.map.insert("AIN0".into(), "stand.pc".into());
+        mb.map.insert("10:u16".into(), "stand.status".into());
+        assert_eq!(
+            mb.feed_args().unwrap().join(" "),
+            "--modbus 192.168.1.50 --register 10:u16=stand.status --register AIN0=stand.pc --poll-hz 100"
+        );
+        mb.map.insert("bogus".into(), "x".into());
+        assert!(mb.feed_args().unwrap_err().contains("bogus"));
+        let parent = std::env::temp_dir().join(format!("downrange-device-ws-{}", std::process::id()));
+        let dir = create_device("aprs", "tcp", "127.0.0.1:8001", "KD9XYZ-11", &parent).unwrap();
+        let info = inspect(&dir).unwrap();
+        assert!(info.has_layout && info.channels == 5);
+        let back: WorkspaceFile = toml::from_str(&std::fs::read_to_string(dir.join("workspace.toml")).unwrap()).unwrap();
+        assert_eq!(back.input.unwrap().device, "aprs");
+        let _ = std::fs::remove_dir_all(&parent);
     }
 
     #[test]

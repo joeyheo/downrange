@@ -278,6 +278,24 @@ fn tokens(name: &str) -> Vec<String> {
 }
 
 /// A field name the mission file accepts, made from whatever the header said.
+/// A state name short enough for a mission file (64 bytes), cut on a character boundary.
+pub fn short_label(text: &str) -> String {
+    let t = text.trim();
+    if t.len() <= 64 {
+        return t.to_string();
+    }
+    let mut end = 64;
+    while !t.is_char_boundary(end) {
+        end -= 1;
+    }
+    t[..end].trim_end().to_string()
+}
+
+/// Text as a TOML string, quotes and backslashes escaped.
+pub fn toml_str(text: &str) -> String {
+    toml::Value::String(text.to_string()).to_string()
+}
+
 pub fn sanitize(text: &str) -> String {
     let mut out = String::new();
     for ch in text.trim().chars() {
@@ -1091,6 +1109,17 @@ mod tests {
             .iter()
             .find(|c| c.name == name)
             .unwrap_or_else(|| panic!("no column {name}: {:?}", p.columns.iter().map(|c| &c.name).collect::<Vec<_>>()))
+    }
+
+    #[test]
+    fn labels_are_cut_to_64_bytes_and_quoted_safely() {
+        let long = "é".repeat(40);
+        let cut = short_label(&long);
+        assert!(cut.len() <= 64 && cut.chars().all(|c| c == 'é'), "{cut}");
+        for t in ["a \"b\" \\c", "it's", "both ' and \"", "line\nbreak"] {
+            let v: toml::Value = toml::from_str(&format!("x = {}", toml_str(t))).unwrap();
+            assert_eq!(v["x"].as_str(), Some(t));
+        }
     }
 
     #[test]

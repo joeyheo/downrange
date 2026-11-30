@@ -22,8 +22,15 @@ It opens on a start screen. From there:
   or from a tab replays. A mission file opens a console waiting for input.
 - **A blank console**, opened in the layout editor.
 - **Serial input.** The "input" button. Text lines are packed the way `downrange-feed` packs
-  them: CSV with a header line, `name=value` pairs, or JSON lines. Uses Web Serial, which Chrome,
-  Edge and Opera have and Firefox and Safari don't.
+  them: CSV with a header line, `name=value` pairs, or JSON lines. Or a ground device in its own
+  format, as `downrange-feed --device` reads it: `aprs` for a KISS TNC, `altos` for a
+  TeleDongle. Uses Web Serial, which Chrome, Edge and Opera have and Firefox and Safari don't.
+- **Ground devices.** "A ground device" on the start screen opens the GPS tracker or Altus
+  Metrum console, with its mission and layout, set to read that device. `#device-altos` in the
+  address opens it directly.
+- **The as-run record.** The procedure panel's record goes into this browser's storage as each
+  step is ticked, and "download as-run" saves it as the same `.jsonl` file a computer writes, for
+  `downranged as-run`. The start screen lists the newest 20 with download and forget.
 - **Recording.** "record" starts; pressing it again stops and downloads the `.mcap`. A recording
   made in a tab passes `downranged verify`. Held in memory, up to 256 MB.
 - **Saving.** "save layout" and "save limits" keep them in this browser's storage, with the
@@ -34,7 +41,9 @@ It opens on a start screen. From there:
 | | Desktop | In the tab |
 |---|---|---|
 | Templates with simulators | Yes | Yes |
-| Live input | UDP, TCP, serial, a followed file | Serial only (Web Serial) |
+| Live input | UDP, TCP, serial, a followed file, ground devices | Serial only (Web Serial): text lines and ground devices |
+| As-run record | A file in the workspace's `as-run` folder | This browser's storage, and a download |
+| GPS time source, camera recording | `downranged run --gps-time`, `--camera` | No |
 | Import a CSV, replay it | Yes | Yes |
 | Replay controls | Pause, 0.25x to 16x, skip ahead | The same |
 | Recording | To disk, the whole run | On demand, in memory, up to 256 MB, then downloaded |
@@ -55,7 +64,15 @@ they carry on when it's shown again. The download is about 3.5 MB compressed. It
 WebGPU where the browser has it and WebGL otherwise. On a phone the procedure panel starts closed.
 
 To build it: `scripts/build-site.sh` (it needs `wasm-bindgen` at the version in `Cargo.lock`;
-the script says how to get it).
+the script says how to get it). Without the prebuilt `wasm32-unknown-unknown` standard library,
+`DOWNRANGE_BUILD_STD=1 scripts/build-site.sh` builds it from the Rust source instead (needs the
+`rust-src` component).
+
+How device input and the as-run record were checked: in headless Chrome, a TeleDongle's bytes
+were handed to the page's serial reader in split chunks (headless Chrome can't open a real
+port), and 8 readings became 8 frames and 56 samples. A ticked step went into the browser's
+storage, downloaded, and `downranged as-run` turned the download into its page. A real port
+hasn't been tried in a browser.
 
 ## The CSV import page
 

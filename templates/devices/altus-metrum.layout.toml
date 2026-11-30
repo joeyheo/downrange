@@ -1,0 +1,114 @@
+# Altus Metrum flight computer through a TeleDongle: state, height, speed and where it is.
+# Goes with missions/altus-metrum.toml and `downrange-feed --device altos`.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[[page]]
+name = "Flight"
+columns = 12
+
+  [[page.widget]]
+  kind = "value"
+  title = "State"
+  channel = "flt.state"
+  span = [3, 2]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "value"
+  title = "Height"
+  channel = "flt.height"
+  span = [3, 2]
+  at = [3, 0]
+
+  [[page.widget]]
+  kind = "value"
+  title = "Speed"
+  channel = "flt.speed"
+  span = [3, 2]
+  at = [6, 0]
+
+  [[page.widget]]
+  kind = "value"
+  title = "Signal"
+  channel = "flt.rssi"
+  span = [3, 2]
+  at = [9, 0]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Height"
+  channels = ["flt.height"]
+  span = [6, 5]
+  at = [0, 2]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Speed and acceleration"
+  channels = ["flt.speed", "flt.accel"]
+  span = [6, 5]
+  at = [6, 2]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pressure"
+  channels = ["baro.pres"]
+  span = [6, 3]
+  at = [0, 7]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Batteries"
+  channels = ["pwr.batt", "pwr.pyro"]
+  span = [6, 3]
+  at = [6, 7]
+
+[[page]]
+name = "Recovery"
+columns = 12
+
+  [[page.widget]]
+  kind = "map"
+  title = "Last GPS fix"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  radius_m = 3000.0
+  span = [8, 10]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "value"
+  title = "Satellites"
+  channel = "gps.nsats"
+  span = [4, 2]
+  at = [8, 0]
+
+  [[page.widget]]
+  kind = "value"
+  title = "GPS altitude"
+  channel = "gps.alt"
+  span = [4, 2]
+  at = [8, 2]
+
+  [[page.widget]]
+  kind = "value"
+  title = "Ground speed"
+  channel = "gps.speed"
+  span = [2, 2]
+  at = [8, 4]
+
+  [[page.widget]]
+  kind = "value"
+  title = "Course"
+  channel = "gps.course"
+  span = [2, 2]
+  at = [10, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Descent rate"
+  channels = ["gps.climb"]
+  span = [4, 4]
+  at = [8, 6]

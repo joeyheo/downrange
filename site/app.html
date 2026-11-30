@@ -18,8 +18,10 @@
   // The serial port, for the console's "input" window. The console reads `lines` once a frame
   // and empties it. The browser asks the person which port to give; nothing else is reachable.
   window.downrangeSerial = {
-    lines: [], status: "", port: null, reader: null, piped: null,
-    async open(baud) {
+    lines: [], chunks: [], status: "", port: null, reader: null, piped: null,
+    // binary: hand over the bytes as they come, for a device with its own format (a KISS TNC).
+    // Otherwise: text, split into lines.
+    async open(baud, binary) {
       await this.close();
       try {
         this.port = await navigator.serial.requestPort();
@@ -30,6 +32,23 @@
         return;
       }
       this.status = "open at " + baud + " baud";
+      if (binary) {
+        this.reader = this.port.readable.getReader();
+        let held = 0;
+        try {
+          for (;;) {
+            const { value, done } = await this.reader.read();
+            if (done) break;
+            this.chunks.push(value);
+            held += value.length;
+            // A console that stopped reading must not take all the memory: keep the newest 4 MB.
+            while (held > 4 << 20 && this.chunks.length > 1) held -= this.chunks.shift().length;
+          }
+        } catch (e) {
+          this.status = "lost: " + String((e && e.message) || e);
+        }
+        return;
+      }
       const text = new TextDecoderStream();
       this.piped = this.port.readable.pipeTo(text.writable).catch(() => {});
       this.reader = text.readable.getReader();

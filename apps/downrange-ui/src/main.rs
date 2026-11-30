@@ -22,6 +22,7 @@
 use downrange_core::decimate;
 use downrange_core::ipc::Health;
 use downrange_core::store::ChannelRing;
+use downrange_ui::asrun::AsRun;
 use downrange_ui::i18n::{self, tr};
 use downrange_ui::layout::{self, Kind, Layout, Page, Show, Theme, UiSettings, Widget, WindowDef};
 use downrange_ui::link::{Link, Model};
@@ -168,6 +169,8 @@ struct App {
     proc_cycle: i64,
     show_proc: bool,
     proc_new: String,
+    /// What happens to the procedure this run, written to the workspace as it happens.
+    asrun: AsRun,
     /// The limits window: four text boxes per channel, in the mission's channel order.
     show_limits: bool,
     limit_edit: Vec<[String; 4]>,
@@ -370,7 +373,7 @@ impl App {
             logo_from: None,
             ui: layout.ui,
             file_pages: from_file.then_some(layout.pages),
-            layout_file: opts.layout.filter(|_| from_file),
+            layout_file: opts.layout.clone().filter(|_| from_file),
             note,
             start_page: opts.page,
             show_proc: !layout.procedure.is_empty(),
@@ -386,6 +389,13 @@ impl App {
             analyze: false,
             procedure: layout.procedure,
             proc_new: String::new(),
+            asrun: AsRun::new(
+                opts.layout
+                    .as_ref()
+                    .filter(|_| from_file)
+                    .and_then(|p| p.canonicalize().ok())
+                    .and_then(|p| p.parent().map(|d| d.join("as-run"))),
+            ),
             show_limits: false,
             limit_edit: Vec::new(),
             limit_note: String::new(),
@@ -844,6 +854,17 @@ impl App {
             let c = plan.cycle_of(now);
             if c != self.proc_cycle {
                 self.proc_cycle = c;
+                if self.proc_done.iter().any(|d| d.is_some()) {
+                    self.asrun.mission = h.mission.clone();
+                    self.asrun.log(
+                        "reset",
+                        "",
+                        Some(now as f64 / 1e6),
+                        None,
+                        &format!("run {c} of the repeating sequence starts"),
+                        "",
+                    );
+                }
                 self.proc_done.iter_mut().for_each(|d| *d = None);
                 self.proc_auto.iter_mut().for_each(|d| *d = false);
             }
@@ -854,6 +875,7 @@ impl App {
                 .map(|t0| ops::fmt_met((t - t0) as f64 / 1e6))
                 .unwrap_or_else(|| format!("T+{:.1} s", t as f64 / 1e6))
         };
+        let mut ticked: Vec<(usize, i64)> = Vec::new();
         for (i, step) in self.procedure.iter().enumerate() {
             if self.proc_done[i].is_some() {
                 continue;
@@ -862,6 +884,7 @@ impl App {
                 if let Some(t) = plan.step_started(name) {
                     self.proc_done[i] = Some(format!("{} ({name})", met_of(t)));
                     self.proc_auto[i] = true;
+                    ticked.push((i, t));
                 }
                 continue;
             }
@@ -870,9 +893,17 @@ impl App {
                     if c.eval(Some(v), st.as_deref()) == Some(true) {
                         self.proc_done[i] = Some(met_of(t));
                         self.proc_auto[i] = true;
+                        ticked.push((i, t));
                     }
                 }
             }
+        }
+        for (i, t) in ticked {
+            let step = &self.procedure[i];
+            let value = step_value(&probe, h, step.channel.as_deref());
+            self.asrun.mission = h.mission.clone();
+            let met = self.proc_done[i].clone().unwrap_or_default();
+            self.asrun.log("auto", &met, Some(t as f64 / 1e6), Some(i + 1), &step.text, &value);
         }
     }
 
@@ -1043,7 +1074,14 @@ impl App {
                     let path = dir.unwrap().join("limits.toml");
                     match std::fs::write(&path, text) {
                         Ok(()) => {
-                            self.limit_pending = Some(limit_specs(channels, &self.limit_edit));
+                            let new = limit_specs(channels, &self.limit_edit);
+                            let old: Vec<Option<downrange_core::limits::LimitSpec>> =
+                                self.limit_pending.clone().unwrap_or_else(|| channels.iter().map(|c| c.limit).collect());
+                            let what = limit_changes(channels, &old, &new);
+                            if !what.is_empty() {
+                                self.asrun.log("limits", "", None, None, &what, "");
+                            }
+                            self.limit_pending = Some(new);
                             format!(
                                 "Saved to {}. The daemon picks the change up within a second. No need to reopen.",
                                 path.display()
@@ -1688,6 +1726,10 @@ fn top_bar(ui: &mut egui::Ui, m: &Model, addr: &str, brand: &str, logo: Option<&
                 ui.separator();
                 status(ui, &c);
             }
+            if let Some(t) = view::time_source(&m.health) {
+                ui.separator();
+                status(ui, &t);
+            }
         }
     });
 }
@@ -1756,6 +1798,14 @@ fn health_panel(ui: &mut egui::Ui, h: &Health, skipped: u64) {
             format!("{:.1} of {:.0} MB", h.store_bytes as f64 / 1e6, h.store_bytes_max as f64 / 1e6),
             None,
         );
+        if h.cam_frames + h.cam_dropped > 0 {
+            health_cell(
+                ui,
+                "camera frames",
+                format!("{} kept, {} dropped", h.cam_frames, h.cam_dropped),
+                flag(h.cam_dropped, dash::pal().warn),
+            );
+        }
         ui.end_row();
     });
 }
@@ -1781,7 +1831,40 @@ fn channel_list(ui: &mut egui::Ui, m: &Model, selected: &mut [bool], selected_es
                         continue;
                     }
                     ui.checkbox(&mut selected[i], "");
-                    ui.label(&ch.name);
+                    match &ch.sensor {
+                        None => {
+                            ui.label(&ch.name);
+                        }
+                        Some(sr) => {
+                            // Live: judged against today. A replay is judged when it is recorded
+                            // (downranged calibration, the report), so it gets no mark here.
+                            let live = hello.source != "replay";
+                            let status = sr.status(today_day());
+                            let mut tip = format!(
+                                "{}\ncalibrated {} by {}{}\ndue {}\nconversion {}",
+                                sr.label(),
+                                if sr.def.calibrated.is_empty() { "?" } else { &sr.def.calibrated },
+                                if sr.def.by.is_empty() { "?" } else { &sr.def.by },
+                                if sr.def.certificate.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(", certificate {}", sr.def.certificate)
+                                },
+                                if sr.due_date.is_empty() { "?" } else { &sr.due_date },
+                                sr.conversion
+                            );
+                            if live {
+                                tip.push_str(&format!("\ntoday: {}", status.words()));
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label(&ch.name).on_hover_text(&tip);
+                                if live && status.is_problem() {
+                                    ui.label(RichText::new("CAL").small().strong().color(dash::pal().warn))
+                                        .on_hover_text(format!("calibration {}", status.words()));
+                                }
+                            });
+                        }
+                    }
                     match m.rings[i].latest() {
                         Some((t, v, q)) => {
                             let level = view::value_level(v, q, now_us - t);
@@ -2176,6 +2259,10 @@ impl eframe::App for App {
             if !lines.is_empty() {
                 s.link.local(|f| lines.into_iter().for_each(|l| f.line(l)));
             }
+            let chunks = web::serial::chunks();
+            if !chunks.is_empty() {
+                s.link.local(|f| chunks.into_iter().for_each(|c| f.bytes(c)));
+            }
             s.link.pump();
         }
         // Limits saved in the limits window: show them in this window's own bars and bands now.
@@ -2428,16 +2515,26 @@ impl eframe::App for App {
                     {
                         self.proc_done.iter_mut().for_each(|d| *d = None);
                         self.proc_auto.iter_mut().for_each(|d| *d = false);
+                        self.asrun.log("reset", &now, Some(now_us as f64 / 1e6), None, "every step unticked", "");
                     }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Operator").color(dash::pal().dim));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.asrun.operator)
+                            .hint_text("your name, for the record")
+                            .desired_width(180.0),
+                    );
                 });
                 ui.separator();
                 self.proc_done.resize(self.procedure.len(), None);
                 self.proc_auto.resize(self.procedure.len(), false);
                 let mut remove = None;
                 let mut swap = None;
+                let mut changed: Vec<(usize, bool)> = Vec::new();
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .max_height(ui.available_height() - 96.0)
+                    .max_height(ui.available_height() - 150.0)
                     .show(ui, |ui| {
                         let count = self.procedure.len();
                         for (i, step) in self.procedure.iter_mut().enumerate() {
@@ -2446,6 +2543,7 @@ impl eframe::App for App {
                                 if ui.checkbox(&mut ticked, "").changed() {
                                     self.proc_done[i] = ticked.then(|| now.clone());
                                     self.proc_auto[i] = false;
+                                    changed.push((i, ticked));
                                 }
                                 if editing {
                                     ui.add(egui::TextEdit::singleline(&mut step.text).desired_width(170.0));
@@ -2508,6 +2606,25 @@ impl eframe::App for App {
                             );
                         }
                     });
+                // Logged whether or not the daemon is connected: the operator did it either way.
+                for (i, on) in changed {
+                    let value = match m.hello.as_ref() {
+                        Some(h) => {
+                            self.asrun.mission = h.mission.clone();
+                            step_value_now(m, h, self.procedure[i].channel.as_deref(), held_at)
+                        }
+                        None => String::new(),
+                    };
+                    let kind = if on { "tick" } else { "untick" };
+                    self.asrun.log(
+                        kind,
+                        &now,
+                        Some(now_us as f64 / 1e6),
+                        Some(i + 1),
+                        &self.procedure[i].text.clone(),
+                        &value,
+                    );
+                }
                 if let Some((a, b)) = swap {
                     self.procedure.swap(a, b);
                     self.proc_done.swap(a, b);
@@ -2550,6 +2667,45 @@ impl eframe::App for App {
                     .small()
                     .color(dash::pal().dim),
                 );
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut self.asrun.note)
+                            .hint_text("a note for the record, then Enter")
+                            .desired_width(220.0),
+                    );
+                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (ui.button("log").clicked() || enter) && !self.asrun.note.trim().is_empty() {
+                        if let Some(h) = m.hello.as_ref() {
+                            self.asrun.mission = h.mission.clone();
+                        }
+                        let note = std::mem::take(&mut self.asrun.note);
+                        self.asrun.log("note", &now, Some(now_us as f64 / 1e6), None, note.trim(), "");
+                    }
+                });
+                // A browser tab has no folder: the lines go into the browser's storage as they're
+                // written, and the record downloads as the file a computer would have made.
+                #[cfg(target_arch = "wasm32")]
+                if let Some(name) = self.asrun.file_name() {
+                    if !self.asrun.unsaved.is_empty() {
+                        let lines = std::mem::take(&mut self.asrun.unsaved);
+                        self.asrun.error = match web::keep_asrun(&name, &lines) {
+                            Ok(()) => String::new(),
+                            Err(e) => format!("Not kept in this browser: {e}. Download the record now."),
+                        };
+                    }
+                    if ui.small_button("download as-run").clicked() {
+                        if let Err(e) = web::download(&name, self.asrun.jsonl().as_bytes(), "application/x-ndjson") {
+                            self.asrun.error = e;
+                        }
+                    }
+                }
+                let colour = if self.asrun.error.is_empty() {
+                    dash::pal().dim
+                } else {
+                    dash::pal().warn
+                };
+                ui.label(RichText::new(self.asrun.where_it_goes()).small().color(colour));
             });
         }
         let wide = |show: Show, need: f32| match show {
@@ -2586,6 +2742,14 @@ impl eframe::App for App {
             .map(|h| h.channels.iter().map(|c| c.name.clone()).collect())
             .unwrap_or_default();
         let limit_channels: Vec<downrange_core::schema::ChannelInfo> = m.hello.as_ref().map(|h| h.channels.clone()).unwrap_or_default();
+        if let Some(h) = m.hello.as_ref() {
+            if self.asrun.mission.is_empty() {
+                self.asrun.mission = h.mission.clone();
+            }
+        }
+        if self.asrun.events.is_empty() {
+            self.asrun.steps = self.procedure.iter().map(|s| s.text.clone()).collect();
+        }
         let units: Vec<(String, String)> = m
             .hello
             .as_ref()
@@ -2753,6 +2917,81 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("Downrange", options, Box::new(move |cc| Ok(Box::new(App::new(cc, addrs, opts)))))
+}
+
+/// Today's day number (days since 1970-01-01, UTC), for calibration due dates.
+fn today_day() -> i64 {
+    let secs = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    downrange_core::calib::day_of(secs)
+}
+
+/// "stand.pc: 34.000 bar", or a state's name, for a step's channel at its newest sample.
+fn step_value(probe: &dash::Ctx<'_>, h: &downrange_core::ipc::Hello, channel: Option<&str>) -> String {
+    let Some(c) = channel else { return String::new() };
+    let Some((_, v, st)) = probe.lookup(c) else {
+        return format!("{c}: no data");
+    };
+    let unit = h.channels.iter().find(|x| x.name == c).map(|x| x.unit.as_str()).unwrap_or("");
+    match st {
+        Some(s) => format!("{c}: {s}"),
+        None => format!("{c}: {v:.3} {unit}").trim_end().to_string(),
+    }
+}
+
+/// The same from the rings directly, at the held moment when the display is held.
+fn step_value_now(m: &Model, h: &downrange_core::ipc::Hello, channel: Option<&str>, held_at: Option<i64>) -> String {
+    let Some(c) = channel else { return String::new() };
+    let Some(info) = h.channels.iter().find(|x| x.name == c) else {
+        return format!("{c}: not a channel");
+    };
+    let Some(ring) = m.rings.get(info.id as usize) else {
+        return format!("{c}: no data");
+    };
+    let sample = match held_at {
+        Some(t) => ring
+            .lower_bound(t.saturating_add(1))
+            .checked_sub(1)
+            .filter(|k| *k >= ring.first())
+            .and_then(|k| ring.get(k)),
+        None => ring.latest(),
+    };
+    match sample {
+        None => format!("{c}: no data"),
+        Some((_, v, _)) => match info.state_name(v) {
+            Some(s) => format!("{c}: {s}"),
+            None => format!("{c}: {v:.3} {}", info.unit).trim_end().to_string(),
+        },
+    }
+}
+
+/// What changed between two sets of limits, one channel a clause: "stand.pc alarm above 450 -> 480".
+fn limit_changes(
+    channels: &[downrange_core::schema::ChannelInfo],
+    old: &[Option<downrange_core::limits::LimitSpec>],
+    new: &[Option<downrange_core::limits::LimitSpec>],
+) -> String {
+    let show = |v: Option<f64>| v.map_or("none".to_string(), |x| format!("{x}"));
+    let mut out = Vec::new();
+    for (i, c) in channels.iter().enumerate() {
+        let (a, b) = (
+            old.get(i).copied().flatten().unwrap_or_default(),
+            new.get(i).copied().flatten().unwrap_or_default(),
+        );
+        for (label, x, y) in [
+            ("alarm below", a.alarm_low, b.alarm_low),
+            ("warn below", a.warn_low, b.warn_low),
+            ("warn above", a.warn_high, b.warn_high),
+            ("alarm above", a.alarm_high, b.alarm_high),
+        ] {
+            if x != y {
+                out.push(format!("{} {label} {} -> {}", c.name, show(x), show(y)));
+            }
+        }
+    }
+    out.join("; ")
 }
 
 #[cfg(test)]

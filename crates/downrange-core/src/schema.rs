@@ -54,6 +54,48 @@ impl FieldType {
 fn one() -> f64 {
     1.0
 }
+
+/// A packet's vehicle time in microseconds. A field that is negative or not a number reads as 0.
+fn read_time(b: &[u8], src: TimeSrc) -> u64 {
+    let be = |at: usize, n: u8| b[at..at + n as usize].iter().fold(0u64, |a, &x| (a << 8) | x as u64);
+    match src {
+        TimeSrc::Field(offset, ty, us_per_count, big_endian) => {
+            let mut bytes = b[offset..offset + ty.size()].to_vec();
+            if big_endian {
+                bytes.reverse();
+            }
+            let raw = ty.read(&bytes);
+            if raw.is_finite() && raw >= 0.0 {
+                (raw * us_per_count).min(u64::MAX as f64) as u64
+            } else {
+                0
+            }
+        }
+        TimeSrc::Cuc { at, coarse, fine } => {
+            let secs = be(at, coarse);
+            let frac = be(at + coarse as usize, fine);
+            // fine / 2^(8 * fine octets) of a second, in microseconds, rounded down.
+            let us = if fine == 0 {
+                0
+            } else {
+                ((frac as u128 * 1_000_000) >> (8 * fine as u32)) as u64
+            };
+            secs.saturating_mul(1_000_000).saturating_add(us)
+        }
+        TimeSrc::Cds { at, day, sub } => {
+            let days = be(at, day);
+            let ms = be(at + day as usize, 4);
+            let extra = match sub {
+                2 => be(at + day as usize + 4, 2),             // microseconds of the millisecond
+                4 => be(at + day as usize + 4, 4) / 1_000_000, // picoseconds, to microseconds
+                _ => 0,
+            };
+            days.saturating_mul(86_400_000_000)
+                .saturating_add(ms.saturating_mul(1000))
+                .saturating_add(extra)
+        }
+    }
+}
 fn default_capacity() -> usize {
     1 << 18
 }
@@ -100,6 +142,9 @@ pub struct FieldDef {
     /// Several fields can read the same bytes this way; see `at`.
     #[serde(default)]
     pub bits: Option<[u8; 2]>,
+    /// With `bits`: the bits are a two's-complement signed number, as many CAN signals are.
+    #[serde(default)]
+    pub signed: bool,
     /// Byte offset of this field in the payload. Default: straight after the previous field.
     /// Lets several bit fields share one status word.
     #[serde(default)]
@@ -118,6 +163,9 @@ pub struct FieldDef {
     /// Warning and alarm bands for the converted value.
     #[serde(default)]
     pub limit: Option<LimitSpec>,
+    /// The sensor behind this field and its calibration record. See `calib.rs`.
+    #[serde(default)]
+    pub sensor: Option<crate::calib::SensorDef>,
 }
 
 /// A channel computed from other channels:
@@ -141,6 +189,130 @@ pub struct DerivedDef {
     pub limit: Option<LimitSpec>,
 }
 
+/// A CCSDS time code (CCSDS 301.0-B-4) inside a packet, with its P-field left out, as packet
+/// secondary headers carry it:
+///
+///   [packet.timecode]
+///   format = "cuc"        # seconds and a binary fraction: `coarse` (1-4) and `fine` (0-3) octets
+///   at = 0                # byte offset in the payload
+///   coarse = 4
+///   fine = 2
+///
+///   format = "cds"        # days, milliseconds of the day, then 0, 2 (us) or 4 (ps) octets
+///   day_octets = 2
+///   submillis_octets = 0
+///
+/// Vehicle time is the count from the code's epoch (1958-01-01 for CCSDS codes): Downrange
+/// doesn't convert TAI to UTC.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TimecodeDef {
+    pub format: String,
+    #[serde(default)]
+    pub at: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coarse: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fine: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_octets: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submillis_octets: Option<u8>,
+}
+
+/// One condition on a payload value: `{ at = 1, type = "u8", value = 3 }`, with optional
+/// `bits` and `endian` read the way a field's are.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SelectDef {
+    pub at: usize,
+    #[serde(rename = "type")]
+    pub ty: FieldType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bits: Option<[u8; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endian: Option<String>,
+    pub value: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Select {
+    at: usize,
+    size: usize,
+    big: bool,
+    lo: u8,
+    mask: u64,
+    value: u64,
+}
+
+impl Select {
+    fn holds(&self, data: &[u8]) -> bool {
+        let Some(b) = data.get(self.at..self.at + self.size) else { return false };
+        let mut le = [0u8; 8];
+        if self.big {
+            for (i, x) in b.iter().rev().enumerate() {
+                le[i] = *x;
+            }
+        } else {
+            le[..self.size].copy_from_slice(b);
+        }
+        (u64::from_le_bytes(le) >> self.lo) & self.mask == self.value
+    }
+}
+
+/// Where a packet's vehicle time comes from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TimeSrc {
+    /// A field: offset, type, microseconds a count, big-endian.
+    Field(usize, FieldType, f64, bool),
+    Cuc {
+        at: usize,
+        coarse: u8,
+        fine: u8,
+    },
+    Cds {
+        at: usize,
+        day: u8,
+        sub: u8,
+    },
+}
+
+impl TimeSrc {
+    fn end(&self) -> usize {
+        match *self {
+            TimeSrc::Field(o, t, ..) => o + t.size(),
+            TimeSrc::Cuc { at, coarse, fine } => at + (coarse + fine) as usize,
+            TimeSrc::Cds { at, day, sub } => at + (day + 4 + sub) as usize,
+        }
+    }
+}
+
+impl TimecodeDef {
+    fn compile(&self, packet: &str) -> Result<TimeSrc, String> {
+        match self.format.as_str() {
+            "cuc" => {
+                let (coarse, fine) = (self.coarse.unwrap_or(4), self.fine.unwrap_or(0));
+                if !(1..=4).contains(&coarse) || fine > 3 || self.day_octets.is_some() || self.submillis_octets.is_some() {
+                    return Err(format!(
+                        "packet '{packet}': a cuc timecode has coarse = 1 to 4 and fine = 0 to 3, and nothing else"
+                    ));
+                }
+                Ok(TimeSrc::Cuc { at: self.at, coarse, fine })
+            }
+            "cds" => {
+                let (day, sub) = (self.day_octets.unwrap_or(2), self.submillis_octets.unwrap_or(0));
+                if !matches!(day, 2 | 3) || !matches!(sub, 0 | 2 | 4) || self.coarse.is_some() || self.fine.is_some() {
+                    return Err(format!(
+                        "packet '{packet}': a cds timecode has day_octets = 2 or 3 and submillis_octets = 0, 2 or 4, and nothing else"
+                    ));
+                }
+                Ok(TimeSrc::Cds { at: self.at, day, sub })
+            }
+            other => Err(format!("packet '{packet}': timecode format '{other}' is not cuc or cds")),
+        }
+    }
+}
+
 /// How a datagram is turned into (packet id, vehicle time, payload).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -151,6 +323,15 @@ pub enum Framing {
     /// The datagram is the packet, exactly as an existing system already sends it.
     /// No header is added and none is expected. Loss and corruption cannot be detected.
     Raw,
+    /// Each datagram is one CCSDS space packet (CCSDS 133.0-B): a 6-byte primary header, then
+    /// the data field. Packets are told apart by APID (`apid` on each packet), field offsets
+    /// count from the start of the data field, and the 14-bit sequence count of each APID is
+    /// checked for gaps.
+    Ccsds,
+    /// Each datagram is one CAN frame: the identifier as 4 big-endian bytes (bit 31 set for a
+    /// 29-bit extended identifier), then the data bytes. Packets are told apart by `can_id`.
+    /// `downrange-feed --candump` makes these from candump output.
+    Can,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -158,6 +339,22 @@ pub enum Framing {
 pub struct PacketDef {
     pub id: u8,
     pub name: String,
+    /// CCSDS framing: the application process identifier this packet arrives with, 0 to 2047.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apid: Option<u16>,
+    /// CAN framing: the frame identifier, 11-bit or 29-bit. Write extended ones as they are;
+    /// `can_extended = true` says a small number is still a 29-bit identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_extended: bool,
+    /// A CCSDS time code in the packet, read as its vehicle time. Raw, CCSDS and CAN framing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timecode: Option<TimecodeDef>,
+    /// CCSDS and CAN framing: values in the payload that pick this packet when several share an
+    /// APID or CAN id, such as a PUS service type or a CAN multiplexor. All must hold.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub select: Vec<SelectDef>,
     /// Expected packets per second. Used with `store.retention_s` to size this packet's channel buffers.
     #[serde(default)]
     pub rate_hz: Option<f64>,
@@ -312,7 +509,21 @@ impl std::error::Error for SchemaError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeError {
     UnknownPacket(u8),
-    PayloadLength { packet_id: u8, expected: usize, actual: usize },
+    PayloadLength {
+        packet_id: u8,
+        expected: usize,
+        actual: usize,
+    },
+    /// CCSDS framing: an APID the mission doesn't list.
+    UnknownApid(u16),
+    /// CAN framing: an identifier the mission doesn't list (bit 31 set: extended).
+    UnknownCanId(u32),
+    /// CCSDS or CAN: the identifier is known, but no packet with it has a length and select
+    /// conditions that fit (the first such packet named).
+    NoSelectMatches(u8),
+    /// CCSDS framing: not a space packet (too short, a version other than 0, or a length field
+    /// that disagrees with the datagram).
+    BadSpacePacket(&'static str),
 }
 
 impl std::fmt::Display for DecodeError {
@@ -322,6 +533,13 @@ impl std::fmt::Display for DecodeError {
             DecodeError::PayloadLength { packet_id, expected, actual } => {
                 write!(f, "packet {packet_id}: schema says {expected} payload bytes, frame has {actual}")
             }
+            DecodeError::UnknownApid(a) => write!(f, "APID {a} is not in the mission schema"),
+            DecodeError::NoSelectMatches(id) => write!(
+                f,
+                "no packet sharing packet {id}'s identifier matches this one's length and select values"
+            ),
+            DecodeError::UnknownCanId(id) => write!(f, "CAN id {:#x} is not in the mission schema", id & 0x1fff_ffff),
+            DecodeError::BadSpacePacket(why) => write!(f, "not a CCSDS space packet: {why}"),
         }
     }
 }
@@ -346,6 +564,9 @@ pub struct ChannelInfo {
     pub states: Vec<(i64, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<LimitSpec>,
+    /// The sensor and its calibration, for a field that names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor: Option<crate::calib::SensorRecord>,
 }
 
 fn measured() -> String {
@@ -364,6 +585,7 @@ impl ChannelInfo {
             expr: None,
             states: Vec::new(),
             limit: None,
+            sensor: None,
         }
     }
 
@@ -419,7 +641,7 @@ struct FieldDec {
     ty: FieldType,
     big_endian: bool,
     /// (lowest bit, mask after shifting)
-    bits: Option<(u8, u64)>,
+    bits: Option<(u8, u64, bool)>,
     conv: Conv,
     channel: ChannelId,
 }
@@ -456,8 +678,11 @@ fn parse_states(what: &str, m: &Option<std::collections::BTreeMap<String, String
 struct Layout {
     payload_len: usize,
     fields: Vec<FieldDec>,
-    /// Raw framing: where the vehicle timestamp is and how many microseconds one count is worth.
-    time: Option<(usize, FieldType, f64)>,
+    /// Raw and CCSDS framing: where the vehicle timestamp is, its type, how many microseconds
+    /// one count is worth, and whether it is big-endian.
+    time: Option<TimeSrc>,
+    /// Conditions that pick this packet among others with the same APID or CAN id.
+    select: Vec<Select>,
 }
 
 /// A validated mission schema, compiled for decoding.
@@ -481,6 +706,10 @@ pub struct Mission {
     pub framing: Framing,
     raw_id_offset: Option<usize>,
     raw_single: Option<u8>,
+    /// CCSDS framing: APID to packet id.
+    apids: Vec<(u16, u8)>,
+    /// CAN framing: identifier (bit 31 set if extended) to packet id.
+    can_ids: Vec<(u32, u8)>,
     pub analysis: Option<AnalysisSpec>,
     /// Derived channels in evaluation order. Each may read the ones before it.
     pub derived: Vec<Derived>,
@@ -621,9 +850,14 @@ impl Mission {
                                 "{name}: bits = [{lo}, {n}] needs an unsigned integer type and must fit in its {width} bits"
                             ));
                         }
-                        Some((lo, if n == 64 { u64::MAX } else { (1u64 << n) - 1 }))
+                        Some((lo, if n == 64 { u64::MAX } else { (1u64 << n) - 1 }, f.signed))
                     }
                 };
+                if f.signed && f.bits.is_none() {
+                    return bad(format!(
+                        "{name}: signed = true goes with bits; for a whole signed field use an i8, i16, i32 or i64 type"
+                    ));
+                }
                 if let Some(at) = f.at {
                     if at > MAX_PAYLOAD {
                         return bad(format!("{name}: at = {at} is beyond the largest payload"));
@@ -641,6 +875,17 @@ impl Mission {
                     return bad("more than 65535 channels".into());
                 }
                 let id = ChannelId(channels.len() as u16);
+                let sensor = match &f.sensor {
+                    Some(sd) => {
+                        let conversion = match (&f.poly, &f.table) {
+                            (Some(p), _) => format!("poly {p:?}, lowest power first"),
+                            (None, Some(t)) => format!("table of {} points", t.len()),
+                            (None, None) => format!("raw * {} + {}", f.scale, f.offset),
+                        };
+                        Some(sd.record(&name, conversion).map_err(SchemaError::Invalid)?)
+                    }
+                    None => None,
+                };
                 channels.push(ChannelInfo {
                     id: id.0,
                     name,
@@ -650,6 +895,7 @@ impl Mission {
                     expr: None,
                     states,
                     limit: f.limit,
+                    sensor,
                 });
                 capacities.push(packet_capacity);
                 fields.push(FieldDec {
@@ -671,7 +917,7 @@ impl Mission {
                     if time_field.is_some() {
                         return bad(format!("packet '{}' marks more than one field as its timestamp", p.name));
                     }
-                    time_field = Some((offset, f.ty, us_per_count));
+                    time_field = Some(TimeSrc::Field(offset, f.ty, us_per_count, big_endian));
                 }
                 offset += f.ty.size();
                 // With `at`, fields can overlap or go backwards. The payload ends at the furthest byte any field reads.
@@ -680,11 +926,126 @@ impl Mission {
             if end > MAX_PAYLOAD {
                 return bad(format!("packet '{}' payload is {end} bytes, max is {MAX_PAYLOAD}", p.name));
             }
+            if let Some(tc) = &p.timecode {
+                if time_field.is_some() {
+                    return bad(format!("packet '{}' has both a timecode and a field marked time; keep one", p.name));
+                }
+                let src = tc.compile(&p.name).map_err(SchemaError::Invalid)?;
+                end = end.max(src.end());
+                time_field = Some(src);
+            }
+            if end > MAX_PAYLOAD {
+                return bad(format!("packet '{}' payload is {end} bytes, max is {MAX_PAYLOAD}", p.name));
+            }
+            let mut select = Vec::new();
+            for c in &p.select {
+                let unsigned = matches!(c.ty, FieldType::U8 | FieldType::U16 | FieldType::U32 | FieldType::U64);
+                let width = (c.ty.size() * 8) as u32;
+                let (lo, n) = match c.bits {
+                    Some([lo, n]) => (lo, n),
+                    None => (0, width as u8),
+                };
+                if !unsigned || n == 0 || lo as u32 + n as u32 > width {
+                    return bad(format!("packet '{}': a select needs an unsigned type and bits that fit in it", p.name));
+                }
+                let mask = if n == 64 { u64::MAX } else { (1u64 << n) - 1 };
+                if c.value > mask {
+                    return bad(format!("packet '{}': select value {} doesn't fit in {n} bits", p.name, c.value));
+                }
+                let big = match c.endian.as_deref() {
+                    None | Some("little") => false,
+                    Some("big") => true,
+                    Some(o) => return bad(format!("packet '{}': select endian '{o}' is not little or big", p.name)),
+                };
+                end = end.max(c.at + c.ty.size());
+                select.push(Select {
+                    at: c.at,
+                    size: c.ty.size(),
+                    big,
+                    lo,
+                    mask,
+                    value: c.value,
+                });
+            }
+            if !select.is_empty() && !matches!(file.link.framing, Framing::Ccsds | Framing::Can) {
+                return bad(format!("packet '{}': select only applies with CCSDS or CAN framing", p.name));
+            }
+            if end > MAX_PAYLOAD {
+                return bad(format!("packet '{}' payload is {end} bytes, max is {MAX_PAYLOAD}", p.name));
+            }
             layouts[p.id as usize] = Some(Layout {
                 payload_len: end,
                 fields,
                 time: time_field,
+                select,
             });
+        }
+        let mut apids: Vec<(u16, u8)> = Vec::new();
+        if file.link.framing == Framing::Ccsds {
+            if file.link.raw_id_offset.is_some() {
+                return bad("CCSDS framing tells packets apart by APID; remove link.raw_id_offset".into());
+            }
+            for p in &file.packets {
+                let a = p
+                    .apid
+                    .ok_or(SchemaError::Invalid(format!("packet '{}': CCSDS framing needs an apid", p.name)))?;
+                if a > 2047 {
+                    return bad(format!("packet '{}': apid {a} is past 2047, the largest an 11-bit APID holds", p.name));
+                }
+                if p.select.is_empty() {
+                    if let Some((_, other)) = apids
+                        .iter()
+                        .find(|(x, id)| *x == a && file.packets.iter().any(|q| q.id == *id && q.select.is_empty()))
+                    {
+                        return bad(format!(
+                            "packets {other} and {} both have apid {a} and no select to tell them apart",
+                            p.id
+                        ));
+                    }
+                }
+                apids.push((a, p.id));
+            }
+        } else if let Some(p) = file.packets.iter().find(|p| p.apid.is_some()) {
+            return bad(format!(
+                "packet '{}' has an apid, which only applies with link.framing = \"ccsds\"",
+                p.name
+            ));
+        }
+        let mut can_ids: Vec<(u32, u8)> = Vec::new();
+        if file.link.framing == Framing::Can {
+            if file.link.raw_id_offset.is_some() {
+                return bad("CAN framing tells packets apart by can_id; remove link.raw_id_offset".into());
+            }
+            for p in &file.packets {
+                let id = p
+                    .can_id
+                    .ok_or(SchemaError::Invalid(format!("packet '{}': CAN framing needs a can_id", p.name)))?;
+                if id > 0x1fff_ffff {
+                    return bad(format!("packet '{}': can_id {id:#x} is wider than 29 bits", p.name));
+                }
+                // The key matches the datagram's first 4 bytes: bit 31 for an extended identifier.
+                let key = if p.can_extended || id > 0x7ff { id | 0x8000_0000 } else { id };
+                if p.select.is_empty() {
+                    if let Some((_, other)) = can_ids
+                        .iter()
+                        .find(|(k, id)| *k == key && file.packets.iter().any(|q| q.id == *id && q.select.is_empty()))
+                    {
+                        return bad(format!(
+                            "packets {other} and {} both have can_id {id:#x} and no select to tell them apart",
+                            p.id
+                        ));
+                    }
+                }
+                if layouts[p.id as usize].as_ref().is_some_and(|l| l.payload_len > 64) {
+                    return bad(format!("packet '{}': a CAN frame carries at most 64 data bytes", p.name));
+                }
+                can_ids.push((key, p.id));
+            }
+        } else if let Some(p) = file.packets.iter().find(|p| p.can_id.is_some() || p.can_extended) {
+            return bad(format!(
+                "packet '{}' has a can_id, which only applies with link.framing = \"can\"",
+                p.name
+            ));
         }
         if file.link.framing == Framing::Raw {
             match file.link.raw_id_offset {
@@ -696,8 +1057,8 @@ impl Mission {
                 }
                 _ => {}
             }
-        } else if file.link.raw_id_offset.is_some() || layouts.iter().flatten().any(|l| l.time.is_some()) {
-            return bad("raw_id_offset and field time markers only apply with link.framing = \"raw\"".into());
+        } else if file.link.framing == Framing::Vtp && (file.link.raw_id_offset.is_some() || layouts.iter().flatten().any(|l| l.time.is_some())) {
+            return bad("raw_id_offset and field time markers only apply with link.framing = \"raw\" or \"ccsds\"".into());
         }
         let raw_single = (file.packets.len() == 1).then(|| file.packets[0].id);
         // Enforce the memory budget: scale every capacity by the same factor.
@@ -751,6 +1112,7 @@ impl Mission {
                 expr: Some(d.expr.clone()),
                 states: parse_states(&d.name, &d.states)?,
                 limit: d.limit,
+                sensor: None,
             });
             derived.push(Derived { channel: id, expr, inputs });
         }
@@ -882,13 +1244,22 @@ impl Mission {
             // The counter wraps in its own unit. Under VTP that unit is microseconds.
             // Under raw framing it is whatever the timestamp field counts in.
             time_wrap_us: file.link.time_wrap_bits.map(|b| {
-                let per_count = layouts.iter().flatten().find_map(|l| l.time).map_or(1.0, |t| t.2);
+                let per_count = layouts
+                    .iter()
+                    .flatten()
+                    .find_map(|l| match l.time {
+                        Some(TimeSrc::Field(_, _, us, _)) => Some(us),
+                        _ => None,
+                    })
+                    .unwrap_or(1.0);
                 ((1u64 << b) as f64 * per_count) as u64
             }),
             clock_reset_us: (file.link.clock_reset_s * 1e6) as i64,
             framing: file.link.framing,
             raw_id_offset: file.link.raw_id_offset,
             raw_single,
+            apids,
+            can_ids,
             analysis,
             derived,
             limits,
@@ -925,20 +1296,119 @@ impl Mission {
                 actual: datagram.len(),
             });
         }
-        let time = layout.time.map(|(offset, ty, us_per_count)| {
-            let raw = ty.read(&datagram[offset..offset + ty.size()]);
-            if raw.is_finite() && raw >= 0.0 {
-                (raw * us_per_count).min(u64::MAX as f64) as u64
-            } else {
-                0
-            }
-        });
+        let time = layout.time.map(|t| read_time(datagram, t));
         Ok((
             Header {
                 packet_id,
                 seq: 0,
                 t_vehicle_us: time.unwrap_or(0),
                 payload_len: datagram.len() as u16,
+            },
+            time,
+        ))
+    }
+
+    /// Among the packets with this APID or CAN id, the one whose length and select conditions
+    /// fit the data. Ones with conditions are tried first; one without is the fallback.
+    fn pick(&self, ids: impl Iterator<Item = u8> + Clone, data: &[u8]) -> Result<u8, DecodeError> {
+        let mut seen = None;
+        for with_select in [true, false] {
+            for id in ids.clone() {
+                let Some(l) = self.layouts[id as usize].as_ref() else { continue };
+                if l.select.is_empty() == with_select {
+                    continue;
+                }
+                seen.get_or_insert((id, l.payload_len));
+                if l.payload_len == data.len() && l.select.iter().all(|c| c.holds(data)) {
+                    return Ok(id);
+                }
+            }
+        }
+        Err(match seen {
+            // One packet, wrong length: say so the way other framings do.
+            Some((packet_id, expected)) if ids.clone().count() == 1 => DecodeError::PayloadLength {
+                packet_id,
+                expected,
+                actual: data.len(),
+            },
+            Some((packet_id, _)) => DecodeError::NoSelectMatches(packet_id),
+            None => DecodeError::UnknownPacket(0),
+        })
+    }
+
+    /// CCSDS framing: read the primary header, find the packet by APID, and return a header to
+    /// decode the data field with, the timestamp if the packet has one, and the APID and
+    /// 14-bit sequence count for the caller's gap check. The payload is `&datagram[6..]`.
+    pub fn ccsds_header(&self, datagram: &[u8]) -> Result<(Header, Option<u64>, u16, u16), DecodeError> {
+        if datagram.len() < 7 {
+            return Err(DecodeError::BadSpacePacket("shorter than a 6-byte header and 1 byte of data"));
+        }
+        let w0 = u16::from_be_bytes([datagram[0], datagram[1]]);
+        if w0 >> 13 != 0 {
+            return Err(DecodeError::BadSpacePacket("version number is not 0"));
+        }
+        let apid = w0 & 0x07ff;
+        let w1 = u16::from_be_bytes([datagram[2], datagram[3]]);
+        if w1 >> 14 != 0b11 {
+            return Err(DecodeError::BadSpacePacket(
+                "a segment of a larger packet; segmented packets aren't reassembled",
+            ));
+        }
+        let count = w1 & 0x3fff;
+        let len = u16::from_be_bytes([datagram[4], datagram[5]]) as usize + 1;
+        if len != datagram.len() - 6 {
+            return Err(DecodeError::BadSpacePacket("its length field disagrees with the datagram"));
+        }
+        if !self.apids.iter().any(|(a, _)| *a == apid) {
+            return Err(DecodeError::UnknownApid(apid));
+        }
+        let data = &datagram[6..];
+        let packet_id = self.pick(self.apids.iter().filter(|(a, _)| *a == apid).map(|(_, id)| *id), data)?;
+        let layout = self.layouts[packet_id as usize].as_ref().ok_or(DecodeError::UnknownPacket(packet_id))?;
+        let time = layout.time.map(|t| read_time(data, t));
+        Ok((
+            Header {
+                packet_id,
+                seq: 0,
+                t_vehicle_us: time.unwrap_or(0),
+                payload_len: data.len() as u16,
+            },
+            time,
+            apid,
+            count,
+        ))
+    }
+
+    /// CAN framing: find the packet by identifier. The payload is `&datagram[4..]`, and a frame
+    /// shorter or longer than the packet's fields is a payload length error.
+    pub fn can_header(&self, datagram: &[u8]) -> Result<(Header, Option<u64>), DecodeError> {
+        if datagram.len() < 4 {
+            return Err(DecodeError::PayloadLength {
+                packet_id: 0,
+                expected: 4,
+                actual: datagram.len(),
+            });
+        }
+        let raw = u32::from_be_bytes([datagram[0], datagram[1], datagram[2], datagram[3]]);
+        // Bit 31 says extended; bits 29 and 30 (SocketCAN's RTR and error flags) are not ours.
+        let key = if raw & 0x8000_0000 != 0 {
+            (raw & 0x1fff_ffff) | 0x8000_0000
+        } else {
+            raw & 0x7ff
+        };
+        if !self.can_ids.iter().any(|(k, _)| *k == key) {
+            return Err(DecodeError::UnknownCanId(key));
+        }
+        let data = &datagram[4..];
+        let packet_id = self.pick(self.can_ids.iter().filter(|(k, _)| *k == key).map(|(_, id)| *id), data)?;
+        let layout = self.layouts[packet_id as usize].as_ref().ok_or(DecodeError::UnknownPacket(packet_id))?;
+        let time = layout.time.map(|t| read_time(data, t));
+        Ok((
+            Header {
+                packet_id,
+                seq: 0,
+                t_vehicle_us: time.unwrap_or(0),
+                payload_len: data.len() as u16,
             },
             time,
         ))
@@ -1006,7 +1476,7 @@ impl Mission {
             } else {
                 f.ty.read(bytes)
             };
-            if let Some((lo, mask)) = f.bits {
+            if let Some((lo, mask, signed)) = f.bits {
                 // Bit fields are unsigned integers of at most 64 bits. Read them exactly, not through f64.
                 let mut le = [0u8; 8];
                 if f.big_endian {
@@ -1016,7 +1486,15 @@ impl Mission {
                 } else {
                     le[..n].copy_from_slice(bytes);
                 }
-                raw = ((u64::from_le_bytes(le) >> lo) & mask) as f64;
+                let v = (u64::from_le_bytes(le) >> lo) & mask;
+                // Sign-extend from the top bit of the field.
+                raw = if signed && mask != u64::MAX && v > mask >> 1 {
+                    v as f64 - (mask as f64 + 1.0)
+                } else if signed {
+                    v as i64 as f64
+                } else {
+                    v as f64
+                };
             }
             sink(f.channel, f.conv.apply(raw));
         }
@@ -1386,5 +1864,265 @@ name = "pwr"
         let bad_type = GOOD.replace("\"f32\"", "\"f16\"");
         assert!(matches!(Mission::from_toml(&bad_type), Err(SchemaError::Parse(_))));
         assert!(Mission::from_toml("not toml [").is_err());
+    }
+
+    const CCSDS: &str = r#"
+downrange_schema = 2
+[mission]
+name = "cubesat"
+[link]
+framing = "ccsds"
+[[packet]]
+id = 1
+name = "hk"
+apid = 100
+  [[packet.field]]
+  name = "t"
+  type = "u32"
+  endian = "big"
+  time = "s"
+  [[packet.field]]
+  name = "vbat"
+  type = "u16"
+  endian = "big"
+  scale = 0.001
+  unit = "V"
+[[packet]]
+id = 2
+name = "adcs"
+apid = 2047
+  [[packet.field]]
+  name = "mode"
+  type = "u8"
+"#;
+
+    /// A space packet: version 0, type 0, no secondary header flag, unsegmented.
+    fn space_packet(apid: u16, count: u16, data: &[u8]) -> Vec<u8> {
+        let mut p = Vec::new();
+        p.extend_from_slice(&(apid & 0x07ff).to_be_bytes());
+        p.extend_from_slice(&(0xc000 | (count & 0x3fff)).to_be_bytes());
+        p.extend_from_slice(&((data.len() - 1) as u16).to_be_bytes());
+        p.extend_from_slice(data);
+        p
+    }
+
+    #[test]
+    fn ccsds_packets_are_found_by_apid_with_big_endian_time() {
+        let m = Mission::from_toml(CCSDS).unwrap();
+        assert_eq!(m.framing, Framing::Ccsds);
+        let mut data = 1_000u32.to_be_bytes().to_vec();
+        data.extend_from_slice(&7_412u16.to_be_bytes());
+        let p = space_packet(100, 5, &data);
+        let (h, t, apid, count) = m.ccsds_header(&p).unwrap();
+        assert_eq!((h.packet_id, t, apid, count), (1, Some(1_000_000_000), 100, 5));
+        let mut got = Vec::new();
+        m.decode(&h, &p[6..], |c, v| got.push((c.0, v))).unwrap();
+        assert!((got[1].1 - 7.412).abs() < 1e-12, "{got:?}");
+        let (h, t, ..) = m.ccsds_header(&space_packet(2047, 16383, &[3])).unwrap();
+        assert_eq!((h.packet_id, t), (2, None));
+    }
+
+    #[test]
+    fn what_isnt_a_space_packet_for_this_mission_is_refused() {
+        let m = Mission::from_toml(CCSDS).unwrap();
+        assert_eq!(m.ccsds_header(&space_packet(5, 0, &[1])).unwrap_err(), DecodeError::UnknownApid(5));
+        let mut v1 = space_packet(2047, 0, &[1]);
+        v1[0] |= 0x20;
+        assert!(m.ccsds_header(&v1).unwrap_err().to_string().contains("version"));
+        let mut seg = space_packet(2047, 0, &[1]);
+        seg[2] &= 0x3f;
+        assert!(m.ccsds_header(&seg).unwrap_err().to_string().contains("segment"));
+        let mut long = space_packet(2047, 0, &[1]);
+        long.push(0);
+        assert!(m.ccsds_header(&long).unwrap_err().to_string().contains("length field"));
+        assert!(matches!(
+            m.ccsds_header(&space_packet(2047, 0, &[1, 2])),
+            Err(DecodeError::PayloadLength { .. })
+        ));
+        assert!(m.ccsds_header(&[0; 6]).is_err());
+    }
+
+    #[test]
+    fn ccsds_missions_must_give_each_packet_its_own_apid() {
+        let err = |t: &str| Mission::from_toml(t).unwrap_err().to_string();
+        assert!(err(&CCSDS.replace("apid = 2047", "apid = 100")).contains("both have apid 100"));
+        assert!(err(&CCSDS.replace("apid = 2047", "apid = 2048")).contains("past 2047"));
+        assert!(err(&CCSDS.replace("apid = 2047\n", "")).contains("needs an apid"));
+        assert!(err(&CCSDS.replace("framing = \"ccsds\"", "framing = \"vtp\"")).contains("only applies with"));
+    }
+
+    #[test]
+    fn a_big_endian_raw_timestamp_is_read_big_endian() {
+        let text = r#"
+downrange_schema = 2
+[mission]
+name = "r"
+[link]
+framing = "raw"
+[[packet]]
+id = 1
+name = "p"
+  [[packet.field]]
+  name = "t"
+  type = "u32"
+  endian = "big"
+  time = "ms"
+"#;
+        let m = Mission::from_toml(text).unwrap();
+        let (_, t) = m.raw_header(&258u32.to_be_bytes()).unwrap();
+        assert_eq!(t, Some(258_000));
+    }
+
+    #[test]
+    fn signed_bit_fields_sign_extend() {
+        let text = r#"
+downrange_schema = 2
+[mission]
+name = "s"
+[[packet]]
+id = 1
+name = "p"
+  [[packet.field]]
+  name = "temp"
+  type = "u16"
+  bits = [4, 12]
+  signed = true
+  scale = 0.1
+  [[packet.field]]
+  name = "flag"
+  type = "u16"
+  at = 0
+  bits = [0, 4]
+"#;
+        let m = Mission::from_toml(text).unwrap();
+        let h = Header {
+            packet_id: 1,
+            seq: 0,
+            t_vehicle_us: 0,
+            payload_len: 2,
+        };
+        let decode = |w: u16| {
+            let mut got = Vec::new();
+            m.decode(&h, &w.to_le_bytes(), |_, v| got.push(v)).unwrap();
+            got
+        };
+        // 12 bits of 0xFFE = -2, then 0x7FF = 2047 and 0x800 = -2048.
+        assert_eq!(decode((0xFFE << 4) | 0x5), vec![-0.2, 5.0]);
+        assert!((decode(0x7FF << 4)[0] - 204.7).abs() < 1e-9);
+        assert!((decode(0x800 << 4)[0] + 204.8).abs() < 1e-9);
+        let no_bits = text.replace("  bits = [4, 12]\n", "");
+        assert!(Mission::from_toml(&no_bits)
+            .unwrap_err()
+            .to_string()
+            .contains("signed = true goes with bits"));
+    }
+
+    #[test]
+    fn cuc_and_cds_time_codes_give_the_packet_time() {
+        let text = |tc: &str| {
+            format!(
+                r#"
+downrange_schema = 2
+[mission]
+name = "t"
+[link]
+framing = "ccsds"
+[[packet]]
+id = 1
+name = "hk"
+apid = 7
+  [packet.timecode]
+{tc}
+  [[packet.field]]
+  name = "v"
+  type = "u8"
+  at = 8
+"#
+            )
+        };
+        let pkt = |data: &[u8]| {
+            let mut p = vec![0x00, 7, 0xc0, 0, 0, (data.len() - 1) as u8];
+            p.extend_from_slice(data);
+            p
+        };
+        // CUC 4+2: 2_000_000_000 s and 0x8000/0x10000 = half a second.
+        let m = Mission::from_toml(&text("  format = \"cuc\"\n  coarse = 4\n  fine = 2")).unwrap();
+        let mut d = 2_000_000_000u32.to_be_bytes().to_vec();
+        d.extend_from_slice(&[0x80, 0x00, 0, 0, 9]);
+        let (_, t, ..) = m.ccsds_header(&pkt(&d)).unwrap();
+        assert_eq!(t, Some(2_000_000_000_500_000));
+        // CDS 2-byte day, ms of day, 2 bytes of microseconds: day 24855, 12:00:00.250, +125 us.
+        let m = Mission::from_toml(&text("  format = \"cds\"\n  day_octets = 2\n  submillis_octets = 2")).unwrap();
+        let mut d = 24_855u16.to_be_bytes().to_vec();
+        d.extend_from_slice(&43_200_250u32.to_be_bytes());
+        d.extend_from_slice(&125u16.to_be_bytes());
+        d.push(9);
+        let (_, t, ..) = m.ccsds_header(&pkt(&d)).unwrap();
+        assert_eq!(t, Some(24_855 * 86_400_000_000 + 43_200_250_000 + 125));
+        // A timecode past the fields still counts in the payload length; bad shapes are refused.
+        assert!(Mission::from_toml(&text("  format = \"cuc\"\n  coarse = 5")).is_err());
+        assert!(Mission::from_toml(&text("  format = \"cds\"\n  submillis_octets = 3")).is_err());
+        assert!(Mission::from_toml(&text("  format = \"gps\""))
+            .unwrap_err()
+            .to_string()
+            .contains("not cuc or cds"));
+    }
+
+    #[test]
+    fn packets_sharing_an_apid_are_picked_by_select() {
+        let text = r#"
+downrange_schema = 2
+[mission]
+name = "pus"
+[link]
+framing = "ccsds"
+[[packet]]
+id = 1
+name = "hk"
+apid = 50
+select = [{ at = 0, type = "u8", value = 3 }, { at = 1, type = "u8", value = 25 }]
+  [[packet.field]]
+  name = "v"
+  type = "u16"
+  at = 2
+  endian = "big"
+[[packet]]
+id = 2
+name = "event"
+apid = 50
+select = [{ at = 0, type = "u8", value = 5 }]
+  [[packet.field]]
+  name = "code"
+  type = "u8"
+  at = 2
+[[packet]]
+id = 3
+name = "other"
+apid = 50
+  [[packet.field]]
+  name = "raw"
+  type = "u32"
+"#;
+        let m = Mission::from_toml(text).unwrap();
+        let pkt = |data: &[u8]| {
+            let mut p = vec![0x00, 50, 0xc0, 0, 0, (data.len() - 1) as u8];
+            p.extend_from_slice(data);
+            p
+        };
+        assert_eq!(m.ccsds_header(&pkt(&[3, 25, 1, 2])).unwrap().0.packet_id, 1);
+        assert_eq!(m.ccsds_header(&pkt(&[5, 0, 9])).unwrap().0.packet_id, 2);
+        // Service 3, subservice 26: not housekeeping; same length as "other", which takes it.
+        assert_eq!(m.ccsds_header(&pkt(&[3, 26, 1, 2])).unwrap().0.packet_id, 3);
+        assert!(matches!(m.ccsds_header(&pkt(&[9, 9, 9, 9, 9])), Err(DecodeError::NoSelectMatches(_))));
+        let twice = text.replace("select = [{ at = 0, type = \"u8\", value = 5 }]\n", "");
+        assert!(Mission::from_toml(&twice)
+            .unwrap_err()
+            .to_string()
+            .contains("no select to tell them apart"));
+        let vtp = "downrange_schema = 2\n[mission]\nname = \"x\"\n[[packet]]\nid = 1\nname = \"p\"\nselect = [{ at = 0, type = \"u8\", value = 1 }]\n  [[packet.field]]\n  name = \"a\"\n  type = \"u8\"\n";
+        assert!(Mission::from_toml(vtp)
+            .unwrap_err()
+            .to_string()
+            .contains("only applies with CCSDS or CAN"));
     }
 }

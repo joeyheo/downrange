@@ -17,7 +17,10 @@
 //! decoding or recording, a stalled client stops nothing.
 
 pub mod analysis;
+pub mod asrun;
+pub mod calib;
 pub mod fuzzing;
+pub mod hotfire;
 pub mod import;
 pub mod monitor;
 pub mod plugin;
@@ -27,7 +30,9 @@ pub mod require;
 pub mod rocket;
 pub mod server;
 pub mod tab;
+pub mod timesrc;
 pub mod update;
+pub mod video;
 pub mod web;
 
 use std::io;
@@ -43,7 +48,7 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use downrange_core::clock::{ClockTracker, ClockVerdict};
 use downrange_core::hist::Histogram;
-use downrange_core::ipc::{Health, ANA_FAILED, ANA_OFF, ANA_ON, REC_FAILED, REC_OFF, REC_ON};
+use downrange_core::ipc::{Health, ANA_FAILED, ANA_OFF, ANA_ON, REC_FAILED, REC_OFF, REC_ON, TIME_GPS, TIME_GPS_WAITING};
 use downrange_core::schema::{Framing, Mission};
 use downrange_core::store::ChannelStore;
 use downrange_core::wire::{self, Header, SeqStatus, SeqTracker, WireError, MAX_FRAME};
@@ -96,6 +101,8 @@ counters! {
     clock_epochs, clock_wraps, clock_drift_ppb, store_bytes, store_bytes_max, store_evicted,
     ana_state, ana_samples, ana_dropped, ana_enq, ana_deq, ana_events, ana_predictions, ana_digest, rec_segments,
     alarms_warn, alarms_alarm, alarm_changes, alarm_digest,
+    time_source, time_offset_us, time_last_mono_ns, time_bad,
+    cam_frames, cam_bytes, cam_dropped,
 }
 
 impl Stats {
@@ -163,6 +170,18 @@ impl Stats {
             alarms_alarm: g(&self.alarms_alarm),
             alarm_changes: g(&self.alarm_changes),
             rec_segments: g(&self.rec_segments),
+            time_source: match g(&self.time_source) {
+                TIME_GPS if now_ns.saturating_sub(g(&self.time_last_mono_ns)) > timesrc::STALE_NS => TIME_GPS_WAITING,
+                s => s,
+            },
+            time_offset_us: g(&self.time_offset_us),
+            time_age_ms: match g(&self.time_last_mono_ns) {
+                0 => u64::MAX,
+                t => now_ns.saturating_sub(t) / 1_000_000,
+            },
+            time_bad: g(&self.time_bad),
+            cam_frames: g(&self.cam_frames),
+            cam_dropped: g(&self.cam_dropped),
         }
     }
 }
@@ -180,6 +199,12 @@ pub struct DecodeCore {
     clock: ClockTracker,
     held: Vec<HeldFrame>,
     raw_seq: u32,
+    /// CCSDS framing: last sequence count seen per APID, and what the gaps add up to.
+    ccsds_last: Vec<Option<u16>>,
+    ccsds_lost: u64,
+    ccsds_late: u64,
+    /// The next stored frame follows a gap in its APID's sequence count.
+    ccsds_gap: bool,
     tap_mask: Vec<bool>,
     /// Samples stored by the last `handle` call on channels an analysis module listens to.
     pub tapped: Vec<Tap>,
@@ -226,6 +251,10 @@ impl DecodeCore {
             clock,
             held: Vec::new(),
             raw_seq: 0,
+            ccsds_last: vec![None; 2048],
+            ccsds_lost: 0,
+            ccsds_late: 0,
+            ccsds_gap: false,
             tap_mask,
             tapped: Vec::new(),
             digest: Digest::default(),
@@ -262,6 +291,47 @@ impl DecodeCore {
                     header.seq = self.raw_seq;
                     self.raw_seq = self.raw_seq.wrapping_add(1);
                     (header, data)
+                }
+                Err(_) => {
+                    stats.decode_errors.fetch_add(1, Relaxed);
+                    return false;
+                }
+            },
+            Framing::Can => match self.mission.can_header(data) {
+                Ok((mut header, time)) => {
+                    header.t_vehicle_us = time.unwrap_or(rx_mono_ns / 1000);
+                    header.seq = self.raw_seq;
+                    self.raw_seq = self.raw_seq.wrapping_add(1);
+                    (header, &data[4..])
+                }
+                Err(_) => {
+                    stats.decode_errors.fetch_add(1, Relaxed);
+                    return false;
+                }
+            },
+            Framing::Ccsds => match self.mission.ccsds_header(data) {
+                Ok((mut header, time, apid, count)) => {
+                    header.t_vehicle_us = time.unwrap_or(rx_mono_ns / 1000);
+                    header.seq = self.raw_seq;
+                    self.raw_seq = self.raw_seq.wrapping_add(1);
+                    // Each APID counts 0 to 16383 and wraps. Forward by more than one is that many
+                    // lost; backward is a repeat or a packet out of order.
+                    let last = &mut self.ccsds_last[apid as usize];
+                    if let Some(l) = *last {
+                        let d = count.wrapping_sub(l.wrapping_add(1)) & 0x3fff;
+                        if d < 8192 {
+                            if d > 0 {
+                                self.ccsds_lost += d as u64;
+                                self.ccsds_gap = true;
+                            }
+                            *last = Some(count);
+                        } else {
+                            self.ccsds_late += 1;
+                        }
+                    } else {
+                        *last = Some(count);
+                    }
+                    (header, &data[6..])
                 }
                 Err(_) => {
                     stats.decode_errors.fetch_add(1, Relaxed);
@@ -313,8 +383,11 @@ impl DecodeCore {
         if let SeqStatus::Gap(_) = self.seq.observe(header.seq) {
             q |= quality::AFTER_GAP;
         }
-        stats.seq_lost.store(self.seq.lost_estimate(), Relaxed);
-        stats.seq_late.store(self.seq.late_frames, Relaxed);
+        if std::mem::take(&mut self.ccsds_gap) {
+            q |= quality::AFTER_GAP;
+        }
+        stats.seq_lost.store(self.seq.lost_estimate() + self.ccsds_lost, Relaxed);
+        stats.seq_late.store(self.seq.late_frames + self.ccsds_late, Relaxed);
         stats.seq_dup.store(self.seq.duplicate_frames, Relaxed);
         let (mut stored, mut late) = (0u64, 0u64);
         let (digest, tap_mask, tapped, updated) = (&mut self.digest, &self.tap_mask, &mut self.tapped, &mut self.updated);
@@ -439,6 +512,14 @@ pub struct Options {
     pub analysis: bool,
     /// Capacity of the queue feeding the analysis module, in frames.
     pub analysis_queue: usize,
+    /// A GPS receiver to take UTC from. None: this computer's clock, as it is.
+    pub gps_time: Option<timesrc::Source>,
+    /// Cameras to record with the telemetry, by name.
+    pub cameras: Vec<(String, video::Source)>,
+    /// Camera frames a second, at most, per camera.
+    pub camera_fps: f64,
+    /// Keep `<dir>/<camera>.jpg` as the newest frame, live and on replay.
+    pub camera_out: Option<PathBuf>,
 }
 
 impl Options {
@@ -454,6 +535,10 @@ impl Options {
             client_hz: 30,
             analysis: true,
             analysis_queue: 8192,
+            gps_time: None,
+            cameras: Vec::new(),
+            camera_fps: 10.0,
+            camera_out: None,
         }
     }
 }
@@ -585,17 +670,47 @@ impl Daemon {
         let udp_addr = sock.local_addr()?;
 
         // Recorder first: if the file cannot be created, fail before receiving anything.
-        let recorder = match (over.recorder, &opts.record) {
+        let mut recorder = match (over.recorder, &opts.record) {
             (Some(r), _) => Some(r),
             (None, Some(path)) => Some(record::Recorder::create(path, &opts.mission)?),
             (None, None) => None,
         };
+        if let Some(src) = &opts.gps_time {
+            if let Some(r) = recorder.as_mut() {
+                r.time_source = Some(src.describe());
+            }
+            timesrc::start(src.clone(), stats.clone(), stop.clone(), start)?;
+        }
+        let latest = match &opts.camera_out {
+            Some(d) if !opts.cameras.is_empty() => Some(Arc::new(video::LatestOut::new(d)?)),
+            _ => None,
+        };
+        let (img_tx, img_rx) = match (&recorder, opts.cameras.is_empty()) {
+            (Some(_), false) => {
+                // About 3 s of frames from two cameras at 10 a second.
+                let (tx, rx) = sync_channel::<video::Image>(64);
+                (Some(tx), Some(rx))
+            }
+            _ => (None, None),
+        };
+        for cam in &opts.cameras {
+            video::start(
+                cam.clone(),
+                opts.camera_fps,
+                img_tx.clone(),
+                latest.clone(),
+                stats.clone(),
+                stop.clone(),
+                start,
+            )?;
+        }
+        drop(img_tx);
         let rec_tx = match recorder {
             Some(writer) => {
                 let (tx, rx) = sync_channel::<Box<Frame>>(opts.queue);
                 stats.rec_state.store(REC_ON, Relaxed);
                 let (st, sp, sync_ms) = (stats.clone(), stop.clone(), opts.sync_ms);
-                threads.push(spawn("downrange-rec", move || record::run(writer, rx, st, sp, sync_ms))?);
+                threads.push(spawn("downrange-rec", move || record::run(writer, rx, img_rx, st, sp, sync_ms))?);
                 Some(tx)
             }
             None => {
@@ -662,6 +777,11 @@ impl Daemon {
             check_loopback(t)?;
         }
         let file = record::read_file(path)?;
+        // Camera frames go to their files as the replay reaches them.
+        let latest = match &opts.camera_out {
+            Some(d) if !file.images.is_empty() => Some(video::LatestOut::new(d)?),
+            _ => None,
+        };
         let stats = Arc::new(Stats::default());
         let stop = Arc::new(AtomicBool::new(false));
         let replay_done = Arc::new(AtomicBool::new(false));
@@ -701,6 +821,7 @@ impl Daemon {
                 let mut pos = 0.0f64;
                 let mut last = Instant::now();
                 let mut control = ReplayControl::from_env(speed);
+                let mut next_image = 0usize;
                 for f in &file.frames {
                     if sp.load(Relaxed) {
                         break;
@@ -724,6 +845,21 @@ impl Daemon {
                                     ((due - pos) / control.speed).min(20_000_000.0)
                                 };
                                 std::thread::sleep(Duration::from_nanos(wait.max(0.0) as u64));
+                            }
+                        }
+                    }
+                    if let Some(out) = &latest {
+                        // Every camera frame taken up to this telemetry frame, newest per camera.
+                        // After a skip ahead that's one write per camera, not one per frame skipped.
+                        let mut newest: Vec<&record::RecordedImage> = Vec::new();
+                        while let Some(img) = file.images.get(next_image).filter(|i| i.rx_mono_ns <= f.rx_mono_ns) {
+                            newest.retain(|n| n.camera != img.camera);
+                            newest.push(img);
+                            next_image += 1;
+                        }
+                        for img in newest {
+                            if out.write(&img.camera, &img.data).is_ok() {
+                                st.cam_frames.fetch_add(1, Relaxed);
                             }
                         }
                     }
@@ -1019,6 +1155,8 @@ pub struct ExportSummary {
     pub files: Vec<PathBuf>,
     pub rows: u64,
     pub frames_skipped: u64,
+    /// Camera frames written under camera/<name>/.
+    pub images: u64,
 }
 
 /// Export a recording as plain files any tool can read.
@@ -1027,6 +1165,7 @@ pub struct ExportSummary {
 ///   `t_vehicle_s` is the raw vehicle timestamp exactly as sent.
 /// * `estimates.csv`, `predictions.csv`, `transitions.csv`, `events.json`: analysis outputs, recomputed
 ///   from the recording, on the aligned mission time axis. Written only if the mission has an analysis module.
+/// * `camera/<name>/`: each recorded camera frame as a file, and `frames.csv` with its `t_rx_s`.
 pub fn export_csv(path: &std::path::Path, mission: Arc<Mission>, out_dir: &std::path::Path) -> io::Result<ExportSummary> {
     use std::io::Write;
     std::fs::create_dir_all(out_dir)?;
@@ -1041,6 +1180,14 @@ pub fn export_csv(path: &std::path::Path, mission: Arc<Mission>, out_dir: &std::
             Framing::Raw => mission.raw_header(&f.data).ok().map(|(mut h, t)| {
                 h.t_vehicle_us = t.unwrap_or(f.rx_mono_ns / 1000);
                 (h, &f.data[..])
+            }),
+            Framing::Can => mission.can_header(&f.data).ok().map(|(mut h, t)| {
+                h.t_vehicle_us = t.unwrap_or(f.rx_mono_ns / 1000);
+                (h, &f.data[4..])
+            }),
+            Framing::Ccsds => mission.ccsds_header(&f.data).ok().map(|(mut h, t, _, _)| {
+                h.t_vehicle_us = t.unwrap_or(f.rx_mono_ns / 1000);
+                (h, &f.data[6..])
             }),
         };
         let Some((header, payload)) = parsed else {
@@ -1087,6 +1234,25 @@ pub fn export_csv(path: &std::path::Path, mission: Arc<Mission>, out_dir: &std::
     }
     for w in writers.values_mut() {
         w.flush()?;
+    }
+    // Camera frames as they were recorded, one file each, and a list with the same t_rx_s as the
+    // packet files, which is what lines them up with the data.
+    let mut lists: std::collections::BTreeMap<&str, (PathBuf, String)> = Default::default();
+    for (i, img) in file.images.iter().enumerate() {
+        let (dir, list) = lists
+            .entry(img.camera.as_str())
+            .or_insert_with(|| (out_dir.join("camera").join(&img.camera), String::from("file,t_rx_s,utc_ns\n")));
+        std::fs::create_dir_all(&*dir)?;
+        let ext = if img.data.starts_with(b"\x89PNG") { "png" } else { "jpg" };
+        let name = format!("{i:08}.{ext}");
+        std::fs::write(dir.join(&name), &img.data)?;
+        list.push_str(&format!("{name},{:.6},{}\n", img.rx_mono_ns as f64 * 1e-9, img.rx_wall_ns));
+        summary.images += 1;
+    }
+    for (dir, list) in lists.into_values() {
+        let out = dir.join("frames.csv");
+        std::fs::write(&out, list)?;
+        summary.files.push(out);
     }
     let (_, _, state) = verify(path, mission)?;
     if state.info.is_some() {
@@ -1251,5 +1417,59 @@ mod replay_control_tests {
         assert!(!c.paused && c.speed == 4.0);
         let _ = std::fs::remove_file(&path);
         assert_eq!(ReplayControl::new(None, 2.0).poll(), None);
+    }
+}
+
+#[cfg(test)]
+mod ccsds_tests {
+    use super::*;
+
+    const M: &str = r#"
+downrange_schema = 2
+[mission]
+name = "sat"
+[link]
+framing = "ccsds"
+[[packet]]
+id = 1
+name = "hk"
+apid = 42
+  [[packet.field]]
+  name = "vbat"
+  type = "u16"
+  endian = "big"
+  scale = 0.001
+  unit = "V"
+"#;
+
+    fn packet(count: u16, mv: u16) -> Vec<u8> {
+        let mut p = vec![0x00, 42];
+        p.extend_from_slice(&(0xc000 | (count & 0x3fff)).to_be_bytes());
+        p.extend_from_slice(&1u16.to_be_bytes());
+        p.extend_from_slice(&mv.to_be_bytes());
+        p
+    }
+
+    #[test]
+    fn gaps_in_an_apids_count_are_counted_lost_across_the_wrap() {
+        let mission = Arc::new(Mission::from_toml(M).unwrap());
+        let mut core = DecodeCore::new(mission.clone());
+        let mut store = ChannelStore::with_capacities(&mission.capacities);
+        let stats = Stats::default();
+        // 16382, 16383, 0 wrap cleanly; then 3 is two lost; then a repeat of 3 is late.
+        for (i, c) in [16382u16, 16383, 0, 3, 3].iter().enumerate() {
+            core.handle(&packet(*c, 7000 + i as u16), (i as u64 + 1) * 1_000_000, &mut store, &stats);
+        }
+        let g = |a: &AtomicU64| a.load(Relaxed);
+        assert_eq!((g(&stats.seq_lost), g(&stats.seq_late), g(&stats.decode_errors)), (2, 1, 0));
+        // The fourth packet (count 3, after the gap) is marked; the repeat after it is stored too.
+        let ring = store.ring(ChannelId(0));
+        let (_, v, q) = ring.get(ring.head() - 2).unwrap();
+        assert!((v - 7.003).abs() < 1e-12, "{v}");
+        assert_ne!(q & downrange_core::quality::AFTER_GAP, 0, "the sample after the gap is marked");
+        let (_, _, q) = ring.get(ring.head() - 3).unwrap();
+        assert_eq!(q & downrange_core::quality::AFTER_GAP, 0, "the wrap from 16383 to 0 is not a gap");
+        assert!(!core.handle(&[0x00, 43, 0xc0, 0, 0, 0, 0], 9_000_000, &mut store, &stats));
+        assert_eq!(g(&stats.decode_errors), 1, "an unknown APID is a decode error");
     }
 }

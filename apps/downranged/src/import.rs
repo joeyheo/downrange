@@ -32,9 +32,8 @@ pub fn analyze(text: &str, file_name: &str) -> Result<Analysis, String> {
     if text.len() > MAX_CSV_BYTES {
         return Err(format!("the file is {} MB; the limit is {} MB", text.len() >> 20, MAX_CSV_BYTES >> 20));
     }
-    let table = downrange_setup::csv::parse(text)?;
     let stem = Path::new(file_name).file_stem().and_then(|s| s.to_str()).unwrap_or("import");
-    let proposal = infer::propose(&table, stem);
+    let (table, proposal) = downrange_setup::logs::read(text, stem)?;
     let offers = template::offers(&proposal);
     Ok(Analysis { table, proposal, offers })
 }

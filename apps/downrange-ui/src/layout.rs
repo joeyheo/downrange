@@ -409,6 +409,10 @@ pub struct Widget {
     pub centre: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius_m: Option<f64>,
+    /// map: [latitude, longitude] of the ground station or pad. Distance and bearing to the last
+    /// fix are from here. Without it, from `centre`, and without that, from the first fix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub station: Option<[f64; 2]>,
     /// clock: which clocks, by kind ("met", "utc", "next"...). Empty: the console's own list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clocks: Vec<crate::ops::ClockKind>,
@@ -451,6 +455,7 @@ impl Widget {
             tiles: None,
             centre: None,
             radius_m: None,
+            station: None,
             clocks: Vec::new(),
             angles: None,
         }

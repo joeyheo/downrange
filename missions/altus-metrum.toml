@@ -1,0 +1,106 @@
+# Mission schema for an Altus Metrum flight computer (TeleMetrum v2+, TeleMega, EasyMega with a
+# radio) heard through a TeleDongle. `downrange-feed --device altos` reads the dongle's TELEM
+# lines and packs them into this. Packet layouts: altusmetrum.org/AltOS/doc/telemetry.html
+#
+# One flight computer per console. If more than one is on the frequency, pick yours with
+# --callsign set to its serial number.
+
+downrange_schema = 2
+
+[mission]
+name = "altus-metrum"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 262144
+retention_s = 7200
+
+# State and Kalman filter outputs, from the flight computer.
+[[packet]]
+id = 1
+name = "flt"
+rate_hz = 10.0
+  [[packet.field]]
+  name = "state"
+  type = "u8"
+  states = { "0" = "STARTUP", "1" = "IDLE", "2" = "PAD", "3" = "BOOST", "4" = "FAST", "5" = "COAST", "6" = "DROGUE", "7" = "MAIN", "8" = "LANDED", "9" = "INVALID" }
+  [[packet.field]]
+  name = "height"
+  type = "f32"
+  unit = "m"
+  [[packet.field]]
+  name = "speed"
+  type = "f32"
+  unit = "m/s"
+  [[packet.field]]
+  name = "accel"
+  type = "f32"
+  unit = "m/s^2"
+  [[packet.field]]
+  name = "rssi"
+  type = "f32"
+  unit = "dBm"
+
+[[packet]]
+id = 2
+name = "baro"
+rate_hz = 10.0
+  [[packet.field]]
+  name = "pres"
+  type = "f32"
+  unit = "Pa"
+  [[packet.field]]
+  name = "temp"
+  type = "f32"
+  unit = "degC"
+
+[[packet]]
+id = 3
+name = "gps"
+rate_hz = 1.0
+  [[packet.field]]
+  name = "lat"
+  type = "f64"
+  unit = "deg"
+  [[packet.field]]
+  name = "lon"
+  type = "f64"
+  unit = "deg"
+  [[packet.field]]
+  name = "alt"
+  type = "f32"
+  unit = "m"
+  [[packet.field]]
+  name = "nsats"
+  type = "u8"
+  [[packet.field]]
+  name = "speed"
+  type = "f32"
+  unit = "m/s"
+  [[packet.field]]
+  name = "course"
+  type = "f32"
+  unit = "deg"
+  [[packet.field]]
+  name = "climb"
+  type = "f32"
+  unit = "m/s"
+
+# TeleMega only.
+[[packet]]
+id = 4
+name = "pwr"
+rate_hz = 1.0
+  [[packet.field]]
+  name = "batt"
+  type = "f32"
+  unit = "V"
+  [[packet.field]]
+  name = "pyro"
+  type = "f32"
+  unit = "V"

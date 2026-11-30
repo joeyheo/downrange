@@ -2495,6 +2495,58 @@ fn track(cx: &Ctx<'_>, w: &Widget, max: usize) -> Vec<[f64; 3]> {
         .collect()
 }
 
+/// Distance in metres and bearing in degrees from `a` to `b`, on a sphere. Good to well under
+/// 1% at the few kilometres a recovery walk covers.
+pub fn range_bearing(a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
+    let (la, lb) = (a[0].to_radians(), b[0].to_radians());
+    let dlat = lb - la;
+    let dlon = (b[1] - a[1]).to_radians();
+    let h = (dlat / 2.0).sin().powi(2) + la.cos() * lb.cos() * (dlon / 2.0).sin().powi(2);
+    let dist = 2.0 * 6_371_008.8 * h.sqrt().min(1.0).asin();
+    let brg = (dlon.sin() * lb.cos()).atan2(la.cos() * lb.sin() - la.sin() * lb.cos() * dlon.cos());
+    (dist, brg.to_degrees().rem_euclid(360.0))
+}
+
+/// "12 s", "4 min 05 s", "2 h 10 min".
+fn age_text(s: f64) -> String {
+    let s = s.max(0.0) as u64;
+    match s {
+        0..=59 => format!("{s} s"),
+        60..=3599 => format!("{} min {:02} s", s / 60, s % 60),
+        _ => format!("{} h {:02} min", s / 3600, s % 3600 / 60),
+    }
+}
+
+/// What a recovery team reads off the map: where the last fix is, how far and which way from
+/// the station, and how old it is. The colour turns to a warning once the fix is 30 s old.
+fn recovery_text(cx: &Ctx<'_>, w: &Widget, pts: &[[f64; 3]], site: Option<[f64; 2]>) -> Option<(String, Color32)> {
+    let last = pts.last()?;
+    let (from, what) = match (w.station, site) {
+        (Some(s), _) => (s, "station"),
+        (None, Some(c)) => (c, "site"),
+        (None, None) => ([pts[0][0], pts[0][1]], "first fix"),
+    };
+    let (dist, brg) = range_bearing(from, [last[0], last[1]]);
+    let dist = if dist < 1000.0 {
+        format!("{dist:.0} m")
+    } else {
+        format!("{:.2} km", dist / 1000.0)
+    };
+    let mut text = format!("{:.5}, {:.5}\n{dist} from {what}, bearing {brg:03.0}°", last[0], last[1]);
+    if w.alt.is_some() {
+        text.push_str(&format!("\naltitude {:.0} m", last[2]));
+    }
+    let mut colour = Color32::WHITE;
+    if let Some((t, _, _)) = w.lat.as_deref().and_then(|l| cx.latest(l)) {
+        let age = (cx.now_us - t).max(0) as f64 / 1e6;
+        text.push_str(&format!("\nfix {} old", age_text(age)));
+        if age >= 30.0 {
+            colour = pal().warn;
+        }
+    }
+    Some((text, colour))
+}
+
 /// The track on the built-in coastline, fitted to the track.
 fn coast_map(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
     let p = pal();
@@ -2559,13 +2611,20 @@ fn coast_map(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
     let last = pts[pts.len() - 1];
     painter.circle_stroke(px(first[0], first[1]), 4.0, Stroke::new(1.5, p.dim));
     painter.circle_filled(px(last[0], last[1]), 4.5, p.warn);
-    painter.text(
-        area.left_bottom() + Vec2::new(4.0, -4.0),
-        Align2::LEFT_BOTTOM,
-        format!("{:.5}, {:.5}", last[0], last[1]),
-        mono(11.0),
-        p.text,
-    );
+    if let Some(s) = w.station {
+        let q = px(s[0], s[1]);
+        painter.circle_stroke(q, 5.0, Stroke::new(2.0, p.text));
+        painter.line_segment([q, px(last[0], last[1])], Stroke::new(1.0, p.text.gamma_multiply(0.6)));
+    }
+    if let Some((text, colour)) = recovery_text(cx, w, &pts, w.centre) {
+        painter.text(
+            area.left_bottom() + Vec2::new(4.0, -4.0),
+            Align2::LEFT_BOTTOM,
+            text,
+            mono(11.0),
+            if colour == Color32::WHITE { p.text } else { colour },
+        );
+    }
     // Scale bar, from the window's width at its middle latitude.
     let (km, label) = geo::scale_bar(view.width_km());
     let bar = (km / view.width_km()) as f32 * area.width();
@@ -2750,6 +2809,15 @@ pub fn unix_now() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
+/// UTC now, in seconds since 1970: this computer's clock, corrected by the daemon's GPS time
+/// source while it has one. The second value says which.
+pub fn utc_now(cx: &Ctx<'_>) -> (f64, bool) {
+    match crate::view::gps_offset_s(&cx.m.health) {
+        Some(off) => (unix_now() - off, true),
+        None => (unix_now(), false),
+    }
+}
+
 /// What one clock reads now: its label, its value, a second line, and a colour.
 pub fn clock_reading(cx: &Ctx<'_>, spec: &ops::ClockSpec) -> (String, String, String, Color32) {
     use ops::ClockKind as K;
@@ -2768,24 +2836,26 @@ pub fn clock_reading(cx: &Ctx<'_>, spec: &ops::ClockSpec) -> (String, String, St
     // T-0 on the vehicle clock, or a UTC T-0 counted on this computer's clock.
     let met = plan.and_then(|pl| pl.met(now)).or_else(|| {
         let t0 = plan?.time.t0_utc.as_deref().and_then(ops::parse_utc)?;
-        Some(unix_now() - t0)
+        Some(utc_now(cx).0 - t0)
     });
+    let (wall, gps) = utc_now(cx);
+    let src = if gps { "  GPS" } else { "" };
     match spec.kind {
         K::Utc => {
-            let (t, d) = ops::fmt_utc(unix_now(), 0.0);
-            (label, t, d, p.text)
+            let (t, d) = ops::fmt_utc(wall, 0.0);
+            (label, t, format!("{d}{src}"), p.text)
         }
         K::Local => match ops::local_offset_h() {
             Some(off) => {
-                let (t, d) = ops::fmt_utc(unix_now(), off);
-                (label, t, format!("{d}  UTC{off:+.0}"), p.text)
+                let (t, d) = ops::fmt_utc(wall, off);
+                (label, t, format!("{d}  UTC{off:+.0}{src}"), p.text)
             }
             None => none("time zone unknown"),
         },
         K::Site => match plan.and_then(|pl| pl.time.site_utc_offset_h) {
             Some(off) => {
-                let (t, d) = ops::fmt_utc(unix_now(), off);
-                (label, t, format!("{d}  UTC{off:+}"), p.text)
+                let (t, d) = ops::fmt_utc(wall, off);
+                (label, t, format!("{d}  UTC{off:+}{src}"), p.text)
             }
             None => none("no site_utc_offset_h in [time]"),
         },
@@ -3374,50 +3444,20 @@ fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: 
         painter.add(egui::Shape::line(line.clone(), Stroke::new(4.0, Color32::from_black_alpha(160))));
         painter.add(egui::Shape::line(line, Stroke::new(2.0, p.warn)));
     }
+    if let Some(st) = w.station {
+        let q = to_screen(st[0], st[1]);
+        painter.circle_stroke(q, 5.0, Stroke::new(2.0, Color32::from_rgb(120, 200, 255)));
+        if let Some(last) = pts.last() {
+            painter.line_segment([q, to_screen(last[0], last[1])], Stroke::new(1.5, Color32::from_white_alpha(170)));
+        }
+    }
     if let Some(last) = pts.last() {
         let q = to_screen(last[0], last[1]);
         painter.circle_filled(q, 6.0, p.warn);
         painter.circle_stroke(q, 6.0, Stroke::new(1.5, Color32::BLACK));
-        let (e, n) = {
-            let lat0 = centre[0].to_radians();
-            (
-                (last[1] - centre[1]).to_radians() * 6_371_000.0 * lat0.cos(),
-                (last[0] - centre[0]).to_radians() * 6_371_000.0,
-            )
-        };
-        let dist = (e * e + n * n).sqrt();
-        let brg = e.atan2(n).to_degrees().rem_euclid(360.0);
-        let mut text = format!(
-            "{:.5}, {:.5}\n{} from site, bearing {brg:03.0}°",
-            last[0],
-            last[1],
-            if dist < 1000.0 {
-                format!("{dist:.0} m")
-            } else {
-                format!("{:.2} km", dist / 1000.0)
-            }
-        );
-        if w.alt.is_some() {
-            text.push_str(&format!("\naltitude {:.0} m", last[2]));
-        }
-        label_on(
-            &painter,
-            r.left_top() + Vec2::new(6.0, 6.0),
-            Align2::LEFT_TOP,
-            text,
-            mono(11.0),
-            Color32::WHITE,
-        );
-    } else {
-        label_on(
-            &painter,
-            r.left_top() + Vec2::new(6.0, 6.0),
-            Align2::LEFT_TOP,
-            "no position data yet".into(),
-            prop(11.0),
-            Color32::WHITE,
-        );
     }
+    let (text, colour) = recovery_text(cx, w, &pts, Some(centre)).unwrap_or(("no position data yet".into(), Color32::WHITE));
+    label_on(&painter, r.left_top() + Vec2::new(6.0, 6.0), Align2::LEFT_TOP, text, mono(11.0), colour);
     // North, scale and credit.
     let north = Pos2::new(r.max.x - 18.0, r.min.y + 22.0);
     painter.add(egui::Shape::convex_polygon(
@@ -3446,5 +3486,21 @@ fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: 
             prop(9.5),
             Color32::from_white_alpha(220),
         );
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::range_bearing;
+
+    #[test]
+    fn range_and_bearing_are_right_on_known_offsets() {
+        // 0.01 degree north is 1111.95 m on this sphere; due east at the equator likewise.
+        let (d, b) = range_bearing([32.9395, -106.9114], [32.9495, -106.9114]);
+        assert!((d - 1111.95).abs() < 0.1 && b.abs() < 1e-6, "{d} {b}");
+        let (d, b) = range_bearing([0.0, 0.0], [0.0, 0.01]);
+        assert!((d - 1111.95).abs() < 0.1 && (b - 90.0).abs() < 1e-6, "{d} {b}");
+        let (_, b) = range_bearing([39.3897, -8.2899], [39.3800, -8.3000]);
+        assert!((180.0..270.0).contains(&b), "south-west is {b}");
     }
 }

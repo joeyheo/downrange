@@ -21,7 +21,26 @@ verify  decode and analyse a recording offline; print counters and digests (--ev
 
   downranged system check <system.toml> [--mission <file.toml>]
   downranged evaluate <file.mcap> [--system <system.toml>] [--out <results.json>]
-  downranged report <file.mcap> --out <file.html> [--title <t>] [--channels a.b,c.d] [--template <t.html>]
+  downranged report <file.mcap> --out <file.html> [--title <t>] [--channels a.b,c.d] [--template <t.html>] [--as-run <file.jsonl>]
+  downranged xtce <file.xml> [--out <dir>] [--dry-run]
+      A mission file and layout from an XTCE database, for CCSDS space packets. Prints what
+      didn't come across.
+  downranged dbc <file.dbc> [--out <dir>] [--dry-run] [--name <mission>]
+      A mission file and layout from a CAN database. Each message is a packet, each signal a
+      field. Prints what didn't come across (nested multiplexing, for one).
+  downranged as-run <as-run/file.jsonl> [--out as-run.html] [--title <t>]
+      The procedure as it was run, from the record the console's procedure panel writes: each
+      step's tick, who, when and the value then, notes, resets and limit changes.
+  downranged calibration <mission.toml|file.mcap> [--on YYYY-MM-DD] [--json]
+      Each sensor's calibration: when, by whom, the conversion, and whether it was past due on
+      the day (a recording: the day it was made; a mission file: today). Exits with an error if any was.
+  downranged hotfire <file.mcap|file.csv> [--thrust <channel>] [--pressure <channel>] [--out <dir>]
+                     [--threshold 0.05] [--no-tare] [--propellant-kg <kg>] [--name <motor>]
+                     [--diameter-mm <mm> --length-mm <mm> --total-kg <kg>]
+      Static fire report: the IREC CSV (Time s, Pressure Pa, Thrust N), a page with the plots,
+      total impulse, burn time, peak and average thrust, and a RASP .eng thrust curve.
+  downranged time <file.mcap>
+      Where the recording's time came from, and how far this computer's clock was from GPS.
   Any command takes --plugin <name>=<command>: the program to run for a mission whose [analysis]
   section names the external module and a plug-in. See docs/13-plugins.md.
   downranged import <file.csv> [--out <dir>] [--name <n>] [--pages a,b,c] [--rate <hz>] [--dry-run]
@@ -38,6 +57,13 @@ console for this session (default http://127.0.0.1:48622). Loopback only; it has
 Any command that loads a mission takes --limits <file.toml>: limits per channel that replace
 the mission file's, as written by the workstation's limits window.
 run and replay also take --stop-file <path>: the daemon stops cleanly when that file appears.
+run also takes --gps-time <serial device|tcp:host:port> [--gps-baud <n>]: read UTC from a GPS
+receiver's NMEA, show how far this computer's clock is from it, and save that with the recording.
+Good to tens of milliseconds; see docs/20-operations-time.md for PPS and PTP.
+run also takes --camera <name>=<source>, more than once for more cameras, [--camera-fps <n>]
+(default 10): record a camera with the telemetry. A source is an image file another program
+rewrites, or an http:// MJPEG stream or still image. --camera-out <dir> keeps <dir>/<name>.jpg as
+the newest frame; replay takes it too and writes each frame when the replay reaches it.
 Clients are only served on loopback addresses. --no-analysis turns the mission's analysis module off.
 ";
 
@@ -46,6 +72,10 @@ struct Args(Vec<String>);
 impl Args {
     fn value(&self, flag: &str) -> Option<String> {
         self.0.iter().position(|a| a == flag).and_then(|i| self.0.get(i + 1)).cloned()
+    }
+    /// Every value of a flag that may be given more than once.
+    fn all(&self, flag: &str) -> Vec<String> {
+        self.0.windows(2).filter(|w| w[0] == flag).map(|w| w[1].clone()).collect()
     }
     fn has(&self, flag: &str) -> bool {
         self.0.iter().any(|a| a == flag)
@@ -206,12 +236,25 @@ fn real_main() -> Result<(), String> {
             }
             opts.analysis = !args.has("--no-analysis");
             opts.record = args.value("--record").map(PathBuf::from);
+            for c in args.all("--camera") {
+                opts.cameras.push(downranged::video::parse_camera_arg(&c)?);
+            }
+            if let Some(f) = args.value("--camera-fps") {
+                opts.camera_fps = f.parse().ok().filter(|f: &f64| *f > 0.0).ok_or("bad --camera-fps")?;
+            }
+            opts.camera_out = args.value("--camera-out").map(PathBuf::from);
+            if let Some(g) = args.value("--gps-time") {
+                opts.gps_time = Some(downranged::timesrc::Source::parse(&g, args.value("--gps-baud").as_deref())?);
+            }
             let duration = args
                 .value("--duration")
                 .map(|s| s.parse::<f64>().map_err(|_| "bad --duration"))
                 .transpose()?;
             for w in &mission.warnings {
                 log("warn", "mission_config", serde_json::json!({ "detail": w }));
+            }
+            for w in downranged::calib::warnings(&mission, downranged::calib::today()) {
+                log("warn", "calibration", serde_json::json!({ "detail": w }));
             }
             let d = Daemon::start_live(opts.clone()).map_err(|e| format!("cannot start: {e}"))?;
             log(
@@ -224,6 +267,7 @@ fn real_main() -> Result<(), String> {
                     "record": opts.record.as_ref().map(|p| p.display().to_string()),
                     "rcvbuf_requested": opts.rcvbuf_bytes, "rcvbuf_granted": d.rcvbuf_granted,
                     "queue": opts.queue, "sync_ms": opts.sync_ms,
+                    "time_source": opts.gps_time.as_ref().map_or_else(|| "this computer's clock".to_string(), |g| g.describe()),
                 "analysis": mission.analysis.as_ref().filter(|_| opts.analysis).map(|a| a.module.clone()),
                 "store_mb_when_full": mission.store_bytes_when_full() / (1 << 20), "store_capacity_scaled_to_budget": mission.capacity_scaled,
                 }),
@@ -253,10 +297,21 @@ fn real_main() -> Result<(), String> {
             if let Some(w) = info.analysis_mismatch(&mission) {
                 log("warn", "analysis_models_differ", serde_json::json!({ "detail": w }));
             }
+            // As of the day it was recorded: a cal that has lapsed since doesn't make old data wrong.
+            if let Some(day) = downranged::calib::recorded_on(&info) {
+                for w in downranged::calib::warnings(&mission, day) {
+                    log(
+                        "warn",
+                        "calibration",
+                        serde_json::json!({ "detail": w, "as_of": downrange_core::calib::civil_from_days(day) }),
+                    );
+                }
+            }
             let mut opts = Options::new(mission);
             if let Some(t) = args.value("--tcp") {
                 opts.tcp = Some(t);
             }
+            opts.camera_out = args.value("--camera-out").map(PathBuf::from);
             let speed = args
                 .value("--speed")
                 .map(|s| s.parse::<f64>().map_err(|_| "bad --speed"))
@@ -341,10 +396,18 @@ fn real_main() -> Result<(), String> {
                 args.value("--system"),
                 info.system_toml.clone(),
             )?;
+            // What each column is: unit, state names, measured or derived. For the Python reader
+            // (examples/python/downrange_recording.py) and anything else that reads the CSVs.
+            let channels = serde_json::json!({ "mission": mission.name, "channels": mission.channels });
             let s = downranged::export_csv(&path, mission, &out).map_err(|e| e.to_string())?;
+            let meta = out.join("channels.json");
+            std::fs::write(&meta, serde_json::to_string_pretty(&channels).map_err(|e| e.to_string())?)
+                .map_err(|e| format!("cannot write {}: {e}", meta.display()))?;
+            let mut files: Vec<String> = s.files.iter().map(|f| f.display().to_string()).collect();
+            files.push(meta.display().to_string());
             println!(
                 "{}",
-                serde_json::json!({ "rows": s.rows, "frames_skipped": s.frames_skipped, "truncated": info.truncated, "files": s.files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>() })
+                serde_json::json!({ "rows": s.rows, "frames_skipped": s.frames_skipped, "camera_frames": s.images, "truncated": info.truncated, "files": files })
             );
             Ok(())
         }
@@ -425,12 +488,271 @@ fn real_main() -> Result<(), String> {
                 template,
                 generated: format!("Generated by Downrange {} at Unix time {secs}", downrange_core::version::APP),
                 source: path.display().to_string(),
+                as_run: match args.value("--as-run") {
+                    Some(a) => {
+                        let text = std::fs::read_to_string(&a).map_err(|e| format!("cannot read {a}: {e}"))?;
+                        downrange_core::asrun::parse(&text).map_err(|e| format!("{a}: {e}"))?
+                    }
+                    None => Vec::new(),
+                },
             };
             let html = downranged::report::render(&data, &opts)?;
             std::fs::write(&out, &html).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
             println!(
                 "{}",
                 serde_json::json!({ "report": out.display().to_string(), "bytes": html.len(), "alarm_changes": data.alarms.seq, "events": data.analysis.events.len() })
+            );
+            Ok(())
+        }
+        Some("xtce") => {
+            // downranged xtce <file.xml> [--out <dir>] [--dry-run]
+            let path = PathBuf::from(args.positional().ok_or(USAGE)?);
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            let imp = downrange_setup::xtce::convert(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+            println!("{}: {} packets, {} fields, CCSDS framing.", path.display(), imp.packets, imp.fields);
+            for n in &imp.notes {
+                println!("Note: {n}");
+            }
+            if args.has("--dry-run") {
+                print!("\n{}", imp.mission_toml);
+                return Ok(());
+            }
+            let dir = PathBuf::from(
+                args.value("--out")
+                    .ok_or("xtce needs --out <dir>, or --dry-run to print the mission file")?,
+            );
+            std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+            let mission = Mission::from_toml(&imp.mission_toml).map_err(|e| e.to_string())?;
+            for (name, body) in [
+                ("mission.toml", imp.mission_toml.clone()),
+                ("layout.toml", downranged::import::default_layout(&mission)),
+            ] {
+                let p = dir.join(name);
+                if p.exists() {
+                    return Err(format!("{} is already there; pick an empty --out folder", p.display()));
+                }
+                std::fs::write(&p, body).map_err(|e| format!("cannot write {}: {e}", p.display()))?;
+            }
+            println!("Wrote {}/mission.toml and layout.toml. Point the spacecraft or ground station's UDP output at the mission's [link] udp address, one space packet per datagram.", dir.display());
+            Ok(())
+        }
+        Some("dbc") => {
+            // downranged dbc <file.dbc> [--out <dir>] [--dry-run] [--name <mission>]
+            let path = PathBuf::from(args.positional().ok_or(USAGE)?);
+            let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            // DBC files are often Windows-1252, not UTF-8. Signal names are ASCII either way.
+            let text = String::from_utf8_lossy(&bytes);
+            let name = args
+                .value("--name")
+                .unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or("can").to_string());
+            let imp = downrange_setup::can::dbc_to_mission(&text, &name).map_err(|e| format!("{}: {e}", path.display()))?;
+            println!("{}: {} messages, {} signals, CAN framing.", path.display(), imp.packets, imp.fields);
+            for n in &imp.notes {
+                println!("Note: {n}");
+            }
+            if args.has("--dry-run") {
+                print!("\n{}", imp.mission_toml);
+                return Ok(());
+            }
+            let dir = PathBuf::from(
+                args.value("--out")
+                    .ok_or("dbc needs --out <dir>, or --dry-run to print the mission file")?,
+            );
+            std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+            let mission = Mission::from_toml(&imp.mission_toml).map_err(|e| e.to_string())?;
+            for (file, body) in [
+                ("mission.toml", imp.mission_toml.clone()),
+                ("layout.toml", downranged::import::default_layout(&mission)),
+            ] {
+                let p = dir.join(file);
+                if p.exists() {
+                    return Err(format!("{} is already there; pick an empty --out folder", p.display()));
+                }
+                std::fs::write(&p, body).map_err(|e| format!("cannot write {}: {e}", p.display()))?;
+            }
+            println!(
+                "Wrote {d}/mission.toml and layout.toml. On Linux: candump -L can0 | downrange-feed --candump - --mission {d}/mission.toml",
+                d = dir.display()
+            );
+            Ok(())
+        }
+        Some("as-run") => {
+            // downranged as-run <file.jsonl> [--out as-run.html] [--title "..."]
+            let path = PathBuf::from(args.positional().ok_or(USAGE)?);
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            let events = downrange_core::asrun::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+            if events.is_empty() {
+                return Err(format!("{} has no events", path.display()));
+            }
+            let mission = events.iter().find(|e| e.kind == "start").map(|e| e.text.clone()).unwrap_or_default();
+            let title = args.value("--title").unwrap_or_else(|| format!("{mission}: as run"));
+            let out = args.value("--out").map(PathBuf::from).unwrap_or_else(|| path.with_extension("html"));
+            std::fs::write(&out, downranged::asrun::page(&title, &events)).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+            let steps = downranged::asrun::steps(&events);
+            println!(
+                "{}",
+                serde_json::json!({
+                    "html": out.display().to_string(), "events": events.len(),
+                    "steps_done": steps.iter().filter(|s| s.last.kind != "untick").count(),
+                    "steps_unticked": steps.iter().filter(|s| s.last.kind == "untick").count(),
+                    "notes": events.iter().filter(|e| e.kind == "note").count(),
+                    "limit_changes": events.iter().filter(|e| e.kind == "limits").count(),
+                })
+            );
+            Ok(())
+        }
+        Some("time") => {
+            let path = args.positional().ok_or_else(|| format!("time needs a recording\n\n{USAGE}"))?;
+            let file = downranged::record::read_file(std::path::Path::new(&path)).map_err(|e| format!("{path}: {e}"))?;
+            print!("{}", downranged::timesrc::summary(&file.info.time, file.info.first_rx_wall_ns));
+            Ok(())
+        }
+        Some("calibration") => {
+            // downranged calibration <mission.toml | file.mcap> [--on YYYY-MM-DD] [--json]
+            let path = PathBuf::from(args.positional().ok_or(USAGE)?);
+            let is_rec = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mcap"));
+            let (mission, recorded) = if is_rec {
+                let info = downranged::record::read_file(&path)
+                    .map_err(|e| format!("cannot read {}: {e}", path.display()))?
+                    .info;
+                let m = load_with_system(args.value("--mission"), info.mission_toml.clone(), None, None)?;
+                (m, downranged::calib::recorded_on(&info))
+            } else {
+                (load_with_system(Some(path.display().to_string()), None, None, None)?, None)
+            };
+            let (day, why) = match args.value("--on") {
+                Some(d) => (downrange_core::calib::parse_date(&d).map_err(|e| format!("--on {e}"))?, "the date given"),
+                None => match recorded {
+                    Some(d) => (d, "the day it was recorded"),
+                    None => (downranged::calib::today(), "today"),
+                },
+            };
+            if args.has("--json") {
+                println!("{}", downranged::calib::json(&mission, day));
+                return Ok(());
+            }
+            let rows = downranged::calib::rows(&mission, day);
+            println!(
+                "{}: {} sensors, as of {} ({why})",
+                mission.name,
+                rows.len(),
+                downrange_core::calib::civil_from_days(day)
+            );
+            if rows.is_empty() {
+                println!("No field names a sensor. Add [packet.field.sensor] to a field: docs/11-mission-file.md.");
+            }
+            for r in &rows {
+                let s = &r.sensor.def;
+                println!(
+                    "{}{:<24} {:<32} calibrated {:<10}  due {:<10}  {}",
+                    if r.status.is_problem() { "! " } else { "  " },
+                    r.channel,
+                    r.sensor.label(),
+                    if s.calibrated.is_empty() { "?" } else { &s.calibrated },
+                    if r.sensor.due_date.is_empty() { "?" } else { &r.sensor.due_date },
+                    r.status.words()
+                );
+            }
+            let bad = rows.iter().filter(|r| r.status.is_problem()).count();
+            if bad > 0 {
+                return Err(format!("{bad} sensor(s) past due or calibrated after this date"));
+            }
+            Ok(())
+        }
+        Some("hotfire") => {
+            let path = PathBuf::from(args.positional().ok_or(USAGE)?);
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("hotfire").to_string();
+            let data = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mcap")) {
+                let info = downranged::record::read_file(&path)
+                    .map_err(|e| format!("cannot read {}: {e}", path.display()))?
+                    .info;
+                let mission = load_with_system(
+                    args.value("--mission"),
+                    info.mission_toml.clone(),
+                    args.value("--system"),
+                    info.system_toml.clone(),
+                )?;
+                downranged::report::gather(&path, mission).map_err(|e| e.to_string())?
+            } else {
+                // A CSV log goes through the importer, as `downranged import` reads it, then through
+                // the same decode as a recording.
+                let text = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+                let text = String::from_utf8_lossy(&text);
+                let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("hotfire.csv").to_string();
+                let a = downranged::import::analyze(&text, &file)?;
+                let built = downrange_setup::project::build(&a.proposal, &[], &file)?;
+                let mut frames = Vec::new();
+                downrange_setup::project::frames(&a.table, &a.proposal, &built.mission_toml, |rel_ns, _, b| {
+                    frames.push((b.to_vec(), rel_ns))
+                })?;
+                let mission = std::sync::Arc::new(downrange_core::schema::Mission::from_toml(&built.mission_toml).map_err(|e| e.to_string())?);
+                let info = downranged::record::FileInfo {
+                    mission_toml: Some(built.mission_toml),
+                    ..Default::default()
+                };
+                downranged::report::gather_frames(mission, frames.iter().map(|(b, t)| (b.as_slice(), *t)), info).map_err(|e| e.to_string())?
+            };
+            let num = |flag: &str| -> Result<Option<f64>, String> {
+                args.value(flag)
+                    .map(|v| v.parse::<f64>().map_err(|_| format!("{flag} {v}: not a number")))
+                    .transpose()
+            };
+            let o = downranged::hotfire::Options {
+                threshold: num("--threshold")?.unwrap_or(0.05),
+                tare: !args.has("--no-tare"),
+                propellant_kg: num("--propellant-kg")?,
+            };
+            let found = downranged::hotfire::from_data(&data, args.value("--thrust").as_deref(), args.value("--pressure").as_deref(), &o)?;
+            let name = args.value("--name").unwrap_or_else(|| stem.clone());
+            let dir = args
+                .value("--out")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| path.parent().map(PathBuf::from).unwrap_or_default());
+            std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+            let write = |file: String, text: &str| -> Result<String, String> {
+                let p = dir.join(file);
+                std::fs::write(&p, text).map_err(|e| format!("cannot write {}: {e}", p.display()))?;
+                Ok(p.display().to_string())
+            };
+            let f = &found.fire;
+            let csv = write(
+                format!("{stem}-hotfire.csv"),
+                &downranged::hotfire::csv(&found.thrust, found.pressure.as_ref(), f, &o),
+            )?;
+            let html = write(
+                format!("{stem}-hotfire.html"),
+                &downranged::hotfire::html(
+                    &format!("Static fire: {name}"),
+                    &found.thrust,
+                    found.pressure.as_ref(),
+                    f,
+                    &o,
+                    &found.notes,
+                ),
+            )?;
+            let eng = match (num("--diameter-mm")?, num("--length-mm")?, o.propellant_kg, num("--total-kg")?) {
+                (Some(diameter_mm), Some(length_mm), Some(propellant_kg), Some(total_kg)) => {
+                    let e = downranged::hotfire::EngDetails {
+                        name: name.clone(),
+                        diameter_mm,
+                        length_mm,
+                        propellant_kg,
+                        total_kg,
+                    };
+                    Some(write(format!("{stem}.eng"), &downranged::hotfire::eng(&found.thrust, f, &o, &e))?)
+                }
+                _ => None,
+            };
+            println!(
+                "{}",
+                serde_json::json!({
+                    "csv": csv, "html": html, "eng": eng,
+                    "thrust_channel": found.thrust.name,
+                    "pressure_channel": found.pressure.as_ref().map(|p| p.name.clone()),
+                    "total_impulse_ns": f.total_impulse_ns, "class": f.class,
+                    "burn_time_s": f.burn_time_s, "peak_thrust_n": f.peak_thrust_n, "average_thrust_n": f.average_thrust_n,
+                    "peak_pressure_pa": f.peak_pressure_pa, "isp_s": f.isp_s, "notes": found.notes,
+                })
             );
             Ok(())
         }

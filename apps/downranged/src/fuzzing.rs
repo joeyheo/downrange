@@ -14,6 +14,10 @@
 //! | `mission` | a mission TOML file | whoever supplies the file, or a recording that embeds one |
 //! | `stream` | one client-stream message | a daemon the workstation connects to |
 //! | `recording` | an MCAP recording | whoever supplies the file |
+//! | `ccsds` | one CCSDS space packet | anything that can reach the UDP port |
+//! | `can` | one CAN-framed datagram | anything that can reach the UDP port, or a candump stream |
+//! | `devices` | bytes from a ground device: KISS/APRS, TeleDongle lines, a Modbus reply, candump lines | the radio, the TNC, the DAQ, the CAN bus |
+//! | `imports` | a DBC, XTCE, AltOS or CATS file | whoever supplies the file |
 
 use std::sync::{Arc, OnceLock};
 
@@ -226,4 +230,146 @@ pub fn recording(data: &[u8]) {
             }
         }
     }
+}
+
+const CCSDS_MISSION: &str = r#"
+downrange_schema = 2
+[mission]
+name = "fuzz-ccsds"
+[link]
+framing = "ccsds"
+[[packet]]
+id = 1
+name = "hk"
+apid = 100
+  [[packet.field]]
+  name = "t"
+  type = "u32"
+  endian = "big"
+  time = "ms"
+  [[packet.field]]
+  name = "v"
+  type = "u16"
+  endian = "big"
+  bits = [3, 12]
+  signed = true
+[[packet]]
+id = 2
+name = "x"
+apid = 2047
+  [[packet.field]]
+  name = "a"
+  type = "f64"
+  endian = "big"
+"#;
+
+const CAN_MISSION: &str = r#"
+downrange_schema = 2
+[mission]
+name = "fuzz-can"
+[link]
+framing = "can"
+[[packet]]
+id = 1
+name = "eng"
+can_id = 291
+  [[packet.field]]
+  name = "rpm"
+  type = "u16"
+  endian = "big"
+  [[packet.field]]
+  name = "t"
+  type = "u64"
+  at = 0
+  bits = [5, 50]
+  signed = true
+[[packet]]
+id = 2
+name = "ext"
+can_id = 0x18fef100
+  [[packet.field]]
+  name = "b"
+  type = "u8"
+"#;
+
+fn ccsds_mission() -> Arc<Mission> {
+    static M: OnceLock<Arc<Mission>> = OnceLock::new();
+    M.get_or_init(|| Arc::new(Mission::from_toml(CCSDS_MISSION).expect("fuzz ccsds mission")))
+        .clone()
+}
+
+fn can_mission() -> Arc<Mission> {
+    static M: OnceLock<Arc<Mission>> = OnceLock::new();
+    M.get_or_init(|| Arc::new(Mission::from_toml(CAN_MISSION).expect("fuzz can mission")))
+        .clone()
+}
+
+/// One CCSDS space packet through the daemon's decode path, sequence counts included.
+pub fn ccsds(data: &[u8]) {
+    let m = ccsds_mission();
+    let stats = Stats::default();
+    let mut store = ChannelStore::with_capacities(&m.capacities);
+    let mut core = DecodeCore::new(m.clone());
+    // Twice, so the second sees a sequence count to compare with.
+    core.handle(data, 1_000_000, &mut store, &stats);
+    core.handle(data, 2_000_000, &mut store, &stats);
+}
+
+/// One CAN-framed datagram through the daemon's decode path.
+pub fn can(data: &[u8]) {
+    let m = can_mission();
+    let stats = Stats::default();
+    let mut store = ChannelStore::with_capacities(&m.capacities);
+    let mut core = DecodeCore::new(m.clone());
+    core.handle(data, 1_000_000, &mut store, &stats);
+}
+
+/// Bytes from ground devices, through every device reader, GPS time included. The first byte picks which.
+pub fn devices(data: &[u8]) {
+    let Some((&which, rest)) = data.split_first() else { return };
+    match which % 5 {
+        0 => {
+            let mut feed = downrange_setup::devices::DeviceFeed::new("aprs", None, None).expect("aprs device");
+            feed.push(rest, 1, |b| {
+                std::hint::black_box(b);
+            });
+        }
+        1 => {
+            let mut feed = downrange_setup::devices::DeviceFeed::new("altos", None, None).expect("altos device");
+            feed.push(rest, 1, |b| {
+                std::hint::black_box(b);
+            });
+        }
+        2 => {
+            let _ = std::hint::black_box(downrange_setup::modbus::parse_reply(rest, 1, 3));
+            let _ = std::hint::black_box(downrange_setup::modbus::parse_reply(rest, 1, 4));
+        }
+        3 => {
+            // Line readers: candump and a GPS receiver's NMEA.
+            let mut gps = downrange_core::nmea::Tracker::default();
+            for (i, line) in String::from_utf8_lossy(rest).lines().enumerate() {
+                std::hint::black_box(downrange_setup::can::candump_line(line));
+                gps.line(line, i as i64 * 1_000_000);
+            }
+            std::hint::black_box(gps.estimate());
+        }
+        _ => {
+            let mut fixes = Vec::new();
+            downrange_setup::aprs::Receiver::default().push(rest, &mut fixes);
+            std::hint::black_box(fixes);
+        }
+    }
+}
+
+/// A file someone imports: DBC, XTCE, or a vendor log. Each importer must refuse rubbish with an
+/// error, and any mission it does produce must load.
+pub fn imports(data: &[u8]) {
+    let text = String::from_utf8_lossy(data);
+    if let Ok(i) = downrange_setup::can::dbc_to_mission(&text, "fuzz") {
+        Mission::from_toml(&i.mission_toml).expect("a DBC import that doesn't load");
+    }
+    if let Ok(i) = downrange_setup::xtce::convert(&text) {
+        Mission::from_toml(&i.mission_toml).expect("an XTCE import that doesn't load");
+    }
+    let _ = std::hint::black_box(downrange_setup::logs::read(&text, "fuzz"));
 }

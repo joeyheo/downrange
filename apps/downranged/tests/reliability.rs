@@ -444,3 +444,161 @@ fn idle_channels_cost_no_sample_memory_and_the_budget_is_a_ceiling() {
     assert!(tight.capacity_scaled);
     assert!(tight.store_bytes_when_full() <= 8 << 20);
 }
+
+/// A GPS receiver on a TCP port that prints RMC once a second, `behind_ms` behind this computer's clock.
+fn fake_gps(behind_ms: i64, stop: Arc<std::sync::atomic::AtomicBool>) -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        while !stop.load(Ordering::Relaxed) {
+            let now_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+            let gps = now_us - behind_ms * 1000;
+            let (days, sod) = (gps.div_euclid(86_400_000_000), gps.rem_euclid(86_400_000_000) / 1_000_000);
+            // "YYYY-MM-DD" to RMC's ddmmyy.
+            let date = downrange_core::calib::civil_from_days(days);
+            let body = format!(
+                "GPRMC,{:02}{:02}{:02}.00,A,,,,,,,{}{}{},,",
+                sod / 3600,
+                sod / 60 % 60,
+                sod % 60,
+                &date[8..10],
+                &date[5..7],
+                &date[2..4]
+            );
+            let line = format!("${body}*{:02X}\r\n", body.bytes().fold(0u8, |a, c| a ^ c));
+            if s.write_all(line.as_bytes()).is_err() {
+                return;
+            }
+            // Half-second steps, so whole seconds are printed promptly after they start.
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+    addr
+}
+
+#[test]
+fn a_gps_time_source_is_in_the_health_and_the_recording() {
+    let path = tmp("gps-time.mcap");
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gps = fake_gps(400, stop.clone());
+    let mut o = opts(Some(path.clone()), false);
+    o.gps_time = Some(downranged::timesrc::Source::parse(&format!("tcp:{gps}"), None).unwrap());
+    let d = Daemon::start_live(o).unwrap();
+    // The fake prints each second up to 500 ms late, on top of being 400 ms behind. The first
+    // sentence can be up to 1.4 s off. The offset is the least delayed sentence in the window, so
+    // within a few sentences it's between 400 and 900 ms.
+    let h = wait_for(&d, "GPS time", |h| {
+        h.time_source == downrange_core::ipc::TIME_GPS && (h.time_offset_us as i64) < 950_000
+    });
+    let off_ms = h.time_offset_us as i64 / 1000;
+    assert!((400..950).contains(&off_ms), "offset {off_ms} ms");
+    let sent = send(&d, 200, Impair::default(), 1);
+    wait_for(&d, "frames recorded", |h| h.rec_frames == sent.sent);
+    d.stop();
+    stop.store(true, Ordering::Relaxed);
+    let file = record::read_file(&path).unwrap();
+    assert!(!file.info.time.is_empty(), "time notes in the recording");
+    let n = &file.info.time[file.info.time.len() - 1];
+    assert!(n.source.starts_with("GPS NMEA from tcp:127.0.0.1:"), "{}", n.source);
+    assert!(n.offset_us.is_some_and(|o| (400_000..950_000).contains(&o)), "{:?}", n.offset_us);
+    // The frames are all there, around the notes.
+    assert_eq!(file.frames.len() as u64, sent.sent);
+    let text = downranged::timesrc::summary(&file.info.time, file.info.first_rx_wall_ns);
+    assert!(text.contains("this computer minus GPS UTC: +"), "{text}");
+}
+
+/// An MJPEG camera on a TCP port. Frame k is a fake JPEG holding the text "frame-k", 20 a second.
+fn fake_camera(stop: Arc<std::sync::atomic::AtomicBool>) -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let mut req = [0u8; 1024];
+        let _ = io::Read::read(&mut s, &mut req);
+        s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=f\r\n\r\n")
+            .unwrap();
+        let mut k = 0u32;
+        while !stop.load(Ordering::Relaxed) {
+            let mut jpg = vec![0xFF, 0xD8];
+            jpg.extend_from_slice(format!("frame-{k}").as_bytes());
+            jpg.extend_from_slice(&[0xFF, 0xD9]);
+            if write!(s, "--f\r\nContent-Type: image/jpeg\r\n\r\n").is_err() || s.write_all(&jpg).is_err() {
+                return;
+            }
+            k += 1;
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    addr
+}
+
+#[test]
+fn camera_frames_are_recorded_and_put_back_in_step_with_the_replay() {
+    let path = tmp("camera.mcap");
+    let live_dir = tmp("camera-live");
+    let replay_dir = tmp("camera-replay");
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cam = fake_camera(stop.clone());
+    let mut o = opts(Some(path.clone()), false);
+    o.cameras = vec![downranged::video::parse_camera_arg(&format!("pad=http://{cam}/stream")).unwrap()];
+    o.camera_fps = 10.0;
+    o.camera_out = Some(live_dir.clone());
+    let d = Daemon::start_live(o).unwrap();
+    // Telemetry spread over about 1.5 s, so camera frames fall between telemetry frames.
+    let mut sent = 0;
+    for seed in 0..15 {
+        sent += send(&d, 40, Impair::default(), 100 + seed).sent;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let h = wait_for(&d, "frames recorded", |h| h.rec_frames == sent && h.cam_frames >= 8);
+    assert_eq!(h.cam_dropped, 0);
+    let live = std::fs::read(live_dir.join("pad.jpg")).unwrap();
+    assert!(downranged::video::looks_like_image(&live));
+    d.stop();
+    stop.store(true, Ordering::Relaxed);
+
+    let file = record::read_file(&path).unwrap();
+    assert_eq!(file.frames.len() as u64, sent);
+    let imgs = &file.images;
+    assert!(imgs.len() >= 8, "{} camera frames", imgs.len());
+    assert!(imgs.iter().all(|i| i.camera == "pad"));
+    // 10 a second at most, from a camera sending 20: every other frame or so, in order.
+    assert!(imgs.windows(2).all(|w| w[1].rx_mono_ns >= w[0].rx_mono_ns + 90_000_000), "rate limited");
+    let ids: Vec<u32> = imgs
+        .iter()
+        .map(|i| {
+            std::str::from_utf8(&i.data[2..i.data.len() - 2]).unwrap()["frame-".len()..]
+                .parse()
+                .unwrap()
+        })
+        .collect();
+    assert!(ids.windows(2).all(|w| w[1] > w[0]), "{ids:?}");
+    // Camera and telemetry stamps are on one clock.
+    let (t0, t1) = (file.frames[0].rx_mono_ns, file.frames[file.frames.len() - 1].rx_mono_ns);
+    assert!(imgs.iter().filter(|i| (t0..=t1).contains(&i.rx_mono_ns)).count() >= 6);
+
+    // Replay as fast as possible: at the end, the file holds the last frame taken before the
+    // last telemetry frame. Not the last frame recorded, which came after it.
+    let mut ro = opts(None, false);
+    ro.camera_out = Some(replay_dir.clone());
+    let r = Daemon::start_replay(&path, ro, 0.0).unwrap();
+    while !r.replay_finished() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let shown = r.stop().health.cam_frames;
+    let want = imgs.iter().rfind(|i| i.rx_mono_ns <= t1).unwrap();
+    assert_eq!(std::fs::read(replay_dir.join("pad.jpg")).unwrap(), want.data);
+    assert!(shown >= 6, "{shown} frames written on replay");
+
+    // Export puts them in files with the same t_rx_s as the packet CSVs.
+    let out = tmp("camera-export");
+    let s = downranged::export_csv(&path, mission(), &out).unwrap();
+    assert_eq!(s.images, imgs.len() as u64);
+    let list = std::fs::read_to_string(out.join("camera/pad/frames.csv")).unwrap();
+    assert_eq!(list.lines().count(), imgs.len() + 1);
+    assert!(list.starts_with("file,t_rx_s,utc_ns\n00000000.jpg,"));
+    for d in [&live_dir, &replay_dir, &out] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

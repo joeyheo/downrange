@@ -15,6 +15,7 @@ fn options() -> ReportOptions {
         template: None,
         generated: "test".into(),
         source: "flight <1> & co.mcap".into(),
+        as_run: Vec::new(),
     }
 }
 

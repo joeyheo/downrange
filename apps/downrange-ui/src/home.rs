@@ -36,10 +36,15 @@ pub struct Home {
     workspaces: PathBuf,
     new_name: String,
     message: String,
+    /// Good news for the message line: shown plainly, not in the error colour.
+    notice: String,
     update: Update,
     /// Set when the person has chosen. The window then closes.
     pub chosen: Option<(PathBuf, Mode)>,
     gallery: Gallery,
+    /// What was typed for each device on the start screen: address, and callsign to follow.
+    device_addr: std::collections::HashMap<&'static str, String>,
+    device_call: std::collections::HashMap<&'static str, String>,
 }
 
 /// The templates as cards with their pictures, and one shown large before it is opened.
@@ -301,9 +306,12 @@ impl Home {
             workspaces,
             new_name: String::new(),
             message: String::new(),
+            notice: String::new(),
             update: Update::Idle,
             chosen: None,
             gallery: Gallery::default(),
+            device_addr: Default::default(),
+            device_call: Default::default(),
         }
     }
 
@@ -366,6 +374,48 @@ impl Home {
         }
     }
 
+    /// `downranged hotfire` on a workspace's recording, into its hotfire folder, then the page
+    /// opened in the browser. The figures go in the message line.
+    fn static_fire(&mut self, dir: &Path) {
+        let out = dir.join("hotfire");
+        let run = sibling("downranged").and_then(|v| {
+            Command::new(v)
+                .arg("hotfire")
+                .arg(dir.join("data.mcap"))
+                .arg("--out")
+                .arg(&out)
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| e.to_string())
+        });
+        match run {
+            Ok(o) if o.status.success() => {
+                let j: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+                let n = |k: &str| j[k].as_f64().unwrap_or(f64::NAN);
+                self.message.clear();
+                self.notice = format!(
+                    "Static fire: {:.1} N·s, class {}, burn {:.2} s, peak {:.0} N. Written to {}.",
+                    n("total_impulse_ns"),
+                    j["class"].as_str().unwrap_or("?"),
+                    n("burn_time_s"),
+                    n("peak_thrust_n"),
+                    out.display()
+                );
+                if let Some(page) = j["html"].as_str() {
+                    open_link(page);
+                }
+            }
+            Ok(o) => {
+                self.notice.clear();
+                self.message = format!("Could not make the report: {}", String::from_utf8_lossy(&o.stderr).trim())
+            }
+            Err(e) => {
+                self.notice.clear();
+                self.message = format!("Could not make the report: {e}")
+            }
+        }
+    }
+
     fn forget(&mut self, dir: &Path) {
         let mut list = Recent::load(&workspace::recent_path());
         list.forget(dir);
@@ -412,6 +462,7 @@ impl Home {
         let dim = Color32::from_gray(150);
         let mut picked: Option<(PathBuf, Mode)> = None;
         let mut forget: Option<PathBuf> = None;
+        let mut report: Option<PathBuf> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -457,6 +508,10 @@ impl Home {
                 ui.add_space(6.0);
                 ui.colored_label(Color32::from_rgb(248, 81, 73), &self.message);
             }
+            if !self.notice.is_empty() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(&self.notice).color(TEXT));
+            }
             if !self.recent.is_empty() {
                 ui.add_space(18.0);
                 ui.label(RichText::new("Pick up where you left off").size(19.0).strong().color(TEXT));
@@ -490,6 +545,15 @@ impl Home {
                                     }
                                     if i.has_recording && ui.button("Go live").on_hover_text("Listen for new data instead of replaying the recording").clicked() {
                                         picked = Some((entry.dir.clone(), Mode::Live));
+                                    }
+                                    if i.has_recording
+                                        && i.has_force
+                                        && ui
+                                            .button("Static fire report")
+                                            .on_hover_text("The IREC CSV, plots, total impulse, burn time and motor class, from the recording. Written to the hotfire folder in the workspace.")
+                                            .clicked()
+                                    {
+                                        report = Some(entry.dir.clone());
                                     }
                                 });
                             }
@@ -531,6 +595,33 @@ impl Home {
             });
             ui.label(RichText::new("You get a small mission file to rename and an empty layout in edit mode. Or drop a CSV log on this window: Downrange proposes the mission file and the pages from it.").color(dim));
             ui.label(RichText::new(format!("New workspaces go in {}", self.workspaces.display())).small().color(dim));
+
+            ui.add_space(16.0);
+            ui.label(RichText::new("Connect a device").size(18.0).strong());
+            ui.label(RichText::new("Ground equipment Downrange reads in its own format. No mission file to write: the console comes with it.").color(dim));
+            for d in downrange_setup::devices::DEVICES {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(d.title).strong());
+                    ui.label(RichText::new(d.what).color(dim));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Address");
+                    let addr = self.device_addr.entry(d.id).or_insert_with(|| d.usual_address.split_whitespace().nth(1).unwrap_or("").to_string());
+                    ui.add(egui::TextEdit::singleline(addr).desired_width(160.0));
+                    ui.label(d.pick_by);
+                    let call = self.device_call.entry(d.id).or_default();
+                    ui.add(egui::TextEdit::singleline(call).hint_text("any").desired_width(110.0));
+                    if ui.button("Set up and listen").clicked() {
+                        let (addr, call) = (addr.clone(), call.clone());
+                        // An address with a colon is a TCP port (Dire Wolf); anything else is a serial device.
+                        let source = if addr.contains(':') && !addr.starts_with("COM") { "tcp" } else { "serial" };
+                        match workspace::create_device(d.id, source, &addr, &call, &self.workspaces) {
+                            Ok(dir) => self.choose(dir, Mode::Live),
+                            Err(e) => self.message = e,
+                        }
+                    }
+                });
+            }
 
             ui.add_space(16.0);
             ui.label(RichText::new("Updates").size(18.0).strong());
@@ -576,6 +667,9 @@ impl Home {
         });
         if let Some(dir) = forget {
             self.forget(&dir);
+        }
+        if let Some(dir) = report {
+            self.static_fire(&dir);
         }
         if let Some((dir, mode)) = picked {
             self.choose(dir, mode);

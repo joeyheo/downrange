@@ -12,19 +12,19 @@
 //! `--allow-remote-cameras`. A layout file is something people pass around, and opening one must
 //! not make this computer connect to an address chosen by whoever wrote it.
 //!
-//! Frames are shown, not recorded, and carry no vehicle timestamp.
+//! The widget shows frames and doesn't record them. `downranged run --camera` records a camera with
+//! the telemetry, and `--camera-out` gives the widget a file that follows the replay (docs/12-dashboards.md).
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
+
+use downrange_setup::camera::{Source, MAX_ENCODED};
 use web_time::Instant;
 
 use eframe::egui;
 
-/// Largest encoded frame accepted, and largest decoded size.
-const MAX_ENCODED: usize = 16 * 1024 * 1024;
+/// Largest decoded side. The largest encoded frame is downrange_setup's MAX_ENCODED.
 const MAX_SIDE: u32 = 8192;
 /// Frames wider than this are scaled down before upload: a 4K camera in a small widget
 /// should not cost 33 MB of texture per frame.
@@ -83,23 +83,6 @@ fn decode(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     ))
 }
 
-/// "http://host:port/path" to (host, port, path). Anything else is None.
-pub fn parse_url(source: &str) -> Option<(String, u16, String)> {
-    let rest = source.trim().strip_prefix("http://")?;
-    let (authority, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, "/"),
-    };
-    if authority.is_empty() || authority.contains('@') || path.chars().any(|c| c.is_control() || c == ' ') {
-        return None;
-    }
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) if !h.ends_with(']') || h.starts_with('[') => (h, p.parse().ok()?),
-        _ => (authority, 80),
-    };
-    Some((host.trim_matches(|c| c == '[' || c == ']').to_string(), port, path.to_string()))
-}
-
 fn publish(shared: &Mutex<Shared>, result: Result<egui::ColorImage, String>, ctx: &egui::Context) {
     let mut s = shared.lock().unwrap();
     match result {
@@ -115,127 +98,13 @@ fn publish(shared: &Mutex<Shared>, result: Result<egui::ColorImage, String>, ctx
     ctx.request_repaint();
 }
 
-fn file_loop(path: String, period: Duration, shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
-    let mut seen: Option<(SystemTime, u64)> = None;
+/// Read `src` until the widget lets go of `shared`.
+fn feed_loop(src: Source, period: Duration, shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
     // The widget holds the other reference. When it is gone, so is this thread.
-    while Arc::strong_count(&shared) > 1 {
-        match std::fs::metadata(&path) {
-            Err(e) => shared.lock().unwrap().problem = Some(format!("{path}: {e}")),
-            Ok(meta) => {
-                let stamp = (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len());
-                if seen != Some(stamp) {
-                    seen = Some(stamp);
-                    let result = if meta.len() as usize > MAX_ENCODED {
-                        Err(format!("{path}: larger than {} MB", MAX_ENCODED / 1024 / 1024))
-                    } else {
-                        // A writer may be half way through the file. A frame that does not decode is
-                        // skipped, and the last good one stays up with its age showing.
-                        std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| decode(&b))
-                    };
-                    publish(&shared, result, &ctx);
-                }
-            }
-        }
-        std::thread::sleep(period);
-    }
-}
-
-/// One HTTP exchange. Returns when the stream ends or fails.
-fn http_once(host: &str, port: u16, path: &str, period: Duration, shared: &Arc<Mutex<Shared>>, ctx: &egui::Context) -> Result<(), String> {
-    let addr = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| format!("{host}: {e}"))?
-        .next()
-        .ok_or(format!("{host}: no address"))?;
-    let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).map_err(|e| format!("{host}:{port}: {e}"))?;
-    stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
-    stream.set_write_timeout(Some(Duration::from_secs(3))).ok();
-    let mut w = stream.try_clone().map_err(|e| e.to_string())?;
-    write!(
-        w,
-        "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUser-Agent: downrange\r\nAccept: */*\r\nConnection: close\r\n\r\n"
-    )
-    .map_err(|e| e.to_string())?;
-    let mut r = BufReader::new(stream.take(u64::MAX));
-    let mut line = String::new();
-    // Headers are read with a ceiling: a server that never sends a newline must not grow this string.
-    Read::take(&mut r, 8192).read_line(&mut line).map_err(|e| e.to_string())?;
-    if !line.contains(" 200") {
-        return Err(format!("the camera answered: {}", line.trim().chars().take(60).collect::<String>()));
-    }
-    let (mut multipart, mut length) = (false, None);
-    for _ in 0..64 {
-        line.clear();
-        if Read::take(&mut r, 8192).read_line(&mut line).map_err(|e| e.to_string())? == 0 || line.trim().is_empty() {
-            break;
-        }
-        let lower = line.to_ascii_lowercase();
-        if lower.starts_with("content-type:") && lower.contains("multipart") {
-            multipart = true;
-        }
-        if let Some(v) = lower.strip_prefix("content-length:") {
-            length = v.trim().parse::<usize>().ok();
-        }
-    }
-    if !multipart {
-        // A still image. The caller asks again for the next one.
-        let mut body = Vec::new();
-        r.take(length.unwrap_or(MAX_ENCODED).min(MAX_ENCODED) as u64 + 1)
-            .read_to_end(&mut body)
-            .map_err(|e| e.to_string())?;
-        if body.len() > MAX_ENCODED {
-            return Err("a frame larger than 16 MB".into());
-        }
-        publish(shared, decode(&body), ctx);
-        std::thread::sleep(period);
-        return Ok(());
-    }
-    // MJPEG: find each JPEG by its start and end markers. That works whatever the part
-    // headers look like, and they differ between cameras.
-    let mut buf: Vec<u8> = Vec::with_capacity(256 * 1024);
-    let mut chunk = [0u8; 16 * 1024];
-    let mut last = Instant::now() - period;
-    while Arc::strong_count(shared) > 1 {
-        let n = r.read(&mut chunk).map_err(|e| e.to_string())?;
-        if n == 0 {
-            return Err("the camera closed the stream".into());
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        loop {
-            let Some(start) = buf.windows(2).position(|w| w == [0xFF, 0xD8]) else {
-                // Keep one byte in case a marker is split across reads.
-                let keep = buf.len().saturating_sub(1);
-                buf.drain(..keep);
-                break;
-            };
-            let Some(end) = buf[start + 2..].windows(2).position(|w| w == [0xFF, 0xD9]) else {
-                buf.drain(..start);
-                if buf.len() > MAX_ENCODED {
-                    return Err("a frame larger than 16 MB".into());
-                }
-                break;
-            };
-            let end = start + 2 + end + 2;
-            // Decode at most `fps` frames a second. The rest are read and dropped, so the
-            // picture never falls behind the camera.
-            if last.elapsed() >= period {
-                last = Instant::now();
-                publish(shared, decode(&buf[start..end]), ctx);
-            }
-            buf.drain(..end);
-        }
-    }
-    Ok(())
-}
-
-fn http_loop(host: String, port: u16, path: String, period: Duration, shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
-    while Arc::strong_count(&shared) > 1 {
-        if let Err(why) = http_once(&host, port, &path, period, &shared, &ctx) {
-            shared.lock().unwrap().problem = Some(why);
-            ctx.request_repaint();
-            std::thread::sleep(Duration::from_secs(2));
-        }
-    }
+    let alive = || Arc::strong_count(&shared) > 1;
+    // A file may be half written. A frame that doesn't decode is skipped, and the last good one
+    // stays up with its age showing.
+    src.follow(period, &alive, &mut |r| publish(&shared, r.and_then(|b| decode(&b)), &ctx));
 }
 
 impl Cameras {
@@ -253,35 +122,19 @@ impl Cameras {
             let shared = Arc::new(Mutex::new(Shared::default()));
             let period = Duration::from_secs_f32(1.0 / fps.clamp(1.0, 60.0));
             let (s, c) = (shared.clone(), ctx.clone());
-            let started = if source.trim().starts_with("http://") {
-                match parse_url(source) {
-                    None => Err("not a usable http:// address".to_string()),
-                    Some((host, port, path)) => {
-                        let local = (host.as_str(), port)
-                            .to_socket_addrs()
-                            .map(|mut a| a.all(|x| x.ip().is_loopback()))
-                            .unwrap_or(false);
-                        if !local && !allow_remote {
-                            Err(format!("{host} is not this computer. Start with --allow-remote-cameras to connect to it"))
-                        } else {
-                            std::thread::Builder::new()
-                                .name("downrange-camera".into())
-                                .spawn(move || http_loop(host, port, path, period, s, c))
-                                .map(|_| ())
-                                .map_err(|e| e.to_string())
-                        }
-                    }
+            let started = Source::parse(source).and_then(|src| {
+                if !allow_remote && !src.is_local() {
+                    let Source::Http { host, .. } = &src else {
+                        unreachable!("files are local")
+                    };
+                    return Err(format!("{host} is not this computer. Start with --allow-remote-cameras to connect to it"));
                 }
-            } else if source.contains("://") {
-                Err("only files and http:// streams are read. For RTSP or HTTPS, bridge with ffmpeg (docs/12-dashboards.md)".to_string())
-            } else {
-                let path = source.trim().to_string();
                 std::thread::Builder::new()
                     .name("downrange-camera".into())
-                    .spawn(move || file_loop(path, period, s, c))
+                    .spawn(move || feed_loop(src, period, s, c))
                     .map(|_| ())
                     .map_err(|e| e.to_string())
-            };
+            });
             if let Err(why) = started {
                 shared.lock().unwrap().problem = Some(why);
             }
@@ -331,6 +184,8 @@ pub fn load_image(ctx: &egui::Context, path: &str) -> Result<egui::TextureHandle
 #[cfg(test)]
 mod tests {
     use super::*;
+    use downrange_setup::camera::parse_url;
+    use std::io::{Read, Write};
 
     #[test]
     fn urls_are_split_or_refused() {

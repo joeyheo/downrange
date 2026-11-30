@@ -63,3 +63,31 @@ test = false
 doc = false
 bench = false
 
+
+[[bin]]
+name = "ccsds"
+path = "fuzz_targets/ccsds.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "can"
+path = "fuzz_targets/can.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "devices"
+path = "fuzz_targets/devices.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "imports"
+path = "fuzz_targets/imports.rs"
+test = false
+doc = false
+bench = false

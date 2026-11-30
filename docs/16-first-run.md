@@ -50,6 +50,17 @@ too few or too many cells. A units row under the header. Decimal commas in a sem
 No header row at all (columns become `col1`, `col2`, ...). A few unreadable cells in a numeric
 column (up to 1 in 20; they become "no sample").
 
+### Flight computer logs it knows
+
+Two vendor formats are recognised by their header and open with the right names, units and states, with nothing to guess:
+
+| Log | What changes |
+|---|---|
+| AltOS CSV export, from AltosUI (TeleMega, TeleMetrum, EasyMega and the rest) | The `#version,...` header is read as the header, not skipped as a comment. Units are known for every column but the TeleMega's raw IMU axes, which the export doesn't state, and the notes say so. Flight states get AltOS's names (PAD, BOOST, DROGUE...). GPS rows without a lock are left empty instead of drawn at 0, 0. The serial, flight number, callsign and first GPS fix time go in the notes. |
+| CATS ground station log (`link,ts[deciseconds],...`) | Packets heard by both receivers are kept once, rows are put in time order, the 15-bit timestamp is unwrapped, latitude and longitude are scaled to degrees and battery to volts, and 0, 0 means no fix. States get CATS's names (THRUSTING, DROGUE...). |
+
+Checked on real files: an AltOS TeleMega and TeleMetrum export from the same flight (Prometheus, Spaceport America Cup 2022), and all 22 CATS ground station logs from EuRoC 2023. The AESIR team's log tops out at 3385 m, the figure the team published. Blue Raven, Eggtimer and Featherweight logs go through the general importer until there are real files to check a reader against.
+
 ### What it guesses, and how you can tell
 
 Every guess has a reason and a confidence. The command prints them, the browser shows them,

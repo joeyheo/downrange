@@ -26,7 +26,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use downrange_core::ipc::REC_ON;
+use downrange_core::ipc::{REC_ON, TIME_GPS};
 use downrange_core::schema::Mission;
 use mcap::records::{MessageHeader, Metadata, Record};
 
@@ -35,6 +35,10 @@ use crate::{mark_rec_failed, Frame, Stats};
 pub const TOPIC: &str = "vtp/raw";
 pub const ENCODING: &str = "vtp0";
 pub const MISSION_METADATA: &str = "downrange.mission";
+/// Where time came from, written when it changes and once a minute. See [`TimeNote`].
+pub const TIME_METADATA: &str = "downrange.time";
+/// Camera frames are on `camera/<name>`, one encoded picture per message, stamped like frames.
+pub const CAMERA_TOPIC_PREFIX: &str = "camera/";
 /// How often a failed recorder tries to start a new segment.
 pub const RETRY_EVERY: Duration = Duration::from_secs(2);
 
@@ -123,6 +127,8 @@ struct Segment {
     writer: mcap::Writer<BufWriter<Shared>>,
     sink: Shared,
     channel: u16,
+    /// Channel per camera, added when its first frame comes.
+    cameras: BTreeMap<String, u16>,
 }
 
 impl Segment {
@@ -158,7 +164,12 @@ impl Segment {
             })
             .map_err(other)?;
         let channel = writer.add_channel(0, TOPIC, ENCODING, &BTreeMap::new()).map_err(other)?;
-        let mut s = Segment { writer, sink, channel };
+        let mut s = Segment {
+            writer,
+            sink,
+            channel,
+            cameras: BTreeMap::new(),
+        };
         s.sync()?;
         Ok(s)
     }
@@ -181,6 +192,9 @@ pub struct Recorder {
     pub segments: u32,
     /// How often a failed recorder tries to start a new segment.
     pub retry_every: Duration,
+    /// The GPS time source, described, when one is configured. Its state and offset go into the file.
+    pub time_source: Option<String>,
+    last_time: Option<(u64, i64, Instant)>,
 }
 
 /// `flight.mcap` -> `flight.part2.mcap`, `flight.part3.mcap`, ...
@@ -217,6 +231,8 @@ impl Recorder {
             seq: 0,
             segments: 1,
             retry_every: RETRY_EVERY,
+            time_source: None,
+            last_time: None,
         })
     }
 
@@ -238,6 +254,42 @@ impl Recorder {
         };
         self.seq = self.seq.wrapping_add(1);
         let r = seg.writer.write_to_known_channel(&header, f.bytes()).map_err(other);
+        if r.is_err() {
+            self.segment = None;
+        }
+        r
+    }
+
+    /// Write one camera frame. Errors fail the recorder as a frame write does.
+    pub fn write_image(&mut self, img: &crate::video::Image) -> io::Result<()> {
+        let Some(seg) = self.segment.as_mut() else {
+            return Err(io::Error::other("recorder has failed"));
+        };
+        let channel = match seg.cameras.get(&img.camera) {
+            Some(c) => *c,
+            None => {
+                let enc = if img.data.starts_with(b"\x89PNG") { "png" } else { "jpeg" };
+                let topic = format!("{CAMERA_TOPIC_PREFIX}{}", img.camera);
+                match seg.writer.add_channel(0, &topic, enc, &BTreeMap::new()) {
+                    Ok(c) => {
+                        seg.cameras.insert(img.camera.clone(), c);
+                        c
+                    }
+                    Err(e) => {
+                        self.segment = None;
+                        return Err(other(e));
+                    }
+                }
+            }
+        };
+        let header = MessageHeader {
+            channel_id: channel,
+            sequence: self.seq,
+            log_time: img.rx_wall_ns,
+            publish_time: img.rx_mono_ns,
+        };
+        self.seq = self.seq.wrapping_add(1);
+        let r = seg.writer.write_to_known_channel(&header, &img.data).map_err(other);
         if r.is_err() {
             self.segment = None;
         }
@@ -275,11 +327,49 @@ impl Recorder {
         }) {
             Ok(seg) => {
                 self.segment = Some(seg);
+                self.last_time = None;
                 self.segments += 1;
                 true
             }
             Err(_) => false,
         }
+    }
+
+    /// Write a time note if the time source's state changed, its offset moved by more than 1 ms,
+    /// or a minute has passed. Each note closes the current chunk, so this isn't per frame.
+    pub fn note_time(&mut self, stats: &Stats, wall_ns: u64) -> io::Result<()> {
+        let Some(source) = &self.time_source else { return Ok(()) };
+        let state = stats.time_source.load(Relaxed);
+        let offset = stats.time_offset_us.load(Relaxed) as i64;
+        let due = match self.last_time {
+            None => true,
+            Some((st, off, at)) => st != state || (state == TIME_GPS && (off - offset).abs() > 1000) || at.elapsed() >= Duration::from_secs(60),
+        };
+        if !due {
+            return Ok(());
+        }
+        let Some(seg) = self.segment.as_mut() else {
+            return Err(io::Error::other("recorder has failed"));
+        };
+        let mut md = BTreeMap::new();
+        md.insert("wall_ns".to_string(), wall_ns.to_string());
+        md.insert("source".to_string(), source.clone());
+        md.insert("state".to_string(), if state == TIME_GPS { "gps" } else { "waiting" }.to_string());
+        if state == TIME_GPS {
+            md.insert("offset_us".to_string(), offset.to_string());
+        }
+        let r = seg
+            .writer
+            .write_metadata(&Metadata {
+                name: TIME_METADATA.into(),
+                metadata: md,
+            })
+            .map_err(other);
+        match r {
+            Ok(()) => self.last_time = Some((state, offset, Instant::now())),
+            Err(_) => self.segment = None,
+        }
+        r
     }
 
     pub fn finish(mut self) -> io::Result<()> {
@@ -292,7 +382,14 @@ impl Recorder {
     }
 }
 
-pub(crate) fn run(mut rec: Recorder, rx: Receiver<Box<Frame>>, stats: Arc<Stats>, stop: Arc<AtomicBool>, sync_ms: u64) {
+pub(crate) fn run(
+    mut rec: Recorder,
+    rx: Receiver<Box<Frame>>,
+    images: Option<Receiver<crate::video::Image>>,
+    stats: Arc<Stats>,
+    stop: Arc<AtomicBool>,
+    sync_ms: u64,
+) {
     let mut last_sync = Instant::now();
     let mut last_retry = Instant::now();
     // Frames and bytes handed to the writer since the last successful sync. They sit in
@@ -349,6 +446,34 @@ pub(crate) fn run(mut rec: Recorder, rx: Receiver<Box<Frame>>, stats: Arc<Stats>
             }
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        // Camera frames: a few a second, written between telemetry frames. While the recorder
+        // has failed they are dropped and counted, like frames.
+        while let Some(img) = images.as_ref().and_then(|r| r.try_recv().ok()) {
+            if rec.is_failed() {
+                stats.cam_dropped.fetch_add(1, Relaxed);
+                continue;
+            }
+            match rec.write_image(&img) {
+                Ok(()) => {
+                    stats.cam_frames.fetch_add(1, Relaxed);
+                    stats.cam_bytes.fetch_add(img.data.len() as u64, Relaxed);
+                }
+                Err(e) => {
+                    stats.cam_dropped.fetch_add(1, Relaxed);
+                    fail(&stats, "write error", &e, &mut unsynced_frames, &mut unsynced_bytes);
+                    last_retry = Instant::now();
+                }
+            }
+        }
+        if !rec.is_failed() {
+            let wall = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as u64);
+            if let Err(e) = rec.note_time(&stats, wall) {
+                fail(&stats, "write error", &e, &mut unsynced_frames, &mut unsynced_bytes);
+                last_retry = Instant::now();
+            }
+        }
         if rec.is_failed() {
             if last_retry.elapsed() >= retry_every {
                 last_retry = Instant::now();
@@ -386,6 +511,14 @@ pub(crate) fn run(mut rec: Recorder, rx: Receiver<Box<Frame>>, stats: Arc<Stats>
     }
 }
 
+/// One camera frame from a recording.
+pub struct RecordedImage {
+    pub camera: String,
+    pub rx_wall_ns: u64,
+    pub rx_mono_ns: u64,
+    pub data: Vec<u8>,
+}
+
 pub struct RecordedFrame {
     pub rx_wall_ns: u64,
     pub rx_mono_ns: u64,
@@ -407,6 +540,20 @@ pub struct FileInfo {
     pub written_by: Option<String>,
     /// Analysis module and component versions in use when the file was recorded, if recorded.
     pub analysis_models: Option<String>,
+    /// Wall-clock receive time of the first frame, Unix ns: the day the run was made.
+    pub first_rx_wall_ns: Option<u64>,
+    /// The GPS time source's state over the run, oldest first. Empty when there was none.
+    pub time: Vec<TimeNote>,
+}
+
+/// One time note from a recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimeNote {
+    /// This computer's clock when the note was written, Unix ns.
+    pub wall_ns: u64,
+    pub source: String,
+    /// This computer's clock minus GPS UTC, microseconds. None while the GPS had no fix.
+    pub offset_us: Option<i64>,
 }
 
 impl FileInfo {
@@ -425,6 +572,8 @@ impl FileInfo {
 
 pub struct RecordedFile {
     pub frames: Vec<RecordedFrame>,
+    /// Camera frames, in file order. Empty when no camera was recorded.
+    pub images: Vec<RecordedImage>,
     pub info: FileInfo,
 }
 
@@ -448,11 +597,18 @@ pub fn read_bytes(buf: &[u8]) -> io::Result<RecordedFile> {
 fn read_bytes_inner(buf: &[u8]) -> io::Result<RecordedFile> {
     let opts = mcap::read::Options::IgnoreEndMagic;
     let mut frames = Vec::new();
+    let mut images = Vec::new();
     let mut truncated = mcap::Summary::read(buf).ok().flatten().is_none();
     let stream = mcap::MessageStream::new_with_options(buf, opts.into()).map_err(other)?;
     for msg in stream {
         match msg {
             Ok(m) if m.channel.topic == TOPIC => frames.push(RecordedFrame {
+                rx_wall_ns: m.log_time,
+                rx_mono_ns: m.publish_time,
+                data: m.data.into_owned(),
+            }),
+            Ok(m) if m.channel.topic.starts_with(CAMERA_TOPIC_PREFIX) => images.push(RecordedImage {
+                camera: m.channel.topic[CAMERA_TOPIC_PREFIX.len()..].to_string(),
                 rx_wall_ns: m.log_time,
                 rx_mono_ns: m.publish_time,
                 data: m.data.into_owned(),
@@ -469,6 +625,7 @@ fn read_bytes_inner(buf: &[u8]) -> io::Result<RecordedFile> {
     let mut recording_format = None;
     let mut written_by = None;
     let mut analysis_models = None;
+    let mut time = Vec::new();
     if let Ok(reader) = mcap::read::LinearReader::new_with_options(buf, opts.into()) {
         for rec in reader {
             match rec {
@@ -485,15 +642,20 @@ fn read_bytes_inner(buf: &[u8]) -> io::Result<RecordedFile> {
                             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                         recording_format = Some(v);
                     }
-                    break;
                 }
-                Ok(Record::Chunk { .. }) | Err(_) => break,
+                Ok(Record::Metadata(m)) if m.name == TIME_METADATA => time.push(TimeNote {
+                    wall_ns: m.metadata.get("wall_ns").and_then(|v| v.parse().ok()).unwrap_or(0),
+                    source: m.metadata.get("source").cloned().unwrap_or_default(),
+                    offset_us: m.metadata.get("offset_us").and_then(|v| v.parse().ok()),
+                }),
+                Err(_) => break,
                 Ok(_) => {}
             }
         }
     }
     Ok(RecordedFile {
         info: FileInfo {
+            first_rx_wall_ns: frames.first().map(|f| f.rx_wall_ns).filter(|&t| t > 0),
             frames: frames.len() as u64,
             truncated,
             mission_toml,
@@ -501,7 +663,9 @@ fn read_bytes_inner(buf: &[u8]) -> io::Result<RecordedFile> {
             recording_format,
             written_by,
             analysis_models,
+            time,
         },
         frames,
+        images,
     })
 }

@@ -23,9 +23,14 @@ pub struct Opened {
 
 impl Opened {
     pub fn new(ws: Workspace) -> Opened {
-        let format = match ws.input.as_ref().map(|i| i.format.as_str()) {
-            Some("kv") => "kv",
-            Some("json") | Some("jsonl") => "json",
+        let device = ws
+            .input
+            .as_ref()
+            .and_then(|i| downrange_setup::devices::DEVICES.iter().find(|d| d.id == i.device));
+        let format = match (device, ws.input.as_ref().map(|i| i.format.as_str())) {
+            (Some(d), _) => d.id,
+            (None, Some("kv")) => "kv",
+            (None, Some("json") | Some("jsonl")) => "json",
             _ => "csv",
         };
         let baud = ws.input.as_ref().and_then(|i| i.baud).unwrap_or(115_200).to_string();
@@ -118,8 +123,8 @@ pub struct Shell {
 }
 
 impl Shell {
-    /// The start screen, or the workspace the address names (`#template-stand`, or a key kept
-    /// in this browser).
+    /// The start screen, or the workspace the address names (`#template-stand`, `#device-altos`,
+    /// or a key kept in this browser).
     pub fn new() -> Shell {
         let mut s = Shell {
             app: None,
@@ -131,6 +136,7 @@ impl Shell {
         let h = web::hash();
         let wanted = web::load(&h)
             .or_else(|| Workspace::template(h.trim_start_matches("template-")))
+            .or_else(|| Workspace::device(h.strip_prefix("device-")?))
             .filter(|_| !h.is_empty());
         if let Some(ws) = wanted {
             s.show(reopen(ws));
@@ -205,6 +211,26 @@ impl Shell {
                     ui.add_space(4.0);
                 }
             }
+            let records = web::kept_asruns();
+            if !records.is_empty() {
+                ui.add_space(12.0);
+                ui.label(RichText::new("As-run records in this browser").size(16.0).strong().color(TEXT));
+                ui.label(RichText::new("The procedure panel's record of each run. The file is the one `downranged as-run` turns into a page.").color(DIM));
+                for (name, text) in &records {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(name).monospace());
+                        ui.label(RichText::new(format!("{} events", text.lines().count())).color(DIM));
+                        if ui.small_button("download").clicked() {
+                            if let Err(e) = web::download(name, text.as_bytes(), "application/x-ndjson") {
+                                self.message = e;
+                            }
+                        }
+                        if ui.small_button("forget").on_hover_text("Take it off this browser").clicked() {
+                            web::forget_asrun(name);
+                        }
+                    });
+                }
+            }
             ui.add_space(18.0);
             ui.label(RichText::new("Start from a template").size(19.0).strong().color(TEXT));
             ui.label(RichText::new("Click one to see it large. Each is a complete console: pages, limits, a planned sequence, clocks and a procedure.").color(DIM));
@@ -222,6 +248,19 @@ impl Shell {
             ui.add_space(16.0);
             ui.label(RichText::new("Your own data").size(18.0).strong().color(TEXT));
             ui.label(RichText::new("A CSV log becomes a mission file and pages the way `downranged import` makes them, and its rows replay. A recording from the desktop app or from this tab replays as it was received. A mission file opens a console that waits for a serial port.").color(DIM));
+            ui.add_space(16.0);
+            ui.label(RichText::new("A ground device").size(18.0).strong().color(TEXT));
+            ui.label(RichText::new("Its own console, read straight from its serial port in this tab. Chrome, Edge and Opera on a computer have Web Serial.").color(DIM));
+            ui.horizontal_wrapped(|ui| {
+                for d in downrange_setup::devices::DEVICES {
+                    if ui.button(d.title).on_hover_text(d.what).clicked() {
+                        chosen = Some(match self.saved.iter().find(|w| w.key == format!("device-{}", d.id)).cloned().or_else(|| Workspace::device(d.id)) {
+                            Some(ws) => reopen(ws),
+                            None => Err(format!("no device called {}", d.id)),
+                        });
+                    }
+                }
+            });
             ui.add_space(16.0);
             ui.label(RichText::new("Design a new one").size(18.0).strong().color(TEXT));
             ui.horizontal_wrapped(|ui| {
@@ -446,7 +485,7 @@ impl App {
                 return;
             }
             ui.label(
-                RichText::new("Lines of text, packed into frames the way downrange-feed does: a CSV header line then values, name=value pairs, or one JSON object per line. Names are the mission's fields.")
+                RichText::new("Lines of text, packed into frames the way downrange-feed does: a CSV header line then values, name=value pairs, or one JSON object per line. Names are the mission's fields. Or a ground device in its own format, as downrange-feed --device reads it: a KISS TNC for APRS, a TeleDongle for Altus Metrum.")
                     .color(DIM),
             );
             ui.horizontal(|ui| {
@@ -456,18 +495,30 @@ impl App {
                 for f in ["csv", "kv", "json"] {
                     ui.selectable_value(&mut w.format, f, f);
                 }
+                for d in downrange_setup::devices::DEVICES {
+                    ui.selectable_value(&mut w.format, d.id, d.id).on_hover_text(d.title);
+                }
             });
             ui.horizontal(|ui| {
                 if ui.button("Choose a port and connect").clicked() {
-                    match (w.baud.trim().parse::<u32>(), w.ws.line_feed(Some(w.format))) {
-                        (Ok(baud), Ok(feed)) => {
-                            link.local(|f| f.use_lines(feed));
-                            web::serial::open(baud);
-                            w.message.clear();
+                    let device = downrange_setup::devices::device(w.format);
+                    let baud = w.baud.trim().parse::<u32>().map_err(|_| format!("Baud '{}' is not a number", w.baud.trim()));
+                    let started = baud.and_then(|baud| match device {
+                        Some(d) => {
+                            let only = w.ws.input.as_ref().map(|i| i.callsign.clone()).filter(|c| !c.is_empty());
+                            let feed = downrange_setup::devices::DeviceFeed::new(d.id, Some(&w.ws.mission), only)?;
+                            link.local(|f| f.use_device(feed));
+                            web::serial::open(baud, true);
+                            Ok(())
                         }
-                        (Err(_), _) => w.message = format!("Baud '{}' is not a number", w.baud.trim()),
-                        (_, Err(e)) => w.message = e,
-                    }
+                        None => {
+                            let feed = w.ws.line_feed(Some(w.format))?;
+                            link.local(|f| f.use_lines(feed));
+                            web::serial::open(baud, false);
+                            Ok(())
+                        }
+                    });
+                    w.message = started.err().unwrap_or_default();
                 }
                 if ui.button("Disconnect").clicked() {
                     web::serial::close();
@@ -476,6 +527,12 @@ impl App {
             let status = web::serial::status();
             if !status.is_empty() {
                 ui.label(RichText::new(format!("Port: {status}")).color(DIM));
+            }
+            if let Some(s) = link.local(|f| f.device_stats().map(|s| (s.bytes, s.readings, s.frames, s.other, s.ignored))) {
+                ui.label(format!(
+                    "{} bytes, {} readings, {} frames, {} other packets or lines, {} from other senders",
+                    s.0, s.1, s.2, s.3, s.4
+                ));
             }
             if let Some(s) = link.local(|f| f.line_stats().cloned()) {
                 ui.label(format!(

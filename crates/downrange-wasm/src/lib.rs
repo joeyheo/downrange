@@ -16,7 +16,7 @@ use downrange_core::schema::Mission;
 use downrange_core::wire;
 use downrange_setup::csv::Table;
 use downrange_setup::infer::{Proposal, Source};
-use downrange_setup::{infer, project, template};
+use downrange_setup::{project, template};
 
 /// Largest file the page accepts. Everything is held in the tab's memory.
 pub const MAX_CSV_BYTES: usize = 64 << 20;
@@ -191,9 +191,8 @@ impl Engine {
                         MAX_CSV_BYTES >> 20
                     ));
                 }
-                let table = downrange_setup::csv::parse(&a.text)?;
                 let stem = a.file.rsplit_once('.').map_or(a.file.as_str(), |x| x.0);
-                let proposal = infer::propose(&table, stem);
+                let (table, proposal) = downrange_setup::logs::read(&a.text, stem)?;
                 let out = serde_json::json!({
                     "file": a.file, "proposal": proposal, "templates": template::offers(&proposal),
                     "preview": table.rows.iter().take(5).collect::<Vec<_>>(), "headers": table.headers,

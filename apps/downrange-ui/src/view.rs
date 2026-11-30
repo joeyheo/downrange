@@ -3,7 +3,7 @@
 //! so the words and colours an operator sees are covered by tests.
 
 use downrange_core::analysis::{EventRec, PredictionRec, SeriesRole, TransitionRec, Validity};
-use downrange_core::ipc::{Health, Hello, ANA_FAILED, ANA_OFF, ANA_ON, REC_FAILED, REC_OFF, REC_ON};
+use downrange_core::ipc::{Health, Hello, ANA_FAILED, ANA_OFF, ANA_ON, REC_FAILED, REC_OFF, REC_ON, TIME_GPS, TIME_GPS_WAITING};
 use downrange_core::quality;
 
 use crate::link::Conn;
@@ -129,6 +129,28 @@ pub fn clock(h: &Health) -> Option<Status> {
     } else {
         None
     }
+}
+
+/// Where UTC comes from, when the daemon has a GPS time source. None: this computer's clock, nothing to say.
+pub fn time_source(h: &Health) -> Option<Status> {
+    match h.time_source {
+        TIME_GPS => {
+            let ms = h.time_offset_us as i64 as f64 / 1e3;
+            let side = if ms >= 0.0 { "ahead of" } else { "behind" };
+            let level = if ms.abs() > 1000.0 { Level::Warn } else { Level::Good };
+            Some(st(
+                format!("time: GPS. This computer is {:.0} ms {side} it; UTC clocks are corrected", ms.abs()),
+                level,
+            ))
+        }
+        TIME_GPS_WAITING => Some(st("time: GPS has no fix. Clocks are this computer's, uncorrected", Level::Warn)),
+        _ => None,
+    }
+}
+
+/// This computer's clock minus GPS UTC in seconds, while the GPS is giving time.
+pub fn gps_offset_s(h: &Health) -> Option<f64> {
+    (h.time_source == TIME_GPS).then_some(h.time_offset_us as i64 as f64 * 1e-6)
 }
 
 /// Fixed-width text for a value. Never panics, never shows a non-finite number as a number.
@@ -574,6 +596,26 @@ mod tests {
             Level::Warn
         );
 
+        assert!(time_source(&Health::default()).is_none());
+        let g = Health {
+            time_source: TIME_GPS,
+            time_offset_us: (-12_400i64) as u64,
+            ..Health::default()
+        };
+        assert_eq!(
+            time_source(&g).unwrap().text,
+            "time: GPS. This computer is 12 ms behind it; UTC clocks are corrected"
+        );
+        assert_eq!(gps_offset_s(&g), Some(-0.0124));
+        assert_eq!(
+            time_source(&Health {
+                time_source: TIME_GPS_WAITING,
+                ..g
+            })
+            .unwrap()
+            .level,
+            Level::Warn
+        );
         assert!(clock(&Health::default()).is_none());
         assert!(clock(&Health {
             clock_epochs: 1,

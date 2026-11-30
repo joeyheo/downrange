@@ -125,6 +125,47 @@ pub fn kept_csv(key: &str) -> Option<(String, String)> {
     Some((name.into(), text.into()))
 }
 
+const ASRUN_INDEX: &str = "downrange/v1/asrun-index";
+
+/// Add lines to an as-run record kept in this browser. The newest 20 records are kept.
+pub fn keep_asrun(name: &str, lines: &[String]) -> Result<(), String> {
+    let key = format!("{PREFIX}asrun/{name}");
+    let mut text = get(&key).unwrap_or_default();
+    for l in lines {
+        text.push_str(l);
+        text.push('\n');
+    }
+    set(&key, &text)?;
+    let mut names: Vec<String> = get(ASRUN_INDEX).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default();
+    if !names.iter().any(|n| n == name) {
+        names.insert(0, name.to_string());
+        for old in names.drain(20.min(names.len())..) {
+            remove(&format!("{PREFIX}asrun/{old}"));
+        }
+        set(ASRUN_INDEX, &names.join("\n"))?;
+    }
+    Ok(())
+}
+
+/// As-run records kept in this browser, newest first: name and text.
+pub fn kept_asruns() -> Vec<(String, String)> {
+    get(ASRUN_INDEX)
+        .map(|t| {
+            t.lines()
+                .filter_map(|n| Some((n.to_string(), get(&format!("{PREFIX}asrun/{n}"))?)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn forget_asrun(name: &str) {
+    remove(&format!("{PREFIX}asrun/{name}"));
+    let names: Vec<String> = get(ASRUN_INDEX)
+        .map(|t| t.lines().filter(|n| *n != name).map(str::to_string).collect())
+        .unwrap_or_default();
+    let _ = set(ASRUN_INDEX, &names.join("\n"));
+}
+
 /// Give the person a file: the browser saves it to their downloads.
 pub fn download(name: &str, bytes: &[u8], mime: &str) -> Result<(), String> {
     let fail = |_| format!("the browser would not make {name}");
@@ -229,9 +270,26 @@ pub mod serial {
     }
 
     /// Ask the browser for a port and open it. The browser shows its own list of ports, and
-    /// the person picks one; this page never sees ports it wasn't given.
-    pub fn open(baud: u32) {
-        call("open", &[JsValue::from_f64(baud as f64)]);
+    /// the person picks one; this page never sees ports it wasn't given. `binary`: read bytes
+    /// with [`chunks`], for a device; otherwise text with [`lines`].
+    pub fn open(baud: u32, binary: bool) {
+        call("open", &[JsValue::from_f64(baud as f64), JsValue::from_bool(binary)]);
+    }
+
+    /// Bytes read since the last call, in the chunks they came in. Binary ports only.
+    pub fn chunks() -> Vec<Vec<u8>> {
+        let Some(s) = shim() else { return Vec::new() };
+        let Ok(arr) = js_sys::Reflect::get(&s, &JsValue::from_str("chunks")) else {
+            return Vec::new();
+        };
+        let Ok(arr) = arr.dyn_into::<js_sys::Array>() else { return Vec::new() };
+        let out = arr
+            .iter()
+            .filter_map(|v| v.dyn_into::<js_sys::Uint8Array>().ok())
+            .map(|a| a.to_vec())
+            .collect();
+        arr.set_length(0);
+        out
     }
 
     pub fn close() {

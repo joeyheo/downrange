@@ -48,6 +48,8 @@ DOCS = [
     ("Build your console", "system-definition", "docs/14-system-definition.md", "The system definition"),
     ("Build your console", "model-based-monitoring", "docs/15-model-based-monitoring.md", "Model-based monitoring"),
     ("Build your console", "plugins", "docs/13-plugins.md", "Analysis plug-ins"),
+    ("At the launch site", "ground-devices", "docs/22-ground-devices.md", "Ground devices: APRS and Altus Metrum"),
+    ("At the launch site", "static-fire-report", "docs/21-static-fire-report.md", "Static fire report"),
     ("Build your console", "versioning", "docs/09-versioning.md", "Versions and compatibility"),
     ("The project", "release-notes", "RELEASE_NOTES.md", "Release notes"),
     ("The project", "changelog", "CHANGELOG.md", "Changelog"),

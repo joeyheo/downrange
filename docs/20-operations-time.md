@@ -57,7 +57,7 @@ removes, renames and reorders them; "save layout" keeps them.
 
 | Kind | Reads | Where it matters |
 |---|---|---|
-| `utc` | UTC from this computer, with the date and day of the year | The time the whole team, the range and the logs agree on |
+| `utc` | UTC from this computer, or from GPS (below), with the date and day of the year | The time the whole team, the range and the logs agree on |
 | `local` | This computer's own time zone | Shifts and handovers |
 | `site` | Local time at the site, from `[time]` | A remote range or test facility |
 | `met` | T- before T-0, T+ after | Most calls are made on it |
@@ -74,9 +74,67 @@ L-time and T-time are the ones NASA's Launch Services Program uses: T-time is L-
 built-in hold time still to come, so T-time stops during a built-in hold while L-time keeps
 going. See NASA LSP's [clock definitions](https://lspcountdown.ndc.nasa.gov/help.html).
 
-UTC, local and site time come from this computer's clock, so they keep going while a replay is
-paused. The mission clocks count vehicle time, so they stop with it. When a simulator is sped
+UTC, local and site time come from this computer's clock, corrected by GPS when there is a
+GPS time source, so they keep going while a replay is paused. The mission clocks count vehicle time, so they stop with it. When a simulator is sped
 up, as some templates are, the mission clocks run that much faster than the wall clock.
+
+## Where UTC comes from
+
+Out of the box, UTC is this computer's clock. Set by NTP over the internet it's usually right
+to tens of milliseconds. At a site with no internet it drifts, and a second or more a day is common.
+
+A GPS receiver fixes that:
+
+```
+downranged run --mission m.toml --record run.mcap --gps-time /dev/ttyACM0 --gps-baud 9600
+downranged run --mission m.toml --record run.mcap --gps-time tcp:127.0.0.1:10110
+```
+
+The first reads NMEA from a serial device. The second reads raw NMEA lines from a TCP port,
+which some receivers and bridges serve. RMC and ZDA sentences give the time, from any talker
+(GP, GN, GL and so on). ZDA only counts while RMC or GGA says there's a fix. Lines with a bad
+checksum are counted and skipped.
+
+With it:
+
+- The top bar says the time comes from GPS and how far this computer is from it, or that the
+  GPS has no fix. More than a second off is shown as a warning.
+- The `utc`, `local` and `site` clocks, and a countdown to `t0_utc`, are corrected. Their second
+  line ends in GPS.
+- The daemon logs `time_source` when the GPS gets a fix, loses it, or the offset moves more than
+  10 ms.
+- The recording gets a time note when the state changes, when the offset moves more than 1 ms,
+  and once a minute. `downranged time run.mcap` lists them, and the report has a Time source row.
+
+Frames are still stamped with this computer's clock. The notes say how far off that clock was,
+so a stamp can be corrected afterwards. Nothing is rewritten.
+
+How good it is: a receiver prints the sentence for a second some time after the second starts,
+and the serial line adds more. That's tens to a few hundred milliseconds, and it depends on the
+receiver and the baud rate. Downrange takes the least delayed of the last 32 sentences, which
+removes most of it. Expect tens of milliseconds, not better. It's been checked against a
+simulated receiver on a TCP port, not yet a real one.
+
+Some receivers print UTC wrong by the leap-second count (18 s now) for the first minutes after a
+cold start, until they've received the UTC parameters. If the offset jumps by about 18 s a few
+minutes in, that's why. Let the receiver run before T-0.
+
+### Better than tens of milliseconds
+
+For that, discipline this computer's clock itself and leave Downrange reading it. Downrange
+doesn't need to know: its clock is then right.
+
+- **GPS with PPS.** The receiver's pulse-per-second line marks the start of each second to well
+  under a microsecond. gpsd and chrony, with chrony's PPS reference clock, bring the computer's
+  clock to within microseconds to tens of microseconds.
+- **PTP (IEEE 1588).** If the site has a PTP grandmaster, linuxptp's `ptp4l` locks the network
+  card's clock to it and `phc2sys` copies that to the system clock. With hardware timestamping
+  this is a microsecond or better. Every computer on the network then agrees, which is what you
+  want when several consoles and data systems record the same test.
+
+Downrange doesn't speak PTP, doesn't read PPS directly, and doesn't check whether the system
+clock is disciplined. `--gps-time` alongside chrony or PTP still works as a cross-check: the
+offset it shows should stay near zero.
 
 ## Procedures that tick themselves
 
@@ -118,6 +176,7 @@ Analyze mode gives the pointer back for looking at data afterwards.
 
 ## Not done
 
-No spacecraft clock conversions (SCLK to SCET), one-way light time or Earth-received time.
+GPS time comes from NMEA only, so tens of milliseconds at best (see above). RMC's two-digit
+year is read as 1980 to 2079. No spacecraft clock conversions (SCLK to SCET), one-way light time or Earth-received time.
 No countdown to a launch window close. No holds that start or end on a condition. Conditions
 are one comparison each, with no `and` or `or`.
