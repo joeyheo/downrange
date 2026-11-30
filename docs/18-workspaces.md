@@ -11,7 +11,7 @@ Run `downrange` with nothing after it.
   name to open one: it replays its recording if it has one, otherwise it listens. "Go live"
   listens even when there is a recording. "Edit layout" opens with the editor on. "forget"
   takes it off the list and leaves the folder alone.
-- **Start from a template.** Eight complete consoles, each shown as a picture. Click one to see it
+- **Start from a template.** Thirteen complete consoles, each shown as a picture. Click one to see it
   large, then open it. See below.
 - **Design a new one.** Name it and you get a small mission file and the layout editor.
 - **Drop things on the window.** A workspace folder opens. A CSV is imported
@@ -54,6 +54,11 @@ makes one. `downrange new --list` lists the templates. New ones go in
 | Survey drone | Simulated, real time | Flight mode; a map of the survey; the mission; an attitude indicator; height, battery, current and RC signal plots; limits |
 | Satellite | Simulated, 60 times fast | Power mode, eclipse, altitude, speed, battery, pointing error; a 3-D globe with the orbit; a 3-D attitude view; power plots; ground track; limits |
 | Pump loop | Simulated, real time | State, speed, flow, pressure, current, level; the system diagram with each part's data state; flow and pressure plots; limits |
+| Formula SAE | Simulated, real time | Session state; lap times; the engine table; the lap on a map; the session from pits to parked; speed, engine speed, throttle, brake pressure, lateral g, coolant and oil plots; limits |
+| Formula SAE Electric | Simulated, real time | Vehicle state; the shutdown circuit and safety devices; the accumulator table; the lap on a map; endurance with a driver change; power at the energy meter, state of charge, cell temperature and voltage, inverter and motor temperature; limits |
+| Baja SAE | Simulated, 4 times fast | Race state; lap times; the drivetrain table; the loop on a map; endurance with a refuelling stop; speed, engine speed, CVT ratio, belt temperature, fuel and suspension plots; limits |
+| Solar car | Simulated, 60 times fast | What the car is doing; speed and charge; power; charge against the plan; the race day; array, motor and net power, speed against target, the sun; the route; limits |
+| CanSat Competition | Simulated, real time | One page only, light, with large text: flight software state; the telemetry and GPS tables; altitude, acceleration, battery voltage and rotation rate plots; the flight; a map; limits |
 
 All of them have clocks. All but the satellite and the pump loop also have a planned sequence
 and a procedure that ticks itself ([20-operations-time.md](20-operations-time.md)). Maps show
@@ -64,7 +69,15 @@ Page 1 is three columns: state, a dense status table and two trends on the left;
 in the middle; alarms, one more trend and raw telemetry on the right. It needs a window about
 1,100 points wide; narrower, it reflows.
 
-Pages 2 and 3 of each are plots by subsystem and every channel in tables.
+Pages 2 and 3 of each are plots by subsystem and every channel in tables. The CanSat template
+is the exception: its competition's ground station rules ask for one page with no tabs, so it
+has one.
+
+The five competition templates (Formula SAE, Formula SAE Electric, Baja SAE, solar car and
+CanSat) have the channels those teams log and the limits their rules set, where the rules set
+one. Check the limits against this year's rules and your own parts. The laps, routes and
+flights are made up. The CanSat template follows the 2026 mission guide's telemetry packet;
+the guide changes every year.
 
 Each template carries `simulator = "..."` in its `workspace.toml`, so it moves as soon as you
 open it. Delete that line when you connect your own data.

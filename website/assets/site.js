@@ -84,6 +84,123 @@
 
     var WHITE = [251, 250, 255], GREEN = hex("#5ee39a"), ORANGE = hex("#ff7a2f"), YELLOW = hex("#ffd56b"), RED = hex("#ff4b3e"), STEEL = hex("#a99fd8"), DARK = hex("#100c30");
 
+    // A plane towing a banner across the top of the sky, as they do over beaches. The banner
+    // is an <a> laid over the drawing (data-tow names it), so it can be clicked, focused and
+    // read out. Pointing at it or focusing it holds the plane still.
+    var tow = canvas.dataset.tow ? document.getElementById(canvas.dataset.tow) : null;
+    var TOW_TEXT = "PROUDLY MADE BY AN OLINER", TOW_GAP = 9; // seconds between passes
+    // Canvas pixels a second: a phone's narrow sky gets a slower plane, so the banner stays up longer.
+    function towSpeed() { return Math.max(8, Math.min(14, W / 26)); }
+    // A 5-row pixel font, just the letters the banner needs.
+    var GLYPH = {
+      P: ["###", "#.#", "###", "#..", "#.."], R: ["###", "#.#", "##.", "#.#", "#.#"],
+      O: ["###", "#.#", "#.#", "#.#", "###"], U: ["#.#", "#.#", "#.#", "#.#", "###"],
+      D: ["##.", "#.#", "#.#", "#.#", "##."], L: ["#..", "#..", "#..", "#..", "###"],
+      Y: ["#.#", "#.#", ".#.", ".#.", ".#."], A: [".#.", "#.#", "###", "#.#", "#.#"],
+      M: ["#...#", "##.##", "#.#.#", "#...#", "#...#"], N: ["#..#", "##.#", "#.##", "#..#", "#..#"],
+      E: ["###", "#..", "##.", "#..", "###"], B: ["##.", "#.#", "##.", "#.#", "##."],
+      I: ["#", "#", "#", "#", "#"], " ": ["..", "..", "..", "..", ".."],
+    };
+    // The banner, column by column: which letter it belongs to (letters ripple whole, so they
+    // stay readable) and its painted pixels, [row, colour], with null for the lettering ink.
+    var towCols = [];
+    TOW_TEXT.split("").forEach(function (ch, n) {
+      var g = GLYPH[ch];
+      if (n) towCols.push({ g: n, px: [] });
+      for (var gx = 0; gx < g[0].length; gx++) {
+        var col = { g: n, px: [] };
+        for (var gy = 0; gy < 5; gy++) if (g[gy][gx] === "#") col.px.push([gy + 2, null]);
+        towCols.push(col);
+      }
+    });
+    // Then Olin College's oval in pixels: its two blues shading opposite ways across the two
+    // halves, cut by the white slash.
+    var OLIN_LIGHT = hex("#0675b0"), OLIN_DARK = hex("#07377f");
+    var logoG = TOW_TEXT.length;
+    towCols.push({ g: logoG, px: [] }, { g: logoG, px: [] });
+    for (var lx = 0; lx < 13; lx++) {
+      var lcol = { g: logoG, px: [] };
+      for (var ly = 0; ly < 7; ly++) {
+        var ex = (lx - 6) / 6.6, ey = (ly - 3) / 3.6;
+        if (ex * ex + ey * ey > 1) continue;
+        if (Math.abs(lx - (6.3 + (3 - ly) * 0.85)) < 0.85) continue; // the slash: the cloth shows through
+        var down = ly / 6; // light to dark going down on the left, the other way on the right
+        lcol.px.push([ly + 1, mix(OLIN_LIGHT, OLIN_DARK, lx < 6.3 + (3 - ly) * 0.85 ? down : 1 - down)]);
+      }
+      towCols.push(lcol);
+    }
+    var BANNER_W = towCols.length + 6, BANNER_H = 9, ROPE = 9, PLANE = 14;
+    var TOW_LEN = BANNER_W + ROPE + PLANE; // banner's trailing edge to the propeller
+    var flown = 0, towLast = 0, held = false, towBox = null;
+    // The first pass starts with the whole banner in view, so it's there when the page opens.
+    var towStart = 3 + TOW_LEN;
+    function towY() {
+      // Halfway between the top of the scene and the headline, where the sky is open.
+      var h1 = canvas.parentNode.querySelector("h1");
+      var scale = canvas.clientWidth / W;
+      var room = h1 ? (h1.getBoundingClientRect().top - canvas.getBoundingClientRect().top) / scale : H * 0.2;
+      return Math.max(6, Math.round(room / 2 - BANNER_H / 2));
+    }
+    if (tow) {
+      var hold = function (on) { return function () { held = on; }; };
+      tow.addEventListener("mouseenter", hold(true));
+      tow.addEventListener("mouseleave", hold(false));
+      tow.addEventListener("focus", function () {
+        held = true;
+        // Bring the banner into view if it's between passes, so the focus ring has something under it.
+        var lead = towStart + flown * towSpeed(), cycle = W + TOW_LEN + TOW_GAP * towSpeed();
+        var x = ((lead % cycle) + cycle) % cycle;
+        if (x < TOW_LEN + 2 || x > W) flown += (towStart - x) / towSpeed();
+        draw(performance.now());
+      });
+      tow.addEventListener("blur", hold(false));
+    }
+    function drawTow(now, t) {
+      if (!reduce && !held && towLast) flown += Math.min(0.25, (now - towLast) / 1000);
+      towLast = now;
+      var cycle = W + TOW_LEN + TOW_GAP * towSpeed();
+      var nose = (((towStart + flown * towSpeed()) % cycle) + cycle) % cycle; // the propeller's x
+      var y0 = towY(), mid = y0 + 4;
+      var bx = Math.round(nose - TOW_LEN); // banner's trailing edge
+      // Banner: cream cloth that ripples more toward its free end, the words in the sky's ink.
+      var ink = held ? ORANGE : pal.top;
+      for (var c = 0; c < BANNER_W; c++) {
+        var col = towCols[Math.min(towCols.length - 1, Math.max(0, c - 3))];
+        var free = (BANNER_W - c) / BANNER_W; // 1 at the trailing edge, 0 at the pole
+        // Whole letters bob a pixel, more toward the free end, so the words never shear apart.
+        var wave = reduce ? 0 : Math.round(Math.sin(col.g * 0.4 - t * 3) * Math.min(1, free * 1.5));
+        var x = bx + c, top = y0 + wave;
+        rect(x, top, 1, BANNER_H, WHITE);
+        if (c >= 3 && c - 3 < towCols.length) col.px.forEach(function (p) { put(x, top + p[0], p[1] || ink); });
+      }
+      // The pole at the front of the banner, and two lines to the plane's tail.
+      var pole = bx + BANNER_W;
+      rect(pole, y0 - 1, 1, BANNER_H + 2, STEEL);
+      for (var k = 1; k < ROPE; k++) {
+        put(pole + k, y0 + Math.round(k * 3.5 / ROPE), STEEL, 0.8);
+        put(pole + k, y0 + BANNER_H - 1 - Math.round(k * 3.5 / ROPE), STEEL, 0.8);
+      }
+      // The plane: tail fin, fuselage, canopy, wing, orange nose, a spinning propeller.
+      var px0 = Math.round(nose - PLANE);
+      rect(px0, mid - 3, 2, 3, STEEL); // fin
+      rect(px0, mid - 1, 12, 2, WHITE); // fuselage
+      rect(px0 + 7, mid - 2, 3, 1, hex("#9ad7ff")); // canopy
+      rect(px0 + 4, mid + 1, 6, 1, STEEL); // wing
+      rect(px0 + 12, mid - 1, 1, 2, ORANGE); // nose
+      if (reduce || Math.floor(t * 16) % 2) rect(px0 + 13, mid - 3, 1, 6, WHITE, 0.75); else put(px0 + 13, mid, WHITE);
+      if (Math.floor(t * 2) % 2) put(px0 + 4, mid + 1, RED);
+      // Where the banner is, in CSS pixels, for the link laid over it.
+      if (tow) {
+        var sc = canvas.clientWidth / W;
+        var box = [Math.round(bx * sc), Math.round((y0 - 1) * sc), Math.round((BANNER_W + ROPE + PLANE) * sc), Math.round((BANNER_H + 2) * sc)];
+        if (!towBox || box.join() !== towBox) {
+          towBox = box.join();
+          tow.style.left = box[0] + "px"; tow.style.top = box[1] + "px";
+          tow.style.width = box[2] + "px"; tow.style.height = box[3] + "px";
+        }
+      }
+    }
+
     function draw(now) {
       var t = now / 1000;
       var horizon = HOR;
@@ -218,6 +335,7 @@
       // A small building beside the dish.
       rect(gx + 6, gy - 4, 8, 4, DARK);
       put(gx + 8, gy - 3, YELLOW); put(gx + 11, gy - 3, YELLOW);
+      if (canvas.dataset.tow) drawTow(now, t);
       ctx.putImageData(img, 0, 0);
     }
 

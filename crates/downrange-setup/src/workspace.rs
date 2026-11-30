@@ -224,6 +224,11 @@ pub const SIMULATORS: &[(&str, f64)] = &[
     ("tvac", 10.0),
     ("balloon", 10.0),
     ("drone", 1.0),
+    ("fsae", 1.0),
+    ("fsae-ev", 1.0),
+    ("baja", 4.0),
+    ("solar", 60.0),
+    ("cansat", 1.0),
 ];
 
 pub struct Template {
@@ -294,6 +299,36 @@ pub const TEMPLATES: &[Template] = &[
         title: "Survey drone",
         what: "A quadcopter mapping a field: an attitude indicator, the survey on a map, height, battery and current, the RC link.",
         files: template_files!("drone"),
+    },
+    Template {
+        id: "fsae",
+        title: "Formula SAE",
+        what: "A 600 cc car on track: the session on top, the lap on a map, speed, engine speed, throttle and brakes, lap times, coolant and oil; dampers, wheel speeds and g on the next page.",
+        files: template_files!("fsae"),
+    },
+    Template {
+        id: "fsae-ev",
+        title: "Formula SAE Electric",
+        what: "An electric car in endurance: the vehicle state and the shutdown circuit's devices, power against the 80 kW limit, state of charge, the hottest and the weakest cell, a driver change.",
+        files: template_files!("fsae-ev"),
+    },
+    Template {
+        id: "baja",
+        title: "Baja SAE",
+        what: "A Baja car in endurance on a dirt loop: engine speed against the governor, the CVT's ratio and belt temperature, suspension travel, fuel, laps and a refuelling stop.",
+        files: template_files!("baja"),
+    },
+    Template {
+        id: "solar",
+        title: "Solar car",
+        what: "A race day from the chase car: the battery against the strategy's plan, array and motor power, target and real speed, the sun, the route.",
+        files: template_files!("solar"),
+    },
+    Template {
+        id: "cansat",
+        title: "CanSat Competition",
+        what: "A ground station laid out the way the 2026 mission guide asks: one light page, the guide's telemetry packet, altitude, voltage, acceleration and rotation plots, packets received and lost.",
+        files: template_files!("cansat"),
     },
 ];
 

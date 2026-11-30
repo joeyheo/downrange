@@ -68,6 +68,7 @@ enum SFunc {
     Rising,
     /// How many times the argument has become true.
     Count,
+    Samples,
 }
 
 impl SFunc {
@@ -83,6 +84,7 @@ impl SFunc {
             "valley" => (SFunc::Valley, 1),
             "rising" => (SFunc::Rising, 1),
             "count" => (SFunc::Count, 1),
+            "samples" => (SFunc::Samples, 1),
             _ => return None,
         })
     }
@@ -568,6 +570,10 @@ fn step(f: SFunc, s: &mut Slot, x: f64, t: f64, tau: f64) -> f64 {
             }
             s.acc
         }
+        SFunc::Samples => {
+            s.acc += 1.0;
+            s.acc
+        }
     };
     s.seen = true;
     s.t = t;
@@ -881,6 +887,7 @@ mod tests {
         let edges = [(0.0, 5.0), (1.0, 0.0), (2.0, 2.0), (3.0, 2.0), (4.0, 0.0), (5.0, 9.0)];
         assert_eq!(run("rising(x > 1)", &edges), vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
         assert_eq!(run("count(x > 1)", &edges), vec![0.0, 0.0, 1.0, 1.0, 1.0, 2.0]);
+        assert_eq!(run("samples(x)", &edges), vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         // Two in one expression keep separate memory.
         assert_eq!(run("integral(x) + integral(2 * x)", &ramp)[3], 4.25 * 3.0);
     }

@@ -1,0 +1,6 @@
+# Downrange workspace. `downrange open <this folder>` reads it. docs/18-workspaces.md
+downrange_workspace = 1
+name = "Solar car"
+about = "A simulated race day: morning charging, driving to a battery plan, a checkpoint, evening charging."
+# Simulated data for this template. Delete this line when you connect your own.
+simulator = "solar"

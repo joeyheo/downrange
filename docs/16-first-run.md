@@ -154,6 +154,9 @@ The importer prints the exact command for your file.
 Things to know:
 
 - A line it can't read is counted and skipped. Counts print every 5 seconds.
+- A value can be a number, one of the field's state names (`LANDED`), a word like `on` or
+  `closed`, or a time of day (`14:03:27` or `14:03:27.250`), which becomes seconds since
+  midnight.
 - A float field with no value in a line is sent as "no sample". An integer field repeats its
   last value, because an integer has no way to say "nothing".
 - Without `--time`, lines are stamped with `downrange-feed`'s own clock, so timing includes

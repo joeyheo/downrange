@@ -1,0 +1,32 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: ECU LOGGER
+
+BO_ 256 ENGINE_1: 8 ECU
+ SG_ RPM : 0|16@1+ (1,0) [0|16000] "rpm" LOGGER
+ SG_ Throttle : 16|8@1+ (0.5,0) [0|100] "%" LOGGER
+ SG_ MAP : 24|16@1+ (0.1,0) [0|300] "kPa" LOGGER
+ SG_ Lambda : 40|16@1+ (0.001,0) [0|2] "" LOGGER
+ SG_ Gear : 56|4@1+ (1,0) [0|6] "" LOGGER
+
+BO_ 257 ENGINE_2: 8 ECU
+ SG_ Coolant : 0|8@1+ (1,-40) [-40|215] "degC" LOGGER
+ SG_ OilTemp : 8|8@1+ (1,-40) [-40|215] "degC" LOGGER
+ SG_ OilPressure : 16|16@1+ (0.01,0) [0|10] "bar" LOGGER
+ SG_ FuelPressure : 32|16@1+ (0.01,0) [0|10] "bar" LOGGER
+ SG_ Battery : 48|16@1+ (0.01,0) [0|20] "V" LOGGER
+
+BO_ 512 WHEELS: 8 LOGGER
+ SG_ SpeedFL : 0|16@1+ (0.01,0) [0|200] "km/h" LOGGER
+ SG_ SpeedFR : 16|16@1+ (0.01,0) [0|200] "km/h" LOGGER
+ SG_ SpeedRL : 32|16@1+ (0.01,0) [0|200] "km/h" LOGGER
+ SG_ SpeedRR : 48|16@1+ (0.01,0) [0|200] "km/h" LOGGER
+
+CM_ "A made-up ECU broadcast for the Downrange example. Use your own ECU's DBC file.";
+CM_ BO_ 256 "Engine, 50 Hz.";
+CM_ BO_ 257 "Temperatures and pressures, 10 Hz.";
+CM_ BO_ 512 "Wheel speeds from the logger's Hall sensors, 50 Hz.";

@@ -1,0 +1,6 @@
+# Downrange workspace. `downrange open <this folder>` reads it. docs/18-workspaces.md
+downrange_workspace = 1
+name = "Formula SAE Electric"
+about = "A simulated electric car in endurance: precharge, ready to drive, a driver change, the accumulator and the shutdown circuit."
+# Simulated data for this template. Delete this line when you connect your own.
+simulator = "fsae-ev"

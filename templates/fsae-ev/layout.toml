@@ -1,0 +1,267 @@
+# Formula SAE Electric: endurance.
+# A simulated electric car: low voltage on, precharge, ready to drive, five laps, a driver change
+# with the tractive system off, five more, off. A new run every 15 minutes, in real time.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+min_column_width = 84.0
+
+# T-0 is ready to drive: planned 51 s into each run, moved to the moment the car reports it.
+[time]
+t0 = 51.0
+t0_when = "safety.state == READY_TO_DRIVE"
+period_s = 900.0
+site_zone = "EDT"
+site_utc_offset_h = -4.0
+
+[[sequence]]
+name = "Low voltage on"
+at = -51.0
+[[sequence]]
+name = "Precharge"
+at = -11.0
+when = "safety.state == PRECHARGE"
+[[sequence]]
+name = "Tractive system active"
+at = -8.0
+when = "safety.state == TS_ACTIVE"
+[[sequence]]
+name = "Ready to drive"
+at = 0.0
+when = "safety.state == READY_TO_DRIVE"
+[[sequence]]
+name = "Driver change"
+at = 300.0
+duration_s = 180.0
+when = "safety.state == DRIVER_CHANGE"
+[[sequence]]
+name = "Second driver"
+at = 491.0
+when = "safety.state == READY_TO_DRIVE"
+[[sequence]]
+name = "Tractive system off"
+at = 790.0
+when = "safety.state == TS_OFF"
+
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "met"
+label = "ENDURANCE"
+[[clock]]
+kind = "next"
+[[clock]]
+kind = "dwell"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Endurance"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  title = "Vehicle state"
+  channel = "safety.state"
+  span = [3, 2]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Safety"
+  channels = ["safety.sdc", "safety.imd", "safety.ams_ok", "safety.bspd", "safety.insulation", "car.apps_disagree"]
+  span = [3, 5]
+  at = [0, 2]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Accumulator"
+  channels = ["ams.pack_voltage", "ams.pack_current", "ams.soc", "ams.cell_v_min", "ams.cell_v_max", "ams.cell_t_max", "inverter.energy"]
+  span = [3, 5]
+  at = [0, 7]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 4]
+  at = [0, 12]
+
+  [[page.widget]]
+  kind = "map"
+  title = "Made-up lap near Brooklyn, Michigan"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  tiles = "tiles"
+  centre = [42.0700, -84.2440]
+  radius_m = 260.0
+  span = [6, 7]
+  at = [3, 0]
+
+  [[page.widget]]
+  kind = "timeline"
+  title = "Endurance"
+  channel = "safety.state"
+  x_range = [-51.0, 849.0]
+  span = [6, 3]
+  at = [3, 7]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Power at the energy meter"
+  channels = ["inverter.power"]
+  window_s = 120.0
+  min = -30.0
+  max = 90.0
+  span = [6, 6]
+  at = [3, 10]
+
+  [[page.widget]]
+  kind = "gauge"
+  title = "Power"
+  channel = "inverter.power"
+  min = -30.0
+  max = 90.0
+  span = [3, 4]
+  at = [9, 0]
+
+  [[page.widget]]
+  kind = "bar"
+  title = "State of charge"
+  channel = "ams.soc"
+  min = 0.0
+  max = 100.0
+  span = [3, 2]
+  at = [9, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Hottest cell"
+  channels = ["ams.cell_t_max"]
+  x_range = [-51.0, 849.0]
+  min = 20.0
+  max = 65.0
+  span = [3, 3]
+  at = [9, 6]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Lowest and highest cell"
+  channels = ["ams.cell_v_min", "ams.cell_v_max"]
+  x_range = [-51.0, 849.0]
+  min = 2.9
+  max = 4.25
+  span = [3, 4]
+  at = [9, 9]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Inverter and motor"
+  channels = ["inverter.inverter_temp", "inverter.motor_temp"]
+  x_range = [-51.0, 849.0]
+  min = 20.0
+  max = 120.0
+  span = [3, 3]
+  at = [9, 13]
+
+[[page]]
+name = "Accumulator and pedals"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pack voltage"
+  channels = ["ams.pack_voltage"]
+  x_range = [-51.0, 849.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pack current"
+  channels = ["ams.pack_current"]
+  x_range = [-51.0, 849.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Cell temperatures"
+  channels = ["ams.cell_t_max", "ams.cell_t_mean"]
+  x_range = [-51.0, 849.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Insulation resistance"
+  channels = ["safety.insulation"]
+  x_range = [-51.0, 849.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pedal sensors' disagreement"
+  channels = ["car.apps_disagree"]
+  window_s = 120.0
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Energy used"
+  channels = ["inverter.energy"]
+  x_range = [-51.0, 849.0]
+  values = true
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "inverter and ams"
+  channels = ["inverter.*", "ams.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "car and safety"
+  channels = ["car.*", "safety.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "lap and gps"
+  channels = ["lap.*", "gps.*"]
+  span = [4, 4]
+
+[[procedure]]
+text = "Accumulator charged and balanced"
+channel = "ams.soc"
+[[procedure]]
+text = "IMD, AMS and BSPD all OK"
+channel = "safety.insulation"
+when = "safety.imd == OK"
+[[procedure]]
+text = "Precharge done, tractive system active"
+after = "Tractive system active"
+[[procedure]]
+text = "Ready-to-drive sound heard"
+after = "Ready to drive"
+[[procedure]]
+text = "Driver change: tractive system off, three minutes"
+channel = "safety.sdc"
+after = "Driver change"
+[[procedure]]
+text = "Tractive system off, car safe to touch"
+channel = "ams.pack_current"
+after = "Tractive system off"

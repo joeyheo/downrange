@@ -564,7 +564,8 @@ fn camera_frames_are_recorded_and_put_back_in_step_with_the_replay() {
     assert!(imgs.len() >= 8, "{} camera frames", imgs.len());
     assert!(imgs.iter().all(|i| i.camera == "pad"));
     // 10 a second at most, from a camera sending 20: every other frame or so, in order.
-    assert!(imgs.windows(2).all(|w| w[1].rx_mono_ns >= w[0].rx_mono_ns + 90_000_000), "rate limited");
+    let gaps_ms: Vec<u64> = imgs.windows(2).map(|w| (w[1].rx_mono_ns - w[0].rx_mono_ns) / 1_000_000).collect();
+    assert!(gaps_ms.iter().all(|g| *g >= 90), "rate limited: gaps {gaps_ms:?} ms");
     let ids: Vec<u32> = imgs
         .iter()
         .map(|i| {

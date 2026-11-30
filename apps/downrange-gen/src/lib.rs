@@ -7,13 +7,19 @@ use downrange_flight::rng::Rng;
 use downrange_flight::sim::{Fault, SensorSuite, Sensors, Sim, TruthPhase, Vehicle, TRUTH_DT};
 
 /// The mission schema that matches the frames this generator emits.
+pub mod baja;
 pub mod balloon;
+pub mod cansat;
 pub mod drone;
+pub mod fsae;
+pub mod fsae_ev;
 pub mod looprig;
 pub mod orbit;
 pub mod pass;
 pub mod realflight;
+pub mod solar;
 pub mod stand;
+pub mod track;
 pub mod tvac;
 
 /// Every scenario `downrange-gen --scenario` knows, and how much faster than real time a
@@ -29,6 +35,11 @@ pub const SCENARIOS: &[(&str, f64)] = &[
     ("tvac", 10.0),
     ("balloon", 10.0),
     ("drone", 1.0),
+    ("fsae", 1.0),
+    ("fsae-ev", 1.0),
+    ("baja", 4.0),
+    ("solar", 60.0),
+    ("cansat", 1.0),
 ];
 
 /// One running scenario, by name. `downrange-gen --scenario` and the console in a browser tab
@@ -43,6 +54,11 @@ pub enum Scenario {
     Tvac(Box<tvac::Tvac>),
     Balloon(Box<balloon::Balloon>),
     Drone(Box<drone::Drone>),
+    Fsae(Box<fsae::Fsae>),
+    FsaeEv(Box<fsae_ev::FsaeEv>),
+    Baja(Box<baja::Baja>),
+    Solar(Box<solar::Solar>),
+    Cansat(Box<cansat::Cansat>),
 }
 
 impl Scenario {
@@ -58,6 +74,11 @@ impl Scenario {
             "tvac" => Scenario::Tvac(Box::new(tvac::Tvac::new(seed))),
             "balloon" => Scenario::Balloon(Box::new(balloon::Balloon::new(seed))),
             "drone" => Scenario::Drone(Box::new(drone::Drone::new(seed))),
+            "fsae" => Scenario::Fsae(Box::new(fsae::Fsae::new(seed))),
+            "fsae-ev" => Scenario::FsaeEv(Box::new(fsae_ev::FsaeEv::new(seed))),
+            "baja" => Scenario::Baja(Box::new(baja::Baja::new(seed))),
+            "solar" => Scenario::Solar(Box::new(solar::Solar::new(seed))),
+            "cansat" => Scenario::Cansat(Box::new(cansat::Cansat::new(seed))),
             _ => return None,
         })
     }
@@ -78,7 +99,25 @@ impl Scenario {
             Scenario::Tvac(s) => s.next_packet(),
             Scenario::Balloon(s) => s.next_packet(),
             Scenario::Drone(s) => s.next_packet(),
+            Scenario::Fsae(s) => s.next_packet(),
+            Scenario::FsaeEv(s) => s.next_packet(),
+            Scenario::Baja(s) => s.next_packet(),
+            Scenario::Solar(s) => s.next_packet(),
+            Scenario::Cansat(s) => s.next_packet(),
         }
+    }
+
+    /// The mission file a scenario's packets match, for the ones added with the competition
+    /// templates. The older scenarios name theirs in `downrange-gen --print-mission`.
+    pub fn mission(name: &str) -> Option<&'static str> {
+        Some(match name {
+            "fsae" => fsae::DEMO_FSAE_MISSION_TOML,
+            "fsae-ev" => fsae_ev::DEMO_FSAE_EV_MISSION_TOML,
+            "baja" => baja::DEMO_BAJA_MISSION_TOML,
+            "solar" => solar::DEMO_SOLAR_MISSION_TOML,
+            "cansat" => cansat::DEMO_CANSAT_MISSION_TOML,
+            _ => return None,
+        })
     }
 }
 

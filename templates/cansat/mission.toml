@@ -1,0 +1,157 @@
+# Mission schema for the Downrange CanSat template: `downrange-gen --scenario cansat`.
+#
+# One packet with the telemetry the CanSat Competition's 2026 mission guide asks for, in the
+# guide's order, once a second. With your own CanSat, its XBee prints these as one line of
+# comma-separated text per packet, and `downrange-feed` reads them: the [input] lines in this
+# template's workspace.toml say how. Check the order against your year's guide: it changes from
+# year to year, and the 2026 guide lists AUTO_GYRO_ROTATION_RATE in its field list but numbers
+# its definitions differently.
+#
+# What isn't here: CMD_ECHO is text, which Downrange doesn't store; it's counted as a name with
+# no field and skipped. MODE and STATE arrive as text and become the state names below.
+# MISSION_TIME and GPS_TIME arrive as hh:mm:ss and become seconds since midnight UTC.
+#
+# Downrange only watches. The guide's commands (CX, ST, SIM, SIMP, CAL, MEC) have to be sent
+# from something else. Only one program can open the radio's serial port, so either that
+# program owns the port and pipes each line it receives into `downrange-feed` on its standard
+# input, or the ground station has a second XBee on its own port for commands.
+
+downrange_schema = 2
+
+[mission]
+name = "demo-cansat"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 65536
+retention_s = 7200
+memory_budget_mb = 64
+
+[[packet]]
+id = 1
+name = "tm"
+rate_hz = 1
+  [[packet.field]]
+  name = "team_id"
+  type = "u16"
+  [[packet.field]]
+  name = "mission_time"
+  type = "u32"
+  unit = "s"
+  [[packet.field]]
+  name = "packet_count"
+  type = "u32"
+  [[packet.field]]
+  name = "mode"
+  type = "u8"
+  states = { "0" = "F", "1" = "S" }
+  [[packet.field]]
+  name = "state"
+  type = "u8"
+  states = { "0" = "LAUNCH_PAD", "1" = "ASCENT", "2" = "APOGEE", "3" = "DESCENT", "4" = "PROBE_RELEASE", "5" = "PAYLOAD_RELEASE", "6" = "LANDED" }
+  # Above the launch site, zeroed on the pad with CAL.
+  [[packet.field]]
+  name = "altitude"
+  type = "f32"
+  unit = "m"
+  [[packet.field]]
+  name = "temperature"
+  type = "f32"
+  unit = "degC"
+  [[packet.field]]
+  name = "pressure"
+  type = "f32"
+  unit = "kPa"
+  [[packet.field]]
+  name = "voltage"
+  type = "f32"
+  unit = "V"
+  limit = { warn_low = 7.0, alarm_low = 6.6 }
+  [[packet.field]]
+  name = "gyro_r"
+  type = "f32"
+  unit = "deg/s"
+  [[packet.field]]
+  name = "gyro_p"
+  type = "f32"
+  unit = "deg/s"
+  [[packet.field]]
+  name = "gyro_y"
+  type = "f32"
+  unit = "deg/s"
+  # The 2026 guide gives these as degrees per second squared. The simulator sends m/s^2:
+  # check with the judges what yours should be.
+  [[packet.field]]
+  name = "accel_r"
+  type = "f32"
+  unit = "m/s^2"
+  [[packet.field]]
+  name = "accel_p"
+  type = "f32"
+  unit = "m/s^2"
+  [[packet.field]]
+  name = "accel_y"
+  type = "f32"
+  unit = "m/s^2"
+  [[packet.field]]
+  name = "mag_r"
+  type = "f32"
+  unit = "gauss"
+  [[packet.field]]
+  name = "mag_p"
+  type = "f32"
+  unit = "gauss"
+  [[packet.field]]
+  name = "mag_y"
+  type = "f32"
+  unit = "gauss"
+  [[packet.field]]
+  name = "auto_gyro_rotation_rate"
+  type = "f32"
+  unit = "deg/s"
+  [[packet.field]]
+  name = "gps_time"
+  type = "u32"
+  unit = "s"
+  [[packet.field]]
+  name = "gps_altitude"
+  type = "f32"
+  unit = "m"
+  [[packet.field]]
+  name = "gps_latitude"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  # East positive, as the map expects. If your CanSat sends degrees west as positive numbers,
+  # add `scale = -1.0` here.
+  [[packet.field]]
+  name = "gps_longitude"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "gps_sats"
+  type = "u8"
+  limit = { warn_low = 5.0, alarm_low = 4.0 }
+
+# The ground station's own counts, which the guide asks it to show: packets received here, and
+# packets the CanSat counted that never arrived.
+[[derived]]
+name = "gs.received"
+expr = "samples(tm.packet_count)"
+
+[[derived]]
+name = "gs.lost"
+expr = "tm.packet_count - samples(tm.packet_count) - valley(tm.packet_count) + 1"
+limit = { warn_high = 10.0, alarm_high = 30.0 }
+
+# Descent rate from the altitude, for the 15 m/s and 5 m/s the guide asks for.
+[[derived]]
+name = "gs.descent_rate"
+expr = "ema(-rate(tm.altitude), 0.5)"
+unit = "m/s"

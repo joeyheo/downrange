@@ -4,11 +4,31 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 
 ## Unreleased
 
+### Added
+- Five templates for student competition teams, each with its own simulator, on the start screen, in `downrange new --template` and in the browser version:
+  - Formula SAE (`fsae`): a 600 cc car on a made-up lap, with ECU and chassis channels, lap times, and a check for low oil pressure at speed.
+  - Formula SAE Electric (`fsae-ev`): endurance with a driver change, power at the energy meter against 80 kW, the shutdown circuit and its devices, cell temperatures against 60 C, and the accelerator pedal sensors' disagreement.
+  - Baja SAE (`baja`): endurance on a dirt loop, engine speed against the CH440's 3,800 rpm governor, the CVT's ratio and belt temperature, suspension travel and a refuelling stop. Runs 4 times faster than real time.
+  - Solar car (`solar`): a race day from the chase car, with the battery's charge against the strategy's plan. Runs 60 times faster than real time.
+  - CanSat Competition (`cansat`): a ground station laid out the way the 2026 mission guide asks, on one light page with large text, reading the guide's 25-field telemetry packet and counting packets received and lost on the ground. It doesn't send the guide's commands.
+
+  The limits are the ones the rules set, where they set one; the laps, routes and flights are made up. `scripts/fetch-template-tiles.sh` fetches map imagery for four of them.
+- `examples/competitions`: a simulated CanSat flight in the 2026 guide's CSV format, and a made-up ECU's DBC file with 10 seconds of `candump -L` frames, each played through `downrange-feed`.
+- `samples(x)` in derived channels: how many samples of x have arrived. `count(x > 0)` counts the times a condition turns true, which isn't the same.
+- Text input (`downrange-feed` and workspace input) reads a time of day, hh:mm:ss or hh:mm:ss.sss, as seconds since midnight.
+
+### Fixed
+- A planned sequence no longer stops when a state it waits for lasts a single packet and is missed, at 1 Hz or when that packet is lost. When a later step's event happens first, the steps before it that wait on events are marked as passed at that moment. Steps that go by time are never jumped over.
+- `downrange new --help` prints the usage instead of making a workspace called "workspace".
+
+## 0.3.0-alpha.2
+
 ### Changed
 - Renamed from VECTRA to Downrange, because Vectra AI already uses that name for software. The programs are now `downrange`, `downranged`, `downrange-ui`, `downrange-gen`, `downrange-feed`, `downrange-update` and `downrange-app`; the crates, the environment variables (`DOWNRANGE_*`) and the version keys at the top of each file (`downrange_schema`, `downrange_layout`, `downrange_workspace`, `downrange_system`) follow. Files with the old `vectra_*` keys still load.
 - One set of fonts in the app and on the website: Inter for text, IBM Plex Mono for numbers and code, Funnel Display for the name. All three under the SIL Open Font License, built in.
 - The website is redesigned around a pixel drawing of a launch range at dawn, which fills the top of the home page behind the text: a rocket lifts off every 26 seconds, an engine fires on a test stand, a survey drone works the range and a dish follows the satellites. A card beside it reads the rocket like telemetry, and the strip at the bottom counts down to the next launch. It says how to connect real data: a log file, a serial port or text stream, or binary packets over UDP.
 - The website footer says "Proudly made by an Oliner", with the Olin College of Engineering identifier in white, linking to olin.edu.
+- On the home page, a pixel plane tows a "Proudly made by an Oliner" banner across the sky, ending in Olin's oval in its own blues. The banner links to olin.edu, and pointing at it or tabbing to it holds the plane still.
 - The documentation keeps to what you need to use Downrange, and the website has a page on how it compares with other tools.
 - Plots: the unit sits over the value axis instead of down its side, there are no axis titles (the ticks read T-15, T+0), the value axis is as narrow as its numbers, there are more value labels, and only labelled grid lines are drawn.
 

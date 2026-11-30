@@ -1088,7 +1088,7 @@ impl Mission {
             // rate() or integral() would also step on the other channel's samples and give wrong numbers.
             if expr.stateful() && expr.vars.len() != 1 {
                 return bad(format!(
-                    "{what}: rate, delta, prev, integral, ema, mean, peak, valley, rising and count remember earlier samples, so the expression may read one channel only (this one reads {}). Put that part in its own derived channel and use it from this one",
+                    "{what}: rate, delta, prev, integral, ema, mean, peak, valley, rising, count and samples remember earlier samples, so the expression may read one channel only (this one reads {}). Put that part in its own derived channel and use it from this one",
                     expr.vars.join(", ")
                 ));
             }

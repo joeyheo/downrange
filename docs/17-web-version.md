@@ -14,7 +14,7 @@ sample digest as the daemon (tested in `apps/downranged/src/tab.rs`).
 
 It opens on a start screen. From there:
 
-- **Templates.** All eight, each with its simulator running in the tab: the same code as
+- **Templates.** All thirteen, each with its simulator running in the tab: the same code as
   `downrange-gen --scenario`, at the same speed as the desktop (the satellite plays 60 times
   fast).
 - **Your files.** Drop a file on the page or press "Open a file". A CSV log goes through the

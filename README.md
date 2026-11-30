@@ -10,9 +10,9 @@ Downrange shows telemetry live, checks it against your limits, walks the crew th
 
 It runs entirely offline. There is no account, no licence server and no cloud service.
 
-Status: **0.3.0-alpha.1, early preview.** For evaluation and feedback. Used on Linux x86-64 and macOS (Apple silicon) with simulated telemetry and one real flight's log played back. The Windows build is cross-compiled and hasn't been run on Windows yet. It is not certified, hasn't been used during a real flight or test, and must not be used to make safety decisions about a vehicle.
+Status: **0.3.0-alpha.2, early preview.** For evaluation and feedback. Used on Linux x86-64 and macOS (Apple silicon) with simulated telemetry and one real flight's log played back. The Windows build is cross-compiled and hasn't been run on Windows yet. It is not certified, hasn't been used during a real flight or test, and must not be used to make safety decisions about a vehicle.
 
-## Eight templates to start from
+## Thirteen templates to start from
 
 Each is a whole console: pages, limits, a planned sequence, clocks and a procedure that ticks itself off as the run goes. Each opens with data flowing within seconds. The sounding rocket plays a real flight's log; the others are simulators, and the slow ones play faster than real time (the template says how much). Screenshots are from the current `main` branch.
 
@@ -22,6 +22,14 @@ Each is a whole console: pages, limits, a planned sequence, clocks and a procedu
 | ![CubeSat pass at 35 degrees elevation](docs/img/template-pass.png) **CubeSat ground pass.** A sky plot of the pass over the station, AOS to LOS on a timeline, signal, range and Doppler at 437.2 MHz, and the beacon's battery and temperatures, heard only while locked. | ![Thermal vacuum test ramping to the hot plateau](docs/img/template-tvac.png) **Thermal vacuum test.** Chamber pressure on a log scale, the hot and cold plateaus with a dwell clock, thermocouples against the unit's qualification limits, the pumps on a schematic. |
 | ![High-altitude balloon climbing through 3 km](docs/img/template-balloon.png) **High-altitude balloon.** Release, burst near 31 km and landing on one timeline, altitude, vertical speed, air pressure and temperature from the standard atmosphere, the radio link, the track for the chase team. | ![Survey drone flying its pattern](docs/img/template-drone.png) **Survey drone.** An attitude indicator, the lawnmower survey on a map, height, battery, current and RC signal, tilt and battery limits. |
 | ![Satellite with globe, attitude and ground track](docs/img/template-satellite.png) **Satellite.** Orbit on a globe and a map, attitude in 3-D, power mode, eclipse, battery and panel temperature. Runs 60 times faster than real time. | ![Pump loop with its system diagram](docs/img/template-loop.png) **Pump loop.** A system diagram drawn from a system definition file, each part's data state, and model checks that flag a drifting sensor. |
+
+Five more are for student competition teams. They have the channels those teams log and the limits their rules set, where the rules set one. The laps, routes and flights are made up. [examples/competitions](examples/competitions) plays a CanSat flight in the 2026 guide's format and a car's CAN log through `downrange-feed`.
+
+| | |
+|---|---|
+| ![Formula SAE car on a flying lap](docs/img/template-fsae.png) **Formula SAE.** A 600 cc car on a made-up lap: lap times, speed, engine speed, throttle, brake pressures, coolant and oil, with a check for low oil pressure at speed. Wheel speeds, dampers, steering and g on the next page. | ![Formula SAE Electric car at the driver change](docs/img/template-fsae-ev.png) **Formula SAE Electric.** Endurance with a driver change: power at the energy meter against 80 kW, the shutdown circuit, IMD, AMS and BSPD, state of charge, the hottest cell against 60 C, the weakest and strongest cell, and how far the two pedal sensors disagree. |
+| ![Baja SAE car in endurance](docs/img/template-baja.png) **Baja SAE.** Endurance on a made-up dirt loop: engine speed against the CH440's 3,800 rpm governor, the CVT's ratio and belt temperature, suspension travel, fuel, a refuelling stop. Runs 4 times faster than real time. | ![Solar car strategy in the early afternoon](docs/img/template-solar.png) **Solar car.** A race day from the chase car: state of charge against the strategy's plan, array and motor power, speed against target, the sun, a made-up route across Kansas. Runs 60 times faster than real time. |
+| ![CanSat ground station during descent](docs/img/template-cansat.png) **CanSat Competition.** A ground station laid out the way the 2026 mission guide asks: one light page with large text, the guide's 25-field telemetry packet, packets received and lost, altitude, voltage, acceleration and rotation rates. It reads the XBee's lines; it doesn't send the guide's commands. | |
 
 Maps show satellite imagery when the workspace has map tiles. Downrange never fetches them while it runs: `scripts/fetch-template-tiles.sh` downloads the templates' tiles once (USGS imagery, public domain), and without them the map falls back to a coastline drawing and says so.
 
@@ -53,7 +61,7 @@ The builds aren't signed yet, so Windows and macOS warn the first time. The `REA
 
 Or [try it in your browser](https://downrange.site/app/) with nothing to install: the same console, with the daemon's code running in the tab. Templates, your CSV logs and recordings, a serial port or ground device in Chrome or Edge, limits, layout editing, the procedure's as-run record and recording. What it can't do yet is in [the web version](docs/17-web-version.md).
 
-The start screen shows the eight templates with a picture of each. Click one to see it large, then open it. Each opens with data flowing, so there's something live in a few seconds. Then try your own data: drop a CSV log on the start screen and Downrange proposes a mission file and dashboards from it ([docs/16-first-run.md](docs/16-first-run.md), [docs/18-workspaces.md](docs/18-workspaces.md)).
+The start screen shows the thirteen templates with a picture of each. Click one to see it large, then open it. Each opens with data flowing, so there's something live in a few seconds. Then try your own data: drop a CSV log on the start screen and Downrange proposes a mission file and dashboards from it ([docs/16-first-run.md](docs/16-first-run.md), [docs/18-workspaces.md](docs/18-workspaces.md)).
 
 **Tell me what you think.** The "feedback" button in the app, or [open an issue](https://github.com/joeyheo/downrange/issues/new/choose). The app itself sends nothing anywhere.
 
@@ -190,9 +198,10 @@ crates/downrange-flight   rocket module: simulator, Kalman filter, phase detecti
 apps/downranged           daemon: receive, record, decode, analyse, serve, replay, verify, export; the `downrange` launcher; benchmark and soak harnesses
 apps/downrange-gen        simulated telemetry with loss, corruption, reordering, duplication, bursts, sensor faults
 apps/downrange-ui         workstation
-templates/             the eight workspace templates
+templates/             the thirteen workspace templates
 missions/, systems/    example mission files and system definitions
-examples/              a legacy vehicle over raw UDP, a Python stream client, layouts, plug-ins
+examples/              a legacy vehicle over raw UDP, a Python stream client, layouts, plug-ins,
+                       a CanSat flight and a car's CAN log for the competition templates
 scripts/               packaging, map tiles, platform validation, smoke tests
 fuzz/                  libFuzzer targets (nightly toolchain)
 docs/                  user documentation

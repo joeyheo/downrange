@@ -816,7 +816,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "downrange-core"
-version = "0.3.0-alpha.1"
+version = "0.3.0-alpha.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -825,11 +825,11 @@ dependencies = [
 
 [[package]]
 name = "downrange-flight"
-version = "0.3.0-alpha.1"
+version = "0.3.0-alpha.2"
 
 [[package]]
 name = "downrange-gen"
-version = "0.3.0-alpha.1"
+version = "0.3.0-alpha.2"
 dependencies = [
  "downrange-core",
  "downrange-flight",
@@ -837,7 +837,7 @@ dependencies = [
 
 [[package]]
 name = "downrange-setup"
-version = "0.3.0-alpha.1"
+version = "0.3.0-alpha.2"
 dependencies = [
  "downrange-core",
  "roxmltree",
@@ -848,7 +848,7 @@ dependencies = [
 
 [[package]]
 name = "downrange-ui"
-version = "0.3.0-alpha.1"
+version = "0.3.0-alpha.2"
 dependencies = [
  "downrange-core",
  "downrange-flight",
@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "downrange-wasm"
-version = "0.3.0-alpha.1"
+version = "0.3.0-alpha.2"
 dependencies = [
  "downrange-core",
  "downrange-setup",
@@ -883,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "downranged"
-version = "0.3.0-alpha.1"
+version = "0.3.0-alpha.2"
 dependencies = [
  "ctrlc",
  "downrange-core",

@@ -25,6 +25,23 @@ struct Packet {
     count: usize,
 }
 
+/// "hh:mm:ss" or "hh:mm:ss.sss", as some senders print the time of day (the CanSat
+/// competition's MISSION_TIME and GPS_TIME), to seconds since midnight.
+pub fn clock_time(t: &str) -> Option<f64> {
+    let mut parts = t.trim().split(':');
+    let (h, m, sec) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || h.is_empty() || h.len() > 2 || m.len() != 2 || sec.len() < 2 {
+        return None;
+    }
+    let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
+    let (whole, frac) = sec.split_once('.').unwrap_or((sec, "0"));
+    if !(digits(h) && digits(m) && whole.len() == 2 && digits(whole) && digits(frac)) {
+        return None;
+    }
+    let (h, m, s): (f64, f64, f64) = (h.parse().ok()?, m.parse().ok()?, format!("{whole}.{frac}").parse().ok()?);
+    (h < 24.0 && m < 60.0 && s < 61.0).then_some(h * 3600.0 + m * 60.0 + s)
+}
+
 /// Packs named values into frames, following one mission file.
 pub struct Encoder {
     packets: Vec<Packet>,
@@ -151,6 +168,9 @@ impl Encoder {
         }
         if let Some((_, v)) = self.fields[slot].states.iter().find(|(k, _)| *k == t) {
             return Some(*v);
+        }
+        if let Some(s) = clock_time(&t) {
+            return Some(s);
         }
         match t.as_str() {
             "true" | "on" | "open" | "yes" | "high" => Some(1.0),
@@ -440,6 +460,16 @@ impl LineFeed {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn times_of_day_read_as_seconds_since_midnight() {
+        assert_eq!(clock_time("13:04:05"), Some(47045.0));
+        assert_eq!(clock_time("00:00:01.5"), Some(1.5));
+        assert_eq!(clock_time("9:30:00"), Some(34200.0));
+        for bad in ["13:04", "25:00:00", "12:60:00", "12:00:5", "a:00:00", "12:00:00:00", "1:2:3", ":00:00"] {
+            assert_eq!(clock_time(bad), None, "{bad}");
+        }
+    }
+
     use super::*;
     use downrange_core::schema::Mission;
 

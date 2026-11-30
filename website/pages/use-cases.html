@@ -1,9 +1,9 @@
 <!-- title: What Downrange is for -->
-<!-- description: How Downrange is used: rocket flights, engine test stands, satellite bench tests, lab rigs, reviewing a test from a log, and a second screen for the room. -->
+<!-- description: How Downrange is used: rocket flights, engine test stands, satellite bench tests, lab rigs, student competition cars and CanSats, reviewing a test from a log, and a second screen for the room. -->
 <!-- current: use -->
 <div class="wrap page-head">
   <h1>What you can use it for</h1>
-  <p>Six jobs Downrange is built for, each with the template or command to start from. The rocket screenshot is a real flight's log played back; the others are simulated data.</p>
+  <p>Seven jobs Downrange is built for, each with the template or command to start from. The rocket screenshot is a real flight's log played back; the others are simulated data.</p>
 </div>
 
 <section class="block" id="rocket">
@@ -92,7 +92,22 @@ downrange open hotfire-2026-11-14</pre>
   </div>
 </section>
 
-<section class="block">
+<section class="block" id="competitions">
+  <div class="wrap">
+    <div class="pair">
+      <div>
+        <h2>Student competition cars and CanSats</h2>
+        <p style="margin-top:1rem">Five templates for teams that race or launch: Formula SAE, Formula SAE Electric, Baja SAE, solar car racing and the CanSat Competition. Each has the channels those teams log, and the limits their rules set where the rules set one. The electric car watches power at the energy meter against 80 kW and the hottest cell against 60 &deg;C. The Baja car's engine speed sits against the CH440's 3,800 rpm governor. The solar car's charge runs against the strategy's plan for the day.</p>
+        <p style="margin-top:.8rem">The CanSat ground station is laid out the way the 2026 mission guide asks: one page, no tabs, dark text on a light background, and the guide's telemetry packet field by field. It reads the XBee's comma-separated lines and counts packets received and lost. It doesn't send the guide's commands.</p>
+        <p style="margin-top:.8rem">Most cars put their ECU, inverter and battery data on CAN. <code>downranged dbc</code> turns the DBC file into a mission file. Boards that print CSV over serial or a radio go through <code>downrange-feed</code>. The laps, routes and flights in the templates are made up, so check every limit against this year's rules and your own parts.</p>
+        <p style="margin-top:.8rem"><b>Start from</b> the Formula SAE, Formula SAE Electric, Baja SAE, Solar car or CanSat Competition template. <b>Read</b> <a href="{{root}}docs/workspaces/">workspaces</a>.</p>
+      </div>
+      <figure class="screen"><img src="{{root}}img/template-fsae-ev.png" width="1600" height="942" loading="lazy" alt="Formula SAE Electric console at the driver change: the shutdown circuit, accumulator, power at the energy meter against 80 kW, state of charge and cell temperatures."></figure>
+    </div>
+  </div>
+</section>
+
+<section class="block alt">
   <div class="wrap">
     <div class="intro" style="margin-bottom:0">
       <h2>Using it for something else?</h2>

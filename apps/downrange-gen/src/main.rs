@@ -7,7 +7,7 @@ use downrange_gen::{DemoRocket, Framer, Impair};
 const USAGE: &str = "\
 downrange-gen: simulated rocket or satellite telemetry over UDP
 
-  downrange-gen [--scenario rocket|flight|orbit|stand|loop|pass|tvac|balloon|drone] [--loop-fault <kind>[=<value>]@<seconds>] [--to <addr>] [--seed <n>] [--speed <x>] [--seconds <s>]
+  downrange-gen [--scenario rocket|flight|orbit|stand|loop|pass|tvac|balloon|drone|fsae|fsae-ev|baja|solar|cansat] [--loop-fault <kind>[=<value>]@<seconds>] [--to <addr>] [--seed <n>] [--speed <x>] [--seconds <s>]
              [--loss <p>] [--corrupt <p>] [--reorder <p>] [--duplicate <p>]
              [--burst-ms <n>] [--fault <kind>=<value>@<t>] [--print-mission]
 
@@ -22,6 +22,11 @@ downrange-gen: simulated rocket or satellite telemetry over UDP
             tvac: a thermal vacuum test of a small satellite. Mission: missions/demo-tvac.toml. Try --speed 10
             balloon: a high-altitude balloon to 31 km. Mission: missions/demo-balloon.toml. Try --speed 10
             drone: a survey drone mapping a field. Mission: missions/demo-drone.toml
+            fsae: a Formula SAE car on track. Mission: missions/demo-fsae.toml
+            fsae-ev: a Formula SAE Electric car in endurance. Mission: missions/demo-fsae-ev.toml
+            baja: a Baja SAE car in endurance. Mission: missions/demo-baja.toml. Try --speed 4
+            solar: a solar car's race day. Mission: missions/demo-solar.toml. Try --speed 60
+            cansat: a CanSat competition flight. Mission: missions/demo-cansat.toml
 --to        destination, default 127.0.0.1:48620
 --speed     1.0 is real time, 0 sends as fast as possible
 --seconds   stop after this much vehicle time (default: run until Ctrl-C)
@@ -76,7 +81,7 @@ fn real_main() -> Result<(), String> {
                 "tvac" => downrange_gen::tvac::DEMO_TVAC_MISSION_TOML,
                 "balloon" => downrange_gen::balloon::DEMO_BALLOON_MISSION_TOML,
                 "drone" => downrange_gen::drone::DEMO_DRONE_MISSION_TOML,
-                _ => downrange_gen::DEMO_MISSION_TOML,
+                other => downrange_gen::Scenario::mission(other).unwrap_or(downrange_gen::DEMO_MISSION_TOML),
             }
         );
         return Ok(());
@@ -126,6 +131,8 @@ fn real_main() -> Result<(), String> {
     let mut tvac = downrange_gen::tvac::Tvac::new(seed);
     let mut balloon = downrange_gen::balloon::Balloon::new(seed);
     let mut drone = downrange_gen::drone::Drone::new(seed);
+    // The competition templates' simulators, through the same chooser the browser uses.
+    let mut other = downrange_gen::Scenario::mission(&scenario).and_then(|_| downrange_gen::Scenario::new(&scenario, seed));
     let mut framer = Framer::new(impair, seed);
     let start = Instant::now();
     let mut send_errors = 0u64;
@@ -142,7 +149,10 @@ fn real_main() -> Result<(), String> {
             "tvac" => tvac.next_packet(),
             "balloon" => balloon.next_packet(),
             "drone" => drone.next_packet(),
-            _ => rocket.next_packet(),
+            _ => match other.as_mut() {
+                Some(s) => s.next_packet(),
+                None => rocket.next_packet(),
+            },
         };
         if seconds.is_some_and(|s| p.t_us as f64 * 1e-6 > s) {
             break;

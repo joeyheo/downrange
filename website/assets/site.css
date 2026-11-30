@@ -75,7 +75,11 @@ code, pre, kbd { font-family: var(--code); font-size: 0.9em; }
 .hero { position: relative; overflow: hidden; background: var(--sky); color: var(--sky-ink); box-shadow: inset 0 -2px 0 var(--horizon); }
 /* The drawing is the whole background: the text sits in its sky, the range sits below. */
 .hero .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
-.hero .wrap { position: relative; z-index: 1; padding-top: 4.5rem; padding-bottom: calc(110px + 150px); display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 3rem; align-items: end; }
+.hero .wrap { position: relative; z-index: 1; padding-top: 6.5rem; padding-bottom: calc(110px + 150px); display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 3rem; align-items: end; }
+/* The banner the plane tows: the drawing shows it, this makes it a link. Text kept for screen
+   readers and search, drawn by the canvas for everyone else. */
+.hero .tow { position: absolute; z-index: 2; left: -999px; top: 0; color: transparent; font-size: 1px; overflow: hidden; white-space: nowrap; border-radius: 2px; }
+.hero .tow:focus-visible { outline: 2px solid var(--plume); outline-offset: 3px; }
 .hero h1, .hero .lede { text-shadow: 0 1px 18px rgba(15, 11, 44, 0.55); }
 .hero h1 { max-width: 13em; }
 .hero .lede { font-size: 1.18rem; line-height: 1.55; color: var(--sky-dim); max-width: 36em; margin-top: 1.3rem; }

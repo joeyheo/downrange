@@ -1,0 +1,212 @@
+# Mission schema for the Downrange Formula SAE template: `downrange-gen --scenario fsae`.
+# A 600 cc four-cylinder car through a 20 mm restrictor on a made-up lap of about a kilometre.
+#
+# The channels are the ones Formula SAE teams log: the ECU's (rpm, throttle, manifold pressure,
+# lambda, gear, temperatures and pressures) and the chassis sensors a data logger adds (wheel
+# speeds, steering, brake pressures, damper potentiometers, an IMU and GPS). Most teams get the
+# ECU's channels from its CAN broadcast: `downranged dbc` turns the ECU's DBC file into packets
+# like these. Rename fields to match your car, and set the limits from your engine's manual.
+
+downrange_schema = 2
+
+[mission]
+name = "demo-fsae"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 262144
+retention_s = 1800
+memory_budget_mb = 192
+
+[[packet]]
+id = 1
+name = "engine"
+rate_hz = 20
+  [[packet.field]]
+  name = "rpm"
+  type = "u16"
+  unit = "rpm"
+  limit = { warn_high = 13000.0, alarm_high = 13800.0 }
+  [[packet.field]]
+  name = "throttle"
+  type = "f32"
+  unit = "%"
+  # Manifold absolute pressure.
+  [[packet.field]]
+  name = "map"
+  type = "f32"
+  unit = "kPa"
+  [[packet.field]]
+  name = "lambda"
+  type = "f32"
+  # 0 is neutral.
+  [[packet.field]]
+  name = "gear"
+  type = "u8"
+
+[[packet]]
+id = 2
+name = "chassis"
+rate_hz = 50
+  [[packet.field]]
+  name = "speed"
+  type = "f32"
+  unit = "km/h"
+  [[packet.field]]
+  name = "accel_lat"
+  type = "f32"
+  unit = "g"
+  [[packet.field]]
+  name = "accel_long"
+  type = "f32"
+  unit = "g"
+  [[packet.field]]
+  name = "yaw_rate"
+  type = "f32"
+  unit = "deg/s"
+  [[packet.field]]
+  name = "steer"
+  type = "f32"
+  unit = "deg"
+  [[packet.field]]
+  name = "brake_front"
+  type = "f32"
+  unit = "bar"
+  [[packet.field]]
+  name = "brake_rear"
+  type = "f32"
+  unit = "bar"
+
+[[packet]]
+id = 3
+name = "wheels"
+rate_hz = 20
+  [[packet.field]]
+  name = "speed_fl"
+  type = "f32"
+  unit = "km/h"
+  [[packet.field]]
+  name = "speed_fr"
+  type = "f32"
+  unit = "km/h"
+  [[packet.field]]
+  name = "speed_rl"
+  type = "f32"
+  unit = "km/h"
+  [[packet.field]]
+  name = "speed_rr"
+  type = "f32"
+  unit = "km/h"
+  # Damper potentiometers, mm of travel. 0 is fully extended.
+  [[packet.field]]
+  name = "damper_fl"
+  type = "f32"
+  unit = "mm"
+  limit = { warn_high = 45.0, alarm_high = 49.0 }
+  [[packet.field]]
+  name = "damper_fr"
+  type = "f32"
+  unit = "mm"
+  limit = { warn_high = 45.0, alarm_high = 49.0 }
+  [[packet.field]]
+  name = "damper_rl"
+  type = "f32"
+  unit = "mm"
+  limit = { warn_high = 45.0, alarm_high = 49.0 }
+  [[packet.field]]
+  name = "damper_rr"
+  type = "f32"
+  unit = "mm"
+  limit = { warn_high = 45.0, alarm_high = 49.0 }
+
+[[packet]]
+id = 4
+name = "temps"
+rate_hz = 2
+  [[packet.field]]
+  name = "coolant"
+  type = "f32"
+  unit = "degC"
+  limit = { warn_high = 105.0, alarm_high = 112.0 }
+  [[packet.field]]
+  name = "oil_temp"
+  type = "f32"
+  unit = "degC"
+  limit = { warn_high = 125.0, alarm_high = 135.0 }
+  [[packet.field]]
+  name = "oil_pressure"
+  type = "f32"
+  unit = "bar"
+  [[packet.field]]
+  name = "fuel_pressure"
+  type = "f32"
+  unit = "bar"
+  [[packet.field]]
+  name = "battery"
+  type = "f32"
+  unit = "V"
+  limit = { warn_low = 12.2, alarm_low = 11.5 }
+  [[packet.field]]
+  name = "fuel_used"
+  type = "f32"
+  unit = "L"
+
+[[packet]]
+id = 5
+name = "lap"
+rate_hz = 2
+  [[packet.field]]
+  name = "state"
+  type = "u8"
+  states = { "0" = "PITS", "1" = "OUT_LAP", "2" = "RACING", "3" = "IN_LAP", "4" = "PARKED" }
+  [[packet.field]]
+  name = "lap"
+  type = "u16"
+  [[packet.field]]
+  name = "lap_time"
+  type = "f32"
+  unit = "s"
+  [[packet.field]]
+  name = "last_lap"
+  type = "f32"
+  unit = "s"
+  [[packet.field]]
+  name = "best_lap"
+  type = "f32"
+  unit = "s"
+  [[packet.field]]
+  name = "distance"
+  type = "f32"
+  unit = "km"
+
+[[packet]]
+id = 6
+name = "gps"
+rate_hz = 10
+  [[packet.field]]
+  name = "lat"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "lon"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "heading"
+  type = "f32"
+  unit = "deg"
+
+# Oil pressure falling with the engine running is the warning that matters. A plain low limit
+# would alarm every time the engine stops, so it's checked only above 4,000 rpm.
+[[derived]]
+name = "engine.oil_pressure_low"
+expr = "if(engine.rpm > 4000, max(3.0 - temps.oil_pressure, 0), 0)"
+unit = "bar"
+limit = { warn_high = 0.5, alarm_high = 1.5 }

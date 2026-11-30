@@ -1,0 +1,6 @@
+# Downrange workspace. `downrange open <this folder>` reads it. docs/18-workspaces.md
+downrange_workspace = 1
+name = "Baja SAE"
+about = "A simulated Baja car in endurance on a made-up dirt loop: the CVT, the suspension, a refuelling stop."
+# Simulated data for this template. Delete this line when you connect your own.
+simulator = "baja"

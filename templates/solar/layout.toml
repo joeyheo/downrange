@@ -1,0 +1,256 @@
+# Solar car: strategy in the chase car.
+# A simulated race day from 6:30 to 18:30 on a made-up route west across Kansas: morning
+# charging, driving, a checkpoint at midday, driving, evening charging. Played 60 times fast.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+min_column_width = 84.0
+
+# T-0 is the start of driving at 8:00, an hour and a half into the day. Kansas keeps Central
+# Time, UTC-5 in summer.
+[time]
+t0 = 5400.0
+t0_when = "race.state == DRIVING"
+period_s = 43200.0
+site_zone = "CDT"
+site_utc_offset_h = -5.0
+
+[[sequence]]
+name = "Morning charge"
+at = -5400.0
+when = "race.state == MORNING_CHARGE"
+[[sequence]]
+name = "Driving"
+at = 0.0
+when = "race.state == DRIVING"
+[[sequence]]
+name = "Checkpoint"
+at = 16200.0
+duration_s = 2700.0
+when = "race.state == CHECKPOINT"
+[[sequence]]
+name = "Afternoon"
+at = 18900.0
+when = "race.state == DRIVING"
+[[sequence]]
+name = "Evening charge"
+at = 32400.0
+duration_s = 5400.0
+when = "race.state == EVENING_CHARGE"
+
+[[clock]]
+kind = "site"
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "met"
+label = "RACE TIME"
+[[clock]]
+kind = "next"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Strategy"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  title = "Now"
+  channel = "race.state"
+  span = [3, 2]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Speed and charge"
+  channels = ["motor.speed", "race.target_speed", "bms.soc", "race.plan_soc", "race.soc_vs_plan", "race.distance"]
+  span = [3, 5]
+  at = [0, 2]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Power"
+  channels = ["array.array_power", "motor.motor_power", "race.net_power", "array.irradiance", "bms.pack_voltage", "bms.pack_current"]
+  span = [3, 5]
+  at = [0, 7]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 4]
+  at = [0, 12]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Charge against the plan"
+  channels = ["bms.soc", "race.plan_soc"]
+  x_range = [-5400.0, 37800.0]
+  min = 0.0
+  max = 100.0
+  span = [6, 5]
+  at = [3, 0]
+
+  [[page.widget]]
+  kind = "timeline"
+  title = "Race day"
+  channel = "race.state"
+  x_range = [-5400.0, 37800.0]
+  span = [6, 3]
+  at = [3, 5]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Array and motor power"
+  channels = ["array.array_power", "motor.motor_power"]
+  x_range = [-5400.0, 37800.0]
+  min = 0.0
+  max = 1400.0
+  span = [6, 4]
+  at = [3, 8]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Speed and target"
+  channels = ["motor.speed", "race.target_speed"]
+  x_range = [-5400.0, 37800.0]
+  min = 0.0
+  max = 100.0
+  span = [6, 4]
+  at = [3, 12]
+
+  [[page.widget]]
+  kind = "gauge"
+  title = "Speed"
+  channel = "motor.speed"
+  min = 0.0
+  max = 110.0
+  span = [3, 4]
+  at = [9, 0]
+
+  [[page.widget]]
+  kind = "map"
+  title = "Route west across Kansas (made up)"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  span = [3, 5]
+  at = [9, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Net power into the battery"
+  channels = ["race.net_power"]
+  x_range = [-5400.0, 37800.0]
+  min = -1000.0
+  max = 1000.0
+  span = [3, 4]
+  at = [9, 9]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Sun"
+  channels = ["array.irradiance"]
+  x_range = [-5400.0, 37800.0]
+  min = 0.0
+  max = 1100.0
+  span = [3, 3]
+  at = [9, 13]
+
+[[page]]
+name = "Battery and motor"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Lowest and highest cell"
+  channels = ["bms.cell_v_min", "bms.cell_v_max"]
+  x_range = [-5400.0, 37800.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Hottest cell"
+  channels = ["bms.cell_t_max"]
+  x_range = [-5400.0, 37800.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Pack current"
+  channels = ["bms.pack_current"]
+  x_range = [-5400.0, 37800.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Motor and heatsink"
+  channels = ["motor.motor_temp", "motor.heatsink_temp"]
+  x_range = [-5400.0, 37800.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "MPPTs"
+  channels = ["array.mppt1", "array.mppt2", "array.mppt3"]
+  x_range = [-5400.0, 37800.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Charge ahead of the plan"
+  channels = ["race.soc_vs_plan"]
+  x_range = [-5400.0, 37800.0]
+  values = true
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "motor and array"
+  channels = ["motor.*", "array.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "bms and race"
+  channels = ["bms.*", "race.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "gps"
+  channels = ["gps.*"]
+  span = [4, 2]
+
+[[procedure]]
+text = "Array tilted to the sun"
+after = "Morning charge"
+[[procedure]]
+text = "BMS: no faults, cells balanced"
+channel = "bms.cell_v_min"
+[[procedure]]
+text = "Driving: speed plan set"
+channel = "race.target_speed"
+after = "Driving"
+[[procedure]]
+text = "Checkpoint: array tilted, car in the sun"
+after = "Checkpoint"
+[[procedure]]
+text = "Evening charge, impound at 18:30"
+channel = "bms.soc"
+after = "Evening charge"

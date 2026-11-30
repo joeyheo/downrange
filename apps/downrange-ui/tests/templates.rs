@@ -26,7 +26,9 @@ fn every_template_layout_loads_and_names_only_real_channels() {
             daemon_version: String::new(),
         };
         assert_eq!(layout.missing(&hello), Vec::<String>::new(), "{}", t.id);
-        assert_eq!(layout.pages.len(), 3, "{}", t.id);
+        // Three pages, except where a competition's rules forbid tabs: then everything is on one.
+        let pages = if layout.ui.tabs { 3 } else { 1 };
+        assert_eq!(layout.pages.len(), pages, "{}", t.id);
         let first = &layout.pages[0];
         assert!(first.widgets.len() >= 9, "{}: the first page is the whole picture", t.id);
         let (cells, rows) = first.place();

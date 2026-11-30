@@ -263,6 +263,10 @@ pub struct Plan {
     /// condition must be seen false once first, so a state left over from the last run does
     /// not start the new one.
     armed: Vec<bool>,
+    /// Whether each step's condition has been seen false since the last step started. Only
+    /// such a condition may move the sequence past a step that was missed, so a state that
+    /// is simply still true (driving before and after a checkpoint) can't.
+    fresh: Vec<bool>,
     /// Parse problems, to show once in the console.
     pub problems: Vec<String>,
 }
@@ -295,6 +299,7 @@ impl Plan {
             t0_actual: None,
             started: vec![None; n],
             armed: vec![true; n + 1],
+            fresh: vec![false; n],
             problems,
         }
     }
@@ -350,6 +355,7 @@ impl Plan {
             self.t0_actual = None;
             self.started.iter_mut().for_each(|s| *s = None);
             self.armed.iter_mut().for_each(|a| *a = false);
+            self.fresh.iter_mut().for_each(|f| *f = false);
         }
         let at = |c: &Cond| -> Option<i64> {
             let (t, v, s) = lookup(&c.channel)?;
@@ -361,6 +367,7 @@ impl Plan {
         for (i, c) in self.conds.iter().enumerate() {
             if c.as_ref().is_some_and(|c| !check(c)) {
                 self.armed[i] = true;
+                self.fresh[i] = true;
             }
         }
         if self.t0_cond.as_ref().is_some_and(|c| !check(c)) {
@@ -379,30 +386,46 @@ impl Plan {
                 }
             }
         }
-        for i in 0..self.steps.len() {
+        let mut i = 0;
+        while i < n {
             if self.started[i].is_some() {
+                i += 1;
                 continue;
             }
-            // A step can't start before the one before it.
-            if i > 0 && self.started[i - 1].is_none() {
-                break;
-            }
-            match &self.conds[i] {
-                Some(c) => {
-                    if window_open && self.armed[i] {
+            // Steps start in order. The first one not started yet starts on time or on its
+            // event. A state that lasts one packet can be missed, at 1 Hz or when a packet is
+            // lost, so when a later step's event happens first (its condition turned true after
+            // the last step started), every event-driven step before it is taken as passed at
+            // that moment. Steps that go by time are never jumped over.
+            let mut fired = None;
+            if window_open {
+                for j in i..n {
+                    let Some(c) = &self.conds[j] else { break };
+                    if self.armed[j] && (j == i || self.fresh[j]) {
                         if let Some(t) = at(c) {
-                            self.started[i] = Some(t);
-                        }
-                    }
-                }
-                None => {
-                    if let Some(t) = self.planned_start_us(i, now_us) {
-                        if now_us >= t {
-                            self.started[i] = Some(t);
+                            fired = Some((j, t));
+                            break;
                         }
                     }
                 }
             }
+            if let Some((j, t)) = fired {
+                self.started[i..=j].iter_mut().for_each(|s| *s = Some(t));
+                self.fresh[j + 1..].iter_mut().for_each(|f| *f = false);
+                i = j + 1;
+                continue;
+            }
+            if self.conds[i].is_none() {
+                if let Some(t) = self.planned_start_us(i, now_us) {
+                    if now_us >= t {
+                        self.started[i] = Some(t);
+                        self.fresh[i + 1..].iter_mut().for_each(|f| *f = false);
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
+            break;
         }
     }
 
@@ -655,6 +678,58 @@ mod tests {
         assert_eq!(plan.next(), Some(2));
         assert_eq!(fmt_met(-65.0), "T-00:01:05");
         assert_eq!(fmt_met(12.7), "T+00:00:12");
+    }
+
+    #[test]
+    fn a_missed_one_packet_state_does_not_stall_the_sequence() {
+        let mut plan = Plan::new(
+            TimeConfig {
+                t0: Some(10.0),
+                ..Default::default()
+            },
+            vec![
+                step("Ascent", 0.0, Some("f.state == ASCENT")),
+                step("Apogee", 10.0, Some("f.state == APOGEE")),
+                step("Parachute", 11.0, Some("f.state == DESCENT")),
+                step("Recovery", 300.0, None),
+                step("Landed", 310.0, Some("f.state == LANDED")),
+            ],
+        );
+        let s = |t: f64| (t * 1e6) as i64;
+        let state = std::cell::RefCell::new("ASCENT".to_string());
+        let look = |_: &str| Some((i64::MAX, 0.0, Some(state.borrow().clone())));
+        plan.update(s(12.0), look);
+        assert_eq!(plan.current(), Some(0));
+        plan.update(s(15.0), look);
+        // APOGEE came and went between two looks.
+        *state.borrow_mut() = "DESCENT".into();
+        plan.update(s(22.0), look);
+        assert_eq!(plan.actual_start_us(1), Some(s(22.0)), "passed when the next event came");
+        assert_eq!(plan.current(), Some(2));
+        // A step that goes by time isn't jumped over, even when a later event is true.
+        *state.borrow_mut() = "LANDED".into();
+        plan.update(s(100.0), look);
+        assert_eq!(plan.current(), Some(2));
+        plan.update(s(310.5), look);
+        assert_eq!(plan.current(), Some(4));
+
+        // A state that is still true from the step before isn't an event.
+        let mut plan = Plan::new(
+            TimeConfig {
+                t0: Some(10.0),
+                ..Default::default()
+            },
+            vec![
+                step("Driving", 0.0, Some("f.state == DRIVING")),
+                step("Checkpoint", 100.0, Some("f.state == CHECKPOINT")),
+                step("Afternoon", 110.0, Some("f.state == DRIVING")),
+            ],
+        );
+        *state.borrow_mut() = "DRIVING".into();
+        plan.update(s(10.0), look);
+        plan.update(s(50.0), look);
+        plan.update(s(150.0), look);
+        assert_eq!(plan.current(), Some(0), "still driving, no checkpoint yet");
     }
 
     #[test]

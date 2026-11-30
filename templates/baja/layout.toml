@@ -1,0 +1,258 @@
+# Baja SAE: endurance.
+# A simulated Baja car on a made-up dirt loop: the pits, five laps, a refuelling stop with the
+# engine off, five more laps. A new run every 30 minutes of vehicle time, played 4 times fast.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+min_column_width = 84.0
+
+# T-0 is the green flag: planned a minute into each run, moved to the moment the car races.
+[time]
+t0 = 60.0
+t0_when = "lap.state == RACING"
+period_s = 1800.0
+site_zone = "PDT"
+site_utc_offset_h = -7.0
+
+[[sequence]]
+name = "Pits"
+at = -60.0
+[[sequence]]
+name = "Green flag"
+at = 0.0
+when = "lap.state == RACING"
+[[sequence]]
+name = "Refuel"
+at = 520.0
+duration_s = 120.0
+when = "lap.state == REFUEL"
+[[sequence]]
+name = "Back out"
+at = 640.0
+when = "lap.state == RACING"
+[[sequence]]
+name = "Finished"
+at = 1150.0
+when = "lap.state == FINISHED"
+
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "met"
+label = "RACE"
+[[clock]]
+kind = "since"
+step = "Back out"
+label = "SINCE REFUEL"
+[[clock]]
+kind = "next"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Endurance"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  title = "Race"
+  channel = "lap.state"
+  span = [3, 2]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Laps"
+  channels = ["lap.lap", "lap.lap_time", "lap.last_lap", "lap.best_lap", "lap.distance"]
+  span = [3, 4]
+  at = [0, 2]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Drivetrain"
+  channels = ["drive.engine_rpm", "drive.secondary_rpm", "drive.cvt_ratio", "drive.speed", "drive.throttle", "temps.head", "temps.battery"]
+  span = [3, 6]
+  at = [0, 6]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 4]
+  at = [0, 12]
+
+  [[page.widget]]
+  kind = "map"
+  title = "Made-up dirt loop, western Nevada"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  tiles = "tiles"
+  centre = [39.4800, -119.3300]
+  radius_m = 300.0
+  span = [6, 8]
+  at = [3, 0]
+
+  [[page.widget]]
+  kind = "timeline"
+  title = "Endurance"
+  channel = "lap.state"
+  x_range = [-60.0, 1740.0]
+  span = [6, 3]
+  at = [3, 8]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Speed"
+  channels = ["drive.speed"]
+  window_s = 240.0
+  min = 0.0
+  max = 65.0
+  span = [6, 5]
+  at = [3, 11]
+
+  [[page.widget]]
+  kind = "gauge"
+  title = "Engine"
+  channel = "drive.engine_rpm"
+  min = 0.0
+  max = 4200.0
+  span = [3, 4]
+  at = [9, 0]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "CVT ratio"
+  channels = ["drive.cvt_ratio"]
+  window_s = 120.0
+  min = 0.0
+  max = 4.0
+  span = [3, 3]
+  at = [9, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "CVT belt"
+  channels = ["temps.cvt_belt"]
+  x_range = [-60.0, 1740.0]
+  min = 20.0
+  max = 130.0
+  span = [3, 3]
+  at = [9, 7]
+
+  [[page.widget]]
+  kind = "bar"
+  title = "Fuel"
+  channel = "temps.fuel"
+  min = 0.0
+  max = 100.0
+  span = [3, 2]
+  at = [9, 10]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Suspension, front"
+  channels = ["susp.travel_fl", "susp.travel_fr"]
+  window_s = 30.0
+  min = 0.0
+  max = 250.0
+  span = [3, 4]
+  at = [9, 12]
+
+[[page]]
+name = "Suspension and CVT"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Suspension travel"
+  channels = ["susp.travel_fl", "susp.travel_fr", "susp.travel_rl", "susp.travel_rr"]
+  window_s = 30.0
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Vertical and lateral g"
+  channels = ["susp.accel_vert", "susp.accel_lat"]
+  window_s = 30.0
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Engine and CVT secondary"
+  channels = ["drive.engine_rpm", "drive.secondary_rpm"]
+  window_s = 120.0
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "CVT ratio"
+  channels = ["drive.cvt_ratio"]
+  window_s = 120.0
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Belt and cylinder head"
+  channels = ["temps.cvt_belt", "temps.head"]
+  x_range = [-60.0, 1740.0]
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Throttle"
+  channels = ["drive.throttle"]
+  window_s = 120.0
+  values = true
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "drive and susp"
+  channels = ["drive.*", "susp.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "temps and lap"
+  channels = ["temps.*", "lap.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "gps"
+  channels = ["gps.*"]
+  span = [4, 2]
+
+[[procedure]]
+text = "Both kill switches tested"
+[[procedure]]
+text = "Tank full"
+channel = "temps.fuel"
+[[procedure]]
+text = "CVT guard and belt checked"
+channel = "temps.cvt_belt"
+[[procedure]]
+text = "Green flag"
+after = "Green flag"
+[[procedure]]
+text = "Refuel: engine off, extinguisher in hand"
+channel = "temps.fuel"
+after = "Refuel"
+[[procedure]]
+text = "Finished, car to impound"
+after = "Finished"

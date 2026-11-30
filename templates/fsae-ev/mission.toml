@@ -1,0 +1,228 @@
+# Mission schema for the Downrange Formula SAE Electric template: `downrange-gen --scenario fsae-ev`.
+# 132 lithium-ion cells in series, one motor, power held to the 80 kW the energy meter allows.
+#
+# The channels are the ones an electric team watches: the inverter's, the accumulator
+# management system's (AMS) summary of every cell, the shutdown circuit and the safety devices
+# on it, and the pedal sensors whose disagreement the rules check. The limits follow the Formula
+# SAE rules where they set one: 600 V DC between any two points, 80 kW at the energy meter, cells
+# at or below 60 C (or the datasheet's limit if lower). Check them against this year's rules and
+# your cells' datasheet. Most of this arrives on the car's CAN bus: `downranged dbc` turns your
+# DBC file into packets like these.
+
+downrange_schema = 2
+
+[mission]
+name = "demo-fsae-ev"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 262144
+retention_s = 1800
+memory_budget_mb = 192
+
+[[packet]]
+id = 1
+name = "inverter"
+rate_hz = 20
+  [[packet.field]]
+  name = "motor_rpm"
+  type = "f32"
+  unit = "rpm"
+  limit = { warn_high = 6000.0, alarm_high = 6500.0 }
+  [[packet.field]]
+  name = "torque"
+  type = "f32"
+  unit = "N*m"
+  [[packet.field]]
+  name = "dc_voltage"
+  type = "f32"
+  unit = "V"
+  limit = { warn_high = 580.0, alarm_high = 600.0 }
+  [[packet.field]]
+  name = "dc_current"
+  type = "f32"
+  unit = "A"
+  # What the energy meter sees. Negative is regeneration.
+  [[packet.field]]
+  name = "power"
+  type = "f32"
+  unit = "kW"
+  limit = { warn_high = 78.0, alarm_high = 80.0 }
+  [[packet.field]]
+  name = "inverter_temp"
+  type = "f32"
+  unit = "degC"
+  limit = { warn_high = 70.0, alarm_high = 80.0 }
+  [[packet.field]]
+  name = "motor_temp"
+  type = "f32"
+  unit = "degC"
+  limit = { warn_high = 110.0, alarm_high = 130.0 }
+
+[[packet]]
+id = 2
+name = "ams"
+rate_hz = 2
+  [[packet.field]]
+  name = "pack_voltage"
+  type = "f32"
+  unit = "V"
+  limit = { warn_high = 580.0, alarm_high = 600.0 }
+  [[packet.field]]
+  name = "pack_current"
+  type = "f32"
+  unit = "A"
+  [[packet.field]]
+  name = "soc"
+  type = "f32"
+  unit = "%"
+  limit = { warn_low = 25.0, alarm_low = 10.0 }
+  [[packet.field]]
+  name = "cell_v_min"
+  type = "f32"
+  unit = "V"
+  limit = { warn_low = 3.2, alarm_low = 3.0 }
+  [[packet.field]]
+  name = "cell_v_max"
+  type = "f32"
+  unit = "V"
+  limit = { warn_high = 4.18, alarm_high = 4.2 }
+  [[packet.field]]
+  name = "cell_t_max"
+  type = "f32"
+  unit = "degC"
+  limit = { warn_high = 55.0, alarm_high = 60.0 }
+  [[packet.field]]
+  name = "cell_t_mean"
+  type = "f32"
+  unit = "degC"
+
+[[packet]]
+id = 3
+name = "car"
+rate_hz = 20
+  [[packet.field]]
+  name = "speed"
+  type = "f32"
+  unit = "km/h"
+  [[packet.field]]
+  name = "accel_lat"
+  type = "f32"
+  unit = "g"
+  [[packet.field]]
+  name = "accel_long"
+  type = "f32"
+  unit = "g"
+  [[packet.field]]
+  name = "steer"
+  type = "f32"
+  unit = "deg"
+  [[packet.field]]
+  name = "brake"
+  type = "f32"
+  unit = "bar"
+  # The two accelerator pedal position sensors (APPS) the rules ask for.
+  [[packet.field]]
+  name = "apps1"
+  type = "f32"
+  unit = "%"
+  [[packet.field]]
+  name = "apps2"
+  type = "f32"
+  unit = "%"
+
+[[packet]]
+id = 4
+name = "safety"
+rate_hz = 5
+  [[packet.field]]
+  name = "state"
+  type = "u8"
+  states = { "0" = "GLV_ON", "1" = "PRECHARGE", "2" = "TS_ACTIVE", "3" = "READY_TO_DRIVE", "4" = "DRIVER_CHANGE", "5" = "TS_OFF" }
+  # The shutdown circuit: closed lets the accumulator isolation relays close.
+  [[packet.field]]
+  name = "sdc"
+  type = "u8"
+  states = { "0" = "OPEN", "1" = "CLOSED" }
+  [[packet.field]]
+  name = "imd"
+  type = "u8"
+  states = { "0" = "FAULT", "1" = "OK" }
+  limit = { alarm_low = 0.5 }
+  [[packet.field]]
+  name = "ams_ok"
+  type = "u8"
+  states = { "0" = "FAULT", "1" = "OK" }
+  limit = { alarm_low = 0.5 }
+  [[packet.field]]
+  name = "bspd"
+  type = "u8"
+  states = { "0" = "FAULT", "1" = "OK" }
+  limit = { alarm_low = 0.5 }
+  # The insulation monitoring device's reading. It trips below 500 ohm per volt: 277 kohm at 554 V.
+  [[packet.field]]
+  name = "insulation"
+  type = "f32"
+  unit = "kohm"
+  limit = { warn_low = 500.0, alarm_low = 300.0 }
+
+[[packet]]
+id = 5
+name = "lap"
+rate_hz = 2
+  [[packet.field]]
+  name = "lap"
+  type = "u16"
+  [[packet.field]]
+  name = "lap_time"
+  type = "f32"
+  unit = "s"
+  [[packet.field]]
+  name = "last_lap"
+  type = "f32"
+  unit = "s"
+  [[packet.field]]
+  name = "best_lap"
+  type = "f32"
+  unit = "s"
+  [[packet.field]]
+  name = "distance"
+  type = "f32"
+  unit = "km"
+
+[[packet]]
+id = 6
+name = "gps"
+rate_hz = 10
+  [[packet.field]]
+  name = "lat"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "lon"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "heading"
+  type = "f32"
+  unit = "deg"
+
+# The rules' pedal plausibility check: the two sensors may not disagree by more than 10 points.
+[[derived]]
+name = "car.apps_disagree"
+expr = "abs(car.apps1 - car.apps2)"
+unit = "%"
+limit = { warn_high = 7.0, alarm_high = 10.0 }
+
+# Energy taken from the accumulator since the start, as the energy meter counts it.
+[[derived]]
+name = "inverter.energy"
+expr = "integral(inverter.power) / 3600"
+unit = "kWh"

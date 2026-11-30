@@ -1,0 +1,157 @@
+# Mission schema for the Downrange Baja SAE template: `downrange-gen --scenario baja`.
+# The Kohler CH440 every team runs, governed at 3,800 rpm, through a CVT, on a made-up dirt loop.
+#
+# The channels are the ones Baja teams build their own loggers for: engine and CVT secondary
+# speed (from Hall or magnetic pickups) and the ratio between them, wheel speed, four suspension
+# potentiometers, an IMU, CVT belt and cylinder head temperature, fuel, GPS. The belt and head
+# limits here are placeholders: set them from your belt maker's figures and your own testing.
+# A board that prints CSV over serial or a radio feeds this through `downrange-feed`.
+
+downrange_schema = 2
+
+[mission]
+name = "demo-baja"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 524288
+retention_s = 2400
+memory_budget_mb = 192
+
+[[packet]]
+id = 1
+name = "drive"
+rate_hz = 20
+  [[packet.field]]
+  name = "engine_rpm"
+  type = "f32"
+  unit = "rpm"
+  # The rules set the governor at 3,800 rpm. Above it the governor needs looking at.
+  limit = { warn_high = 3850.0, alarm_high = 4000.0 }
+  [[packet.field]]
+  name = "secondary_rpm"
+  type = "f32"
+  unit = "rpm"
+  # Engine over secondary. 0 while the CVT is disengaged.
+  [[packet.field]]
+  name = "cvt_ratio"
+  type = "f32"
+  [[packet.field]]
+  name = "speed"
+  type = "f32"
+  unit = "km/h"
+  [[packet.field]]
+  name = "throttle"
+  type = "f32"
+  unit = "%"
+
+[[packet]]
+id = 2
+name = "susp"
+rate_hz = 50
+  # Suspension travel, mm. 0 is fully extended; bottoming out is near 250.
+  [[packet.field]]
+  name = "travel_fl"
+  type = "f32"
+  unit = "mm"
+  limit = { warn_high = 225.0, alarm_high = 245.0 }
+  [[packet.field]]
+  name = "travel_fr"
+  type = "f32"
+  unit = "mm"
+  limit = { warn_high = 225.0, alarm_high = 245.0 }
+  [[packet.field]]
+  name = "travel_rl"
+  type = "f32"
+  unit = "mm"
+  limit = { warn_high = 225.0, alarm_high = 245.0 }
+  [[packet.field]]
+  name = "travel_rr"
+  type = "f32"
+  unit = "mm"
+  limit = { warn_high = 225.0, alarm_high = 245.0 }
+  [[packet.field]]
+  name = "accel_vert"
+  type = "f32"
+  unit = "g"
+  [[packet.field]]
+  name = "accel_lat"
+  type = "f32"
+  unit = "g"
+
+[[packet]]
+id = 3
+name = "temps"
+rate_hz = 1
+  [[packet.field]]
+  name = "cvt_belt"
+  type = "f32"
+  unit = "degC"
+  limit = { warn_high = 100.0, alarm_high = 120.0 }
+  [[packet.field]]
+  name = "head"
+  type = "f32"
+  unit = "degC"
+  limit = { warn_high = 210.0, alarm_high = 230.0 }
+  [[packet.field]]
+  name = "fuel"
+  type = "f32"
+  unit = "%"
+  limit = { warn_low = 20.0, alarm_low = 10.0 }
+  [[packet.field]]
+  name = "battery"
+  type = "f32"
+  unit = "V"
+  limit = { warn_low = 12.0, alarm_low = 11.5 }
+
+[[packet]]
+id = 4
+name = "lap"
+rate_hz = 1
+  [[packet.field]]
+  name = "state"
+  type = "u8"
+  states = { "0" = "PITS", "1" = "RACING", "2" = "REFUEL", "3" = "FINISHED" }
+  [[packet.field]]
+  name = "lap"
+  type = "u16"
+  [[packet.field]]
+  name = "lap_time"
+  type = "f32"
+  unit = "s"
+  [[packet.field]]
+  name = "last_lap"
+  type = "f32"
+  unit = "s"
+  [[packet.field]]
+  name = "best_lap"
+  type = "f32"
+  unit = "s"
+  [[packet.field]]
+  name = "distance"
+  type = "f32"
+  unit = "km"
+
+[[packet]]
+id = 5
+name = "gps"
+rate_hz = 5
+  [[packet.field]]
+  name = "lat"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "lon"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "heading"
+  type = "f32"
+  unit = "deg"

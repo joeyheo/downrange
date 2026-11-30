@@ -1,0 +1,170 @@
+# Mission schema for the Downrange solar car template: `downrange-gen --scenario solar`.
+# A single-seat solar car: a 4 m^2 array on three MPPTs, a 5 kWh battery of 36 cells in series,
+# a hub motor.
+#
+# The channels are the ones a chase car's strategy team watches: the motor controller's (many
+# teams use a Tritium WaveSculptor 22, which broadcasts bus voltage, current, speed and
+# temperatures on CAN; `downranged dbc` reads a DBC file for it), the array's MPPTs, the battery
+# management system's, and where the strategy says the battery should be by now. Set the cell
+# limits from your cells' datasheet and your event's regulations.
+
+downrange_schema = 2
+
+[mission]
+name = "demo-solar"
+
+[link]
+udp = "127.0.0.1:48620"
+
+[server]
+tcp = "127.0.0.1:48621"
+
+[store]
+capacity = 131072
+retention_s = 50000
+memory_budget_mb = 128
+
+[[packet]]
+id = 1
+name = "motor"
+rate_hz = 1
+  [[packet.field]]
+  name = "speed"
+  type = "f32"
+  unit = "km/h"
+  limit = { warn_high = 95.0, alarm_high = 105.0 }
+  [[packet.field]]
+  name = "motor_rpm"
+  type = "f32"
+  unit = "rpm"
+  [[packet.field]]
+  name = "bus_voltage"
+  type = "f32"
+  unit = "V"
+  [[packet.field]]
+  name = "bus_current"
+  type = "f32"
+  unit = "A"
+  [[packet.field]]
+  name = "motor_power"
+  type = "f32"
+  unit = "W"
+  [[packet.field]]
+  name = "heatsink_temp"
+  type = "f32"
+  unit = "degC"
+  limit = { warn_high = 65.0, alarm_high = 75.0 }
+  [[packet.field]]
+  name = "motor_temp"
+  type = "f32"
+  unit = "degC"
+  limit = { warn_high = 90.0, alarm_high = 110.0 }
+
+[[packet]]
+id = 2
+name = "array"
+rate_hz = 1
+  [[packet.field]]
+  name = "mppt1"
+  type = "f32"
+  unit = "W"
+  [[packet.field]]
+  name = "mppt2"
+  type = "f32"
+  unit = "W"
+  [[packet.field]]
+  name = "mppt3"
+  type = "f32"
+  unit = "W"
+  [[packet.field]]
+  name = "array_power"
+  type = "f32"
+  unit = "W"
+  # From a reference cell or a pyranometer on the chase car.
+  [[packet.field]]
+  name = "irradiance"
+  type = "f32"
+  unit = "W/m^2"
+
+[[packet]]
+id = 3
+name = "bms"
+rate_hz = 1
+  [[packet.field]]
+  name = "pack_voltage"
+  type = "f32"
+  unit = "V"
+  # Positive is discharge.
+  [[packet.field]]
+  name = "pack_current"
+  type = "f32"
+  unit = "A"
+  [[packet.field]]
+  name = "soc"
+  type = "f32"
+  unit = "%"
+  limit = { warn_low = 15.0, alarm_low = 8.0 }
+  [[packet.field]]
+  name = "cell_v_min"
+  type = "f32"
+  unit = "V"
+  limit = { warn_low = 3.1, alarm_low = 2.9 }
+  [[packet.field]]
+  name = "cell_v_max"
+  type = "f32"
+  unit = "V"
+  limit = { warn_high = 4.15, alarm_high = 4.2 }
+  [[packet.field]]
+  name = "cell_t_max"
+  type = "f32"
+  unit = "degC"
+  limit = { warn_high = 50.0, alarm_high = 58.0 }
+
+[[packet]]
+id = 4
+name = "race"
+rate_hz = 0.2
+  [[packet.field]]
+  name = "state"
+  type = "u8"
+  states = { "0" = "MORNING_CHARGE", "1" = "DRIVING", "2" = "CHECKPOINT", "3" = "EVENING_CHARGE" }
+  [[packet.field]]
+  name = "distance"
+  type = "f32"
+  unit = "km"
+  [[packet.field]]
+  name = "target_speed"
+  type = "f32"
+  unit = "km/h"
+  # Where the plan says the battery should be now.
+  [[packet.field]]
+  name = "plan_soc"
+  type = "f32"
+  unit = "%"
+  # Array minus motor and electronics. Positive charges the battery.
+  [[packet.field]]
+  name = "net_power"
+  type = "f32"
+  unit = "W"
+
+[[packet]]
+id = 5
+name = "gps"
+rate_hz = 0.5
+  [[packet.field]]
+  name = "lat"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+  [[packet.field]]
+  name = "lon"
+  type = "f64"
+  unit = "deg"
+  frame = "wgs84"
+
+# How far the battery is ahead of the plan. Behind it by much, the car has to slow down.
+[[derived]]
+name = "race.soc_vs_plan"
+expr = "bms.soc - race.plan_soc"
+unit = "%"
+limit = { warn_low = -8.0, alarm_low = -15.0 }

@@ -1,7 +1,8 @@
 <!-- title: Downrange: mission control for rockets, satellites and test stands -->
 <!-- description: Open-source mission control and telemetry software. Live values, limits, a planned sequence, clocks, procedures and replay for rockets, satellites, test stands, balloons and drones. Runs offline on Windows, macOS and Linux. -->
 <section class="hero">
-  <canvas class="scene" data-fill="1" data-ground="110" data-fade="none" aria-label="A pixel drawing of a desert launch range at dawn: a rocket lifts off its pad, an engine fires on a test stand, a drone flies over the range, satellites cross the sky and a ground station dish follows them." role="img"></canvas>
+  <canvas class="scene" data-fill="1" data-ground="110" data-fade="none" data-tow="tow" aria-label="A pixel drawing of a desert launch range at dawn: a plane tows a banner across the sky, a rocket lifts off its pad, an engine fires on a test stand, a drone flies over the range, satellites cross the sky and a ground station dish follows them." role="img"></canvas>
+  <a class="tow" id="tow" href="https://www.olin.edu/">Proudly made by an Oliner</a>
   <div class="wrap">
     <div>
       <h1>Mission control for rockets, satellites and test stands</h1>
@@ -32,7 +33,7 @@
       <p>Open it and pick a template. Each one is a whole console with data already flowing, so you can see it work before you build anything.</p>
     </div>
     <ol class="steps">
-      <li><h3>See one working</h3><p>Eight templates, from a real rocket flight to a thermal vacuum test. Each has pages, limits, a planned sequence, clocks and a procedure.</p></li>
+      <li><h3>See one working</h3><p>Thirteen templates, from a real rocket flight to a CanSat ground station. Each has pages, limits, a planned sequence, clocks and a procedure.</p></li>
       <li><h3>Bring your own data</h3><p>Drop a CSV log on the window, or point a workspace at your serial port or UDP port. Your vehicle code doesn't change.</p></li>
       <li><h3>Make it yours</h3><p>Move, resize and add widgets, set limits, add clocks, then save the layout. It's a plain text file you can keep in git.</p></li>
     </ol>
@@ -134,7 +135,72 @@
   </div>
 </section>
 
-<section class="block" id="your-data">
+<section class="block" id="competitions">
+  <div class="wrap">
+    <div class="intro">
+      <h2>Five more for student competition teams</h2>
+      <p>Formula SAE, Formula SAE Electric, Baja SAE, solar car racing and the CanSat Competition. Each one has the channels those teams log and the limits their rules set, where the rules set one. The laps, routes and flights are made up, and so are the numbers.</p>
+    </div>
+    <div class="switch">
+      <div role="tablist" aria-label="Competition templates">
+        <button role="tab" id="t-fsae" aria-selected="true" aria-controls="p-fsae" tabindex="0">Formula SAE<span>Laps, engine, chassis</span></button>
+        <button role="tab" id="t-fsae-ev" aria-selected="false" aria-controls="p-fsae-ev" tabindex="-1">Formula SAE Electric<span>Endurance and the 80 kW limit</span></button>
+        <button role="tab" id="t-baja" aria-selected="false" aria-controls="p-baja" tabindex="-1">Baja SAE<span>Endurance on dirt</span></button>
+        <button role="tab" id="t-solar" aria-selected="false" aria-controls="p-solar" tabindex="-1">Solar car<span>A race day from the chase car</span></button>
+        <button role="tab" id="t-cansat" aria-selected="false" aria-controls="p-cansat" tabindex="-1">CanSat Competition<span>The 2026 ground station</span></button>
+      </div>
+      <div>
+        <div role="tabpanel" id="p-fsae" aria-labelledby="t-fsae">
+          <figure class="screen"><img src="{{root}}img/template-fsae.png" width="1600" height="942" loading="lazy" alt="Formula SAE console on a flying lap: session state, lap times, engine table, the lap on a map, the session timeline, speed, engine speed, throttle, brake pressure, lateral g, coolant and oil plots, and a procedure."></figure>
+          <ul class="onscreen">
+            <li>Lap times and the car on a map of a made-up lap</li>
+            <li>Speed, engine speed, throttle and both brake pressures</li>
+            <li>Coolant, oil temperature and oil pressure, with a low-pressure check at speed</li>
+            <li>Wheel speeds, dampers, steering and g on the Chassis page</li>
+          </ul>
+        </div>
+        <div role="tabpanel" id="p-fsae-ev" aria-labelledby="t-fsae-ev" hidden>
+          <figure class="screen"><img src="{{root}}img/template-fsae-ev.png" width="1600" height="942" loading="lazy" alt="Formula SAE Electric console at the driver change: vehicle state, the shutdown circuit and safety devices, accumulator table, power at the energy meter against 80 kW, state of charge, hottest cell, lowest and highest cell voltage, inverter and motor temperature."></figure>
+          <ul class="onscreen">
+            <li>Power at the energy meter against the rules' 80 kW</li>
+            <li>The shutdown circuit, IMD, AMS and BSPD, and the insulation reading</li>
+            <li>The hottest cell against 60 &deg;C, and the lowest and highest cell voltages</li>
+            <li>The two accelerator pedal sensors, and how far apart they read</li>
+          </ul>
+        </div>
+        <div role="tabpanel" id="p-baja" aria-labelledby="t-baja" hidden>
+          <figure class="screen"><img src="{{root}}img/template-baja.png" width="1600" height="942" loading="lazy" alt="Baja SAE console in endurance: race state, lap times, drivetrain table, a dirt loop on a map, the endurance timeline, speed, engine speed, CVT ratio, CVT belt temperature, fuel and front suspension travel."></figure>
+          <ul class="onscreen">
+            <li>Engine speed against the Kohler CH440's 3,800 rpm governor</li>
+            <li>The CVT's ratio, and belt temperature through the race</li>
+            <li>Four suspension potentiometers on their own page</li>
+            <li>Fuel, laps and a refuelling stop. Runs 4 times faster than real time</li>
+          </ul>
+        </div>
+        <div role="tabpanel" id="p-solar" aria-labelledby="t-solar" hidden>
+          <figure class="screen"><img src="{{root}}img/template-solar.png" width="1600" height="942" loading="lazy" alt="Solar car strategy console in the early afternoon: the battery's charge against the plan, the race day timeline, array and motor power, speed against target, net power into the battery, the sun and the route."></figure>
+          <ul class="onscreen">
+            <li>State of charge against the strategy's plan, and how far ahead it is</li>
+            <li>Array and motor power, and what's left over for the battery</li>
+            <li>Speed against the target speed the strategy sets</li>
+            <li>The whole race day from morning charge. Runs 60 times faster than real time</li>
+          </ul>
+        </div>
+        <div role="tabpanel" id="p-cansat" aria-labelledby="t-cansat" hidden>
+          <figure class="screen"><img src="{{root}}img/template-cansat.png" width="1600" height="942" loading="lazy" alt="CanSat ground station on one light page with large text: flight software state, telemetry and GPS tables, altitude, acceleration, battery voltage and rotation rate plots, the flight timeline with the paraglider out, a map and limits."></figure>
+          <ul class="onscreen">
+            <li>The 2026 mission guide's telemetry packet, field by field</li>
+            <li>One page, no tabs, dark text on a light background, as the guide asks</li>
+            <li>Packets received and lost, counted on the ground</li>
+            <li>Reads the XBee's comma-separated lines. It doesn't send the guide's commands</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="your-data">
   <div class="wrap">
     <div class="pair">
       <div>
@@ -190,7 +256,7 @@ rate_hz = 50
   </div>
 </section>
 
-<section class="block alt" id="time">
+<section class="block" id="time">
   <div class="wrap">
     <div class="pair flip">
       <div>
@@ -211,7 +277,7 @@ rate_hz = 50
   </div>
 </section>
 
-<section class="block" id="steady">
+<section class="block alt" id="steady">
   <div class="wrap">
     <div class="pair">
       <div>
@@ -224,7 +290,7 @@ rate_hz = 50
   </div>
 </section>
 
-<section class="block alt" id="console">
+<section class="block" id="console">
   <div class="wrap">
     <div class="intro">
       <h2>Made for the people at the console</h2>
@@ -241,7 +307,7 @@ rate_hz = 50
   </div>
 </section>
 
-<section class="block alt" id="compare">
+<section class="block" id="compare">
   <div class="wrap">
     <div class="intro">
       <h2>Next to the tools you know</h2>

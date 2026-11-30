@@ -256,6 +256,7 @@ Functions that remember earlier samples:
 | `peak(x)`, `valley(x)` | Largest and smallest value so far. |
 | `rising(c)` | 1 on the sample where `c` becomes true, else 0. |
 | `count(c)` | How many times `c` has become true. |
+| `samples(x)` | How many samples of `x` have arrived, this one included. A ground station's received count. |
 
 Time is the vehicle time of the sample, never the computer's clock. A sample that is not a number gives NaN and is not remembered. If vehicle time goes backwards (the vehicle restarted), the memory starts over.
 

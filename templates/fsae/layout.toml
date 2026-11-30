@@ -1,0 +1,268 @@
+# Formula SAE: trackside.
+# A simulated 600 cc car on a made-up lap of about a kilometre: the engine idling in the pits,
+# an out lap, six flying laps, an in lap, parked. A new session every 10 minutes, in real time.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "dark"
+
+[ui]
+health_bar = false
+hints = false
+min_column_width = 84.0
+
+# T-0 is leaving the pits: planned a minute into each session, moved to the out lap starting.
+# Michigan keeps Eastern Time, UTC-4 in June when the competition runs.
+[time]
+t0 = 60.0
+t0_when = "lap.state == OUT_LAP"
+period_s = 600.0
+site_zone = "EDT"
+site_utc_offset_h = -4.0
+
+[[sequence]]
+name = "Pits"
+at = -60.0
+[[sequence]]
+name = "Out lap"
+at = 0.0
+when = "lap.state == OUT_LAP"
+[[sequence]]
+name = "Flying laps"
+at = 72.0
+when = "lap.state == RACING"
+[[sequence]]
+name = "In lap"
+at = 410.0
+when = "lap.state == IN_LAP"
+[[sequence]]
+name = "Parked"
+at = 500.0
+duration_s = 40.0
+when = "lap.state == PARKED"
+
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "site"
+[[clock]]
+kind = "met"
+label = "SESSION"
+[[clock]]
+kind = "since"
+step = "Flying laps"
+label = "ON THE PACE"
+[[clock]]
+kind = "next"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Trackside"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  title = "Session"
+  channel = "lap.state"
+  span = [3, 2]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Laps"
+  channels = ["lap.lap", "lap.lap_time", "lap.last_lap", "lap.best_lap", "lap.distance"]
+  span = [3, 4]
+  at = [0, 2]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Engine"
+  channels = ["engine.gear", "engine.lambda", "temps.coolant", "temps.oil_temp", "temps.oil_pressure", "temps.fuel_pressure", "temps.battery", "temps.fuel_used"]
+  span = [3, 6]
+  at = [0, 6]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [3, 4]
+  at = [0, 12]
+
+  [[page.widget]]
+  kind = "map"
+  title = "Made-up lap near Brooklyn, Michigan"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  tiles = "tiles"
+  centre = [42.0700, -84.2440]
+  radius_m = 260.0
+  span = [6, 8]
+  at = [3, 0]
+
+  [[page.widget]]
+  kind = "timeline"
+  title = "Session"
+  channel = "lap.state"
+  x_range = [-60.0, 540.0]
+  span = [6, 3]
+  at = [3, 8]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Speed"
+  channels = ["chassis.speed"]
+  window_s = 120.0
+  min = 0.0
+  max = 130.0
+  span = [6, 5]
+  at = [3, 11]
+
+  [[page.widget]]
+  kind = "gauge"
+  title = "Engine speed"
+  channel = "engine.rpm"
+  min = 0.0
+  max = 14000.0
+  span = [3, 4]
+  at = [9, 0]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Throttle"
+  channels = ["engine.throttle"]
+  window_s = 60.0
+  min = 0.0
+  max = 100.0
+  span = [3, 3]
+  at = [9, 4]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Brake pressure"
+  channels = ["chassis.brake_front", "chassis.brake_rear"]
+  window_s = 60.0
+  min = 0.0
+  max = 100.0
+  span = [3, 3]
+  at = [9, 7]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Lateral g"
+  channels = ["chassis.accel_lat"]
+  window_s = 60.0
+  min = -2.5
+  max = 2.5
+  span = [3, 3]
+  at = [9, 10]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Coolant and oil"
+  channels = ["temps.coolant", "temps.oil_temp"]
+  x_range = [-60.0, 540.0]
+  min = 30.0
+  max = 140.0
+  span = [3, 3]
+  at = [9, 13]
+
+[[page]]
+name = "Chassis"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Dampers"
+  channels = ["wheels.damper_fl", "wheels.damper_fr", "wheels.damper_rl", "wheels.damper_rr"]
+  window_s = 60.0
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Wheel speeds"
+  channels = ["wheels.speed_fl", "wheels.speed_fr", "wheels.speed_rl", "wheels.speed_rr"]
+  window_s = 60.0
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Lateral and longitudinal g"
+  channels = ["chassis.accel_lat", "chassis.accel_long"]
+  window_s = 60.0
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Steering and yaw rate"
+  channels = ["chassis.steer", "chassis.yaw_rate"]
+  window_s = 60.0
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Engine speed and gear"
+  channels = ["engine.rpm"]
+  window_s = 60.0
+  values = true
+  span = [6, 3]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Oil pressure shortfall above 4,000 rpm"
+  channels = ["engine.oil_pressure_low"]
+  x_range = [-60.0, 540.0]
+  values = true
+  span = [6, 3]
+
+[[page]]
+name = "All channels"
+columns = 12
+row_height = 96.0
+
+  [[page.widget]]
+  kind = "table"
+  title = "engine, temps, lap"
+  channels = ["engine.*", "temps.*", "lap.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "chassis and wheels"
+  channels = ["chassis.*", "wheels.*"]
+  span = [4, 6]
+
+  [[page.widget]]
+  kind = "table"
+  title = "gps"
+  channels = ["gps.*"]
+  span = [4, 2]
+
+  [[page.widget]]
+  kind = "clock"
+  title = "Clocks"
+  span = [4, 2]
+
+[[procedure]]
+text = "Tyre pressures set, wheel nuts torqued"
+[[procedure]]
+text = "Fuel checked"
+channel = "temps.fuel_used"
+[[procedure]]
+text = "Engine warm: coolant at 70 C"
+channel = "temps.coolant"
+when = "temps.coolant >= 70"
+[[procedure]]
+text = "Out of the pits"
+after = "Out lap"
+[[procedure]]
+text = "On the pace"
+after = "Flying laps"
+[[procedure]]
+text = "Parked, engine off"
+channel = "temps.coolant"
+after = "Parked"

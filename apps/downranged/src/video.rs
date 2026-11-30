@@ -70,6 +70,12 @@ pub fn start(
         let mut said: Option<String> = None;
         let mut frames = 0u64;
         src.follow(period, &|| !stop.load(Relaxed), &mut |r| {
+            // Stamped as it arrives, before anything that takes time: a slow disk must not move a
+            // frame later against the telemetry.
+            let rx_mono_ns = start.elapsed().as_nanos() as u64;
+            let rx_wall_ns = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as u64);
             let r = r.and_then(|data| {
                 if looks_like_image(&data) {
                     Ok(data)
@@ -83,16 +89,13 @@ pub fn start(
                         crate::log("info", "camera_frames", serde_json::json!({ "camera": name }));
                     }
                     frames += 1;
-                    let wall = SystemTime::now()
-                        .duration_since(SystemTime::UNIX_EPOCH)
-                        .map_or(0, |d| d.as_nanos() as u64);
                     if let Some(o) = &out {
                         let _ = o.write(&name, &data);
                     }
                     let img = Image {
                         camera: name.clone(),
-                        rx_mono_ns: start.elapsed().as_nanos() as u64,
-                        rx_wall_ns: wall,
+                        rx_mono_ns,
+                        rx_wall_ns,
                         data,
                     };
                     // A full queue means the disk is behind: drop the frame, never block the camera.

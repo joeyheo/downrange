@@ -1,0 +1,182 @@
+# CanSat Competition: ground station.
+# A simulated flight with the 2026 mission guide's telemetry packet: on the pad, ascent, the
+# container under its parachute at 15 m/s, the payload gliding down at 5 m/s from 80% of the
+# peak altitude, landed. A new flight every 6 minutes, in real time.
+#
+# Laid out the way the guide's ground station rules ask: everything on one page with no tabs
+# (G15), dark text on a light background with large text and thick lines for sunlight (G14),
+# altitude, battery voltage, acceleration and rotation rates plotted (G7), and mission time,
+# temperature, GPS, packets received and lost, and the flight software state shown (G8, G16).
+# The guide's CSV file comes from `downranged export`, after renaming to Flight_<TEAM_ID>.csv.
+# An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
+
+downrange_layout = 1
+theme = "light"
+
+[ui]
+health_bar = false
+hints = false
+tabs = false
+text_scale = 1.3
+line_width = 3.0
+min_column_width = 84.0
+
+# T-0 is launch: planned two minutes into each flight, moved to the moment the CanSat reports
+# ascent. Virginia keeps Eastern Time, UTC-4 in June.
+[time]
+t0 = 120.0
+t0_when = "tm.state == ASCENT"
+period_s = 360.0
+site_zone = "EDT"
+site_utc_offset_h = -4.0
+
+[[sequence]]
+name = "On the pad"
+at = -120.0
+[[sequence]]
+name = "Ascent"
+at = 0.0
+when = "tm.state == ASCENT"
+[[sequence]]
+name = "Apogee"
+at = 10.0
+when = "tm.state == APOGEE"
+[[sequence]]
+name = "Parachute"
+at = 11.0
+when = "tm.state == DESCENT"
+[[sequence]]
+name = "Paraglider"
+at = 21.0
+when = "tm.state == PROBE_RELEASE"
+[[sequence]]
+name = "Instrument released"
+at = 137.0
+when = "tm.state == PAYLOAD_RELEASE"
+[[sequence]]
+name = "Landed"
+at = 140.0
+when = "tm.state == LANDED"
+
+[[clock]]
+kind = "utc"
+[[clock]]
+kind = "met"
+label = "FLIGHT"
+[[clock]]
+kind = "next"
+[[clock]]
+kind = "data_age"
+
+[[page]]
+name = "Ground station"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "value"
+  title = "Flight software state"
+  channel = "tm.state"
+  span = [4, 2]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Telemetry"
+  channels = ["tm.team_id", "tm.mission_time", "tm.mode", "tm.packet_count", "gs.received", "gs.lost", "tm.temperature", "tm.pressure", "tm.voltage", "gs.descent_rate"]
+  span = [4, 9]
+  at = [0, 2]
+
+  [[page.widget]]
+  kind = "table"
+  title = "GPS"
+  channels = ["tm.gps_time", "tm.gps_latitude", "tm.gps_longitude", "tm.gps_altitude", "tm.gps_sats"]
+  span = [4, 5]
+  at = [0, 11]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Altitude"
+  channels = ["tm.altitude"]
+  x_range = [-120.0, 240.0]
+  min = 0.0
+  max = 800.0
+  span = [4, 5]
+  at = [4, 0]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Acceleration"
+  channels = ["tm.accel_r", "tm.accel_p", "tm.accel_y"]
+  x_range = [-120.0, 240.0]
+  span = [4, 5]
+  at = [8, 0]
+
+  [[page.widget]]
+  kind = "timeline"
+  title = "Flight"
+  channel = "tm.state"
+  x_range = [-120.0, 240.0]
+  span = [8, 3]
+  at = [4, 5]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Battery voltage"
+  channels = ["tm.voltage"]
+  x_range = [-120.0, 240.0]
+  min = 6.0
+  max = 8.5
+  span = [4, 4]
+  at = [4, 8]
+
+  [[page.widget]]
+  kind = "plot"
+  title = "Rotation rates"
+  channels = ["tm.gyro_r", "tm.gyro_p", "tm.gyro_y"]
+  x_range = [-120.0, 240.0]
+  span = [4, 4]
+  at = [8, 8]
+
+  # The magnetometer isn't on the guide's list of plots. Its three channels are recorded and
+  # exported all the same; add a plot here if your team uses them.
+  [[page.widget]]
+  kind = "map"
+  title = "Near Monterey, Virginia"
+  lat = "tm.gps_latitude"
+  lon = "tm.gps_longitude"
+  tiles = "tiles"
+  centre = [38.4150, -79.5780]
+  radius_m = 900.0
+  span = [4, 4]
+  at = [4, 12]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [4, 4]
+  at = [8, 12]
+
+[[procedure]]
+text = "XBee paired, network ID set to the team number"
+[[procedure]]
+text = "Telemetry on (CX ON), packets arriving"
+channel = "gs.received"
+when = "gs.received >= 5"
+[[procedure]]
+text = "Time set (ST GPS) and altitude zeroed (CAL) on the pad"
+channel = "tm.altitude"
+[[procedure]]
+text = "GPS locked"
+channel = "tm.gps_sats"
+when = "tm.gps_sats >= 6"
+[[procedure]]
+text = "Launch"
+after = "Ascent"
+[[procedure]]
+text = "Payload out at 80% of peak altitude"
+channel = "tm.altitude"
+after = "Paraglider"
+[[procedure]]
+text = "Landed: telemetry off (CX OFF), CSV to the judges"
+channel = "gs.lost"
+after = "Landed"

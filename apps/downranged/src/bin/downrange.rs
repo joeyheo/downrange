@@ -18,7 +18,7 @@ downrange: run Downrange with one command
   downrange run --mission <file.toml> [--record <out.mcap>]
   downrange replay <file.mcap> [--speed <x>]
   downrange                      the start screen: recent workspaces, templates, a new one, updates
-  downrange new [--template rocket|orbit|stand|loop|pass|tvac|balloon|drone] [--name <n>] [--in <folder>] [--list]
+  downrange new [--template rocket|orbit|stand|loop|pass|tvac|balloon|drone|fsae|fsae-ev|baja|solar|cansat] [--name <n>] [--in <folder>] [--list]
   downrange update [check|install|rollback]
   downrange import <file.csv> [--out <dir>] [--pages a,b,c] [--dry-run]
   downrange open <workspace dir> [--web] [--live] [--edit] [--no-simulator]
@@ -724,6 +724,11 @@ fn home() -> Result<(), String> {
 /// `downrange new`: make a workspace from a template, or a blank one, and say where it is.
 fn new_workspace(args: &[String]) -> Result<(), String> {
     use downrange_setup::workspace;
+    // Asking for help mustn't make a workspace called "workspace".
+    if has(args, "--help") || has(args, "-h") {
+        print!("{USAGE}");
+        return Ok(());
+    }
     let parent = value(args, "--in").map(PathBuf::from).unwrap_or_else(workspace::default_workspaces_dir);
     if has(args, "--list") {
         for t in workspace::TEMPLATES {

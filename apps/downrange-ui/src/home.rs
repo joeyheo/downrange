@@ -67,6 +67,11 @@ const PICTURES: &[(&str, &[u8])] = &[
     ("tvac", include_bytes!("../assets/previews/tvac.jpg")),
     ("balloon", include_bytes!("../assets/previews/balloon.jpg")),
     ("drone", include_bytes!("../assets/previews/drone.jpg")),
+    ("fsae", include_bytes!("../assets/previews/fsae.jpg")),
+    ("fsae-ev", include_bytes!("../assets/previews/fsae-ev.jpg")),
+    ("baja", include_bytes!("../assets/previews/baja.jpg")),
+    ("solar", include_bytes!("../assets/previews/solar.jpg")),
+    ("cansat", include_bytes!("../assets/previews/cansat.jpg")),
 ];
 
 /// Where a template's data comes from, in a few words.
@@ -76,6 +81,8 @@ pub(crate) fn source_of(id: &str) -> &'static str {
         "orbit" => "Simulated, plays 60 times fast",
         "loop" => "Simulated, with model checks",
         "pass" | "tvac" | "balloon" => "Simulated, plays 10 times fast",
+        "baja" => "Simulated, plays 4 times fast",
+        "solar" => "Simulated, plays 60 times fast",
         _ => "Simulated, real time",
     }
 }
