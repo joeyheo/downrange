@@ -43,36 +43,42 @@ name = "imu"
 rate_hz = 100
   [[packet.field]]
   name = "ax"
+  label = "Accel X"
   type = "i16"
   scale = 0.01
   unit = "m/s^2"
   frame = "body"
   [[packet.field]]
   name = "ay"
+  label = "Accel Y"
   type = "i16"
   scale = 0.01
   unit = "m/s^2"
   frame = "body"
   [[packet.field]]
   name = "az"
+  label = "Accel Z"
   type = "i16"
   scale = 0.01
   unit = "m/s^2"
   frame = "body"
   [[packet.field]]
   name = "gx"
+  label = "Gyro X"
   type = "i16"
   scale = 0.001
   unit = "rad/s"
   frame = "body"
   [[packet.field]]
   name = "gy"
+  label = "Gyro Y"
   type = "i16"
   scale = 0.001
   unit = "rad/s"
   frame = "body"
   [[packet.field]]
   name = "gz"
+  label = "Gyro Z"
   type = "i16"
   scale = 0.001
   unit = "rad/s"
@@ -85,6 +91,7 @@ name = "baro"
 rate_hz = 50
   [[packet.field]]
   name = "alt"
+  label = "Altitude"
   type = "f32"
   unit = "m"
   [[packet.field]]
@@ -104,18 +111,21 @@ name = "gps"
 rate_hz = 10
   [[packet.field]]
   name = "lat"
+  label = "Latitude"
   type = "i32"
   scale = 1e-7
   unit = "deg"
   frame = "wgs84"
   [[packet.field]]
   name = "lon"
+  label = "Longitude"
   type = "i32"
   scale = 1e-7
   unit = "deg"
   frame = "wgs84"
   [[packet.field]]
   name = "alt"
+  label = "Altitude"
   type = "i32"
   scale = 0.001
   unit = "m"
@@ -129,6 +139,7 @@ rate_hz = 10
   type = "u8"
   [[packet.field]]
   name = "fix"
+  label = "GPS fix"
   type = "u8"
 
 # 10 Hz.
@@ -154,6 +165,7 @@ rate_hz = 10
   limit = { alarm_low = -85.0, warn_low = -68.0, persist = 3, hysteresis = 1.0 }
   [[packet.field]]
   name = "cpu"
+  label = "CPU"
   type = "u8"
   unit = "%"
 
@@ -161,12 +173,14 @@ rate_hz = 10
 # plotted and limit-checked like any other channel. See docs/11-mission-file.md.
 [[derived]]
 name = "imu.g"
+decimals = 2
 expr = "imu.az / g0"
 unit = "g"
 limit = { warn_high = 5.0, alarm_high = 12.0, persist = 2, hysteresis = 0.2 }
 
 [[derived]]
 name = "nav.alt_disagree"
+decimals = 0
 expr = "baro.alt - gps.alt"
 unit = "m"
 limit = { alarm_low = -60.0, warn_low = -25.0, warn_high = 25.0, alarm_high = 60.0, persist = 5 }

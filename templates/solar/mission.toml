@@ -153,11 +153,15 @@ name = "gps"
 rate_hz = 0.5
   [[packet.field]]
   name = "lat"
+  decimals = 5
+  label = "Latitude"
   type = "f64"
   unit = "deg"
   frame = "wgs84"
   [[packet.field]]
   name = "lon"
+  decimals = 5
+  label = "Longitude"
   type = "f64"
   unit = "deg"
   frame = "wgs84"
@@ -165,6 +169,7 @@ rate_hz = 0.5
 # How far the battery is ahead of the plan. Behind it by much, the car has to slow down.
 [[derived]]
 name = "race.soc_vs_plan"
+decimals = 1
 expr = "bms.soc - race.plan_soc"
 unit = "%"
 limit = { warn_low = -8.0, alarm_low = -15.0 }

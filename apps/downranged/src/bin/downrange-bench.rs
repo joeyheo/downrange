@@ -103,6 +103,8 @@ fn mission_for(mix: Mix, retention_s: Option<f64>, budget_mb: usize) -> (Mission
                         states: None,
                         limit: None,
                         sensor: None,
+                        label: None,
+                        decimals: None,
                     })
                     .collect(),
             });

@@ -111,15 +111,18 @@ rate_hz = 5
 # Computed in the daemon, replayed exactly.
 [[derived]]
 name = "prop.impulse"
+decimals = 0
 expr = "integral(prop.thrust)"
 unit = "N*s"
 
 [[derived]]
 name = "prop.chamber_rate"
+decimals = 0
 expr = "ema(rate(prop.chamber_p), 0.2)"
 unit = "kPa/s"
 
 [[derived]]
 name = "prop.tank_dp"
+decimals = 1
 expr = "prop.lox_tank_p - prop.fuel_tank_p"
 unit = "kPa"

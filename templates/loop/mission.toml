@@ -28,6 +28,7 @@ rate_hz = 50
   unit = "rpm"
   [[packet.field]]
   name = "dp"
+  label = "Pressure across pump"
   type = "f32"
   unit = "kPa"
   limit = { warn_high = 140.0, alarm_high = 170.0, persist = 5 }
@@ -57,6 +58,7 @@ name = "flow"
 rate_hz = 50
   [[packet.field]]
   name = "q"
+  label = "Flow"
   type = "f32"
   unit = "L/min"
 
@@ -64,10 +66,12 @@ rate_hz = 50
 # only holds once this is small, so the checks are gated on it.
 [[derived]]
 name = "loop.speed_rate"
+decimals = 0
 expr = "ema(rate(loop.pump_speed), 0.6)"
 unit = "rpm/s"
 
 [[derived]]
 name = "loop.hydraulic_power"
+decimals = 1
 expr = "loop.dp * flow.q / 60"
 unit = "W"

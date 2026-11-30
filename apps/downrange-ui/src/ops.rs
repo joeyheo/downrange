@@ -411,7 +411,13 @@ impl Plan {
             }
             if let Some((j, t)) = fired {
                 self.started[i..=j].iter_mut().for_each(|s| *s = Some(t));
-                self.fresh[j + 1..].iter_mut().for_each(|f| *f = false);
+                // Later conditions count as seen false since this step started only if they
+                // are false now, in the sample that started it. Waiting for the next look
+                // instead would miss a state that has gone by then, which happens when data
+                // arrives faster than the screen is drawn.
+                for k in j + 1..n {
+                    self.fresh[k] = self.conds[k].as_ref().is_some_and(|c| !check(c));
+                }
                 i = j + 1;
                 continue;
             }
@@ -419,7 +425,9 @@ impl Plan {
                 if let Some(t) = self.planned_start_us(i, now_us) {
                     if now_us >= t {
                         self.started[i] = Some(t);
-                        self.fresh[i + 1..].iter_mut().for_each(|f| *f = false);
+                        for k in i + 1..n {
+                            self.fresh[k] = self.conds[k].as_ref().is_some_and(|c| !check(c));
+                        }
                         i += 1;
                         continue;
                     }
@@ -730,6 +738,28 @@ mod tests {
         plan.update(s(50.0), look);
         plan.update(s(150.0), look);
         assert_eq!(plan.current(), Some(0), "still driving, no checkpoint yet");
+
+        // Data played faster than the screen draws: the look that starts one step can be the
+        // last one before a later event, with the state between them never seen.
+        let mut plan = Plan::new(
+            TimeConfig {
+                t0: Some(10.0),
+                ..Default::default()
+            },
+            vec![
+                step("Precharge", -11.0, Some("f.state == PRECHARGE")),
+                step("Tractive system active", -8.0, Some("f.state == TS_ACTIVE")),
+                step("Ready to drive", 0.0, Some("f.state == READY_TO_DRIVE")),
+            ],
+        );
+        *state.borrow_mut() = "LV_ON".into();
+        plan.update(s(1.0), look);
+        *state.borrow_mut() = "PRECHARGE".into();
+        plan.update(s(2.0), look);
+        assert_eq!(plan.current(), Some(0));
+        *state.borrow_mut() = "READY_TO_DRIVE".into();
+        plan.update(s(10.0), look);
+        assert_eq!(plan.current(), Some(2), "TS_ACTIVE was never seen");
     }
 
     #[test]

@@ -63,15 +63,19 @@ name = "att"
 rate_hz = 20
   [[packet.field]]
   name = "qw"
+  label = "Quaternion W"
   type = "f32"
   [[packet.field]]
   name = "qx"
+  label = "Quaternion X"
   type = "f32"
   [[packet.field]]
   name = "qy"
+  label = "Quaternion Y"
   type = "f32"
   [[packet.field]]
   name = "qz"
+  label = "Quaternion Z"
   type = "f32"
 
 # GPS fixes as logged, about one a second.
@@ -81,16 +85,21 @@ name = "gps"
 rate_hz = 1
   [[packet.field]]
   name = "lat"
+  decimals = 5
+  label = "Latitude"
   type = "f64"
   unit = "deg"
   frame = "wgs84"
   [[packet.field]]
   name = "lon"
+  decimals = 5
+  label = "Longitude"
   type = "f64"
   unit = "deg"
   frame = "wgs84"
   [[packet.field]]
   name = "alt"
+  label = "Altitude"
   type = "f32"
   unit = "m"
   [[packet.field]]
@@ -120,5 +129,6 @@ rate_hz = 5
 
 [[derived]]
 name = "flight.g"
+decimals = 2
 expr = "flight.accel / g0"
 unit = "g"

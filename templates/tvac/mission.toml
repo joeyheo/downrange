@@ -57,21 +57,25 @@ name = "dut"
 rate_hz = 1
   [[packet.field]]
   name = "tc1"
+  label = "TC1"
   type = "f32"
   unit = "degC"
   limit = { alarm_low = -45.0, warn_low = -40.0, warn_high = 80.0, alarm_high = 85.0 }
   [[packet.field]]
   name = "tc2"
+  label = "TC2"
   type = "f32"
   unit = "degC"
   limit = { alarm_low = -45.0, warn_low = -40.0, warn_high = 80.0, alarm_high = 85.0 }
   [[packet.field]]
   name = "tc3"
+  label = "TC3"
   type = "f32"
   unit = "degC"
   limit = { alarm_low = -40.0, warn_low = -35.0, warn_high = 75.0, alarm_high = 80.0 }
   [[packet.field]]
   name = "tc4"
+  label = "TC4"
   type = "f32"
   unit = "degC"
   limit = { alarm_low = -20.0, warn_low = -15.0, warn_high = 60.0, alarm_high = 70.0 }

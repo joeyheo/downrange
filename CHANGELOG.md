@@ -19,14 +19,23 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - The website runs the real console. Every template screenshot on the home and use-cases pages has "Run it here": the browser version starts in its place with its simulator, laid out as in the screenshot and opened partway into the run. One runs at a time, and it stops when it scrolls away or its tab is hidden. On a phone the button opens it in its own tab.
 - `app/?embed#template-<id>` for showing a template inside another page, and `&start=<seconds>` to open partway into the run. The data before that plays through in about four seconds, so the sequence, the procedure and the limits still see all of it.
 - A "CAN bus" way in on the home page, and a race car and a CanSat in the drawing at the top.
+- `label` and `decimals` on mission fields and derived channels. `label` is the name the console shows ("Manifold pressure" for `map`). `decimals` sets the places a value is shown to. Integer fields without one get the places their scale resolves, so a u16 with `scale = 0.01` reads "12.34" and a counter reads "179". The demo missions set both where the field name or the default read badly.
 
 ### Changed
 - The browser version draws with WebGL 2 through glow instead of wgpu, which also compiled WGSL shaders in the page. The download is 6.8 MB instead of 9.4 MB, 2.9 MB instead of 4.0 MB compressed. In headless Chrome with software rendering, the Formula SAE console kept the page's main thread busy 32% of the time instead of 65%, and drew 47 frames a second instead of 27. Not measured on a real GPU.
 - egui's own fonts (Ubuntu Light and Hack, 670 KB) are no longer built in. Inter is the fallback for every family, and a test checks it has every character the app writes. Hangul still comes from the computer's fonts.
 - The website and README describe everything Downrange is for, not only rockets, satellites and test stands. The templates are one section, in two groups.
+- The console reads less like a debugger. Numbers show the places the channel has, not a fixed three decimals, and exactly zero shows as "0". Field names are tidied for display when there's no `label` ("Oil temp", "Cell V min", "Travel RR"), state names lose their underscores ("DRIVER CHANGE"), and units are typeset (°C, m/s², kΩ, N·s, µs).
+- Plots show the newest reading in the header, in the series' colour, instead of a badge on the trace. Limits are shaded bands with thin lines and labels that skip each other when they would overlap. Only the value axis has grid lines.
+- The gauge's reading sits under the dial with its unit beside it, and the scale ends use the places the span needs. A state value shows only the state name.
+- Timeline steps are dim unless active (accent) or on hold (amber). Labels and slip notes are measured and left out when they would overlap. The header's "next" text shortens or drops before it collides with the step name.
+- The limits panel says how far each channel is from its nearest limit in its own unit ("0.695 V to warn below 7.2") instead of a percentage, and alarm times read as T+hh:mm:ss when the run has a T-0, otherwise vehicle seconds.
+- A map with no imagery shows one dim line on fetching it instead of an amber overlay. Clock tiles shrink the value to fit, the 3-D path's readout wraps in a narrow panel, and system diagram readouts use the tidied names.
+- The template screenshots in the docs, the README and the start screen are new.
 
 ### Fixed
 - A planned sequence no longer stops when a state it waits for lasts a single packet and is missed, at 1 Hz or when that packet is lost. When a later step's event happens first, the steps before it that wait on events are marked as passed at that moment. Steps that go by time are never jumped over.
+- The same sequence also stalled when data came in faster than the screen was drawn, as when the website's console catches up to its start time: the look that started one step could be the last before a later event. A later condition that is false in the sample that starts a step now counts as seen false.
 - `downrange new --help` prints the usage instead of making a workspace called "workspace".
 
 ## 0.3.0-alpha.2

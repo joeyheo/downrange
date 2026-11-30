@@ -401,10 +401,10 @@ pub fn draw(ui: &mut egui::Ui, cx: &Ctx<'_>, rect: Rect, edit: bool, key: (usize
             let mut y = r.max.y + 2.0;
             for m in &c.measurements {
                 let s = cx.reading(&m.channel);
-                let mut line = format!("{} {} {}", m.role, s.0, s.1);
+                let mut line = format!("{} {} {}", view::tidy(&m.role), s.0, s.1);
                 for chk in def_now.checks.iter().filter(|k| k.observed == m.channel && k.expected.is_some()) {
                     if let Some(e) = cx.estimate(&format!("chk.{}.expected", chk.id)) {
-                        line.push_str(&format!("   model {}", view::format_value(e).trim()));
+                        line.push_str(&format!("   model {}", view::number(e, None)));
                         break;
                     }
                 }

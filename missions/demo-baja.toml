@@ -122,14 +122,17 @@ rate_hz = 1
   type = "u16"
   [[packet.field]]
   name = "lap_time"
+  decimals = 2
   type = "f32"
   unit = "s"
   [[packet.field]]
   name = "last_lap"
+  decimals = 2
   type = "f32"
   unit = "s"
   [[packet.field]]
   name = "best_lap"
+  decimals = 2
   type = "f32"
   unit = "s"
   [[packet.field]]
@@ -143,11 +146,15 @@ name = "gps"
 rate_hz = 5
   [[packet.field]]
   name = "lat"
+  decimals = 5
+  label = "Latitude"
   type = "f64"
   unit = "deg"
   frame = "wgs84"
   [[packet.field]]
   name = "lon"
+  decimals = 5
+  label = "Longitude"
   type = "f64"
   unit = "deg"
   frame = "wgs84"

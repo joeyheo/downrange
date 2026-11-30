@@ -124,6 +124,7 @@ rate_hz = 1
   unit = "m"
   [[packet.field]]
   name = "gps_latitude"
+  decimals = 4
   type = "f64"
   unit = "deg"
   frame = "wgs84"
@@ -131,6 +132,7 @@ rate_hz = 1
   # add `scale = -1.0` here.
   [[packet.field]]
   name = "gps_longitude"
+  decimals = 4
   type = "f64"
   unit = "deg"
   frame = "wgs84"
@@ -143,15 +145,18 @@ rate_hz = 1
 # packets the CanSat counted that never arrived.
 [[derived]]
 name = "gs.received"
+decimals = 0
 expr = "samples(tm.packet_count)"
 
 [[derived]]
 name = "gs.lost"
+decimals = 0
 expr = "tm.packet_count - samples(tm.packet_count) - valley(tm.packet_count) + 1"
 limit = { warn_high = 10.0, alarm_high = 30.0 }
 
 # Descent rate from the altitude, for the 15 m/s and 5 m/s the guide asks for.
 [[derived]]
 name = "gs.descent_rate"
+decimals = 1
 expr = "ema(-rate(tm.altitude), 0.5)"
 unit = "m/s"

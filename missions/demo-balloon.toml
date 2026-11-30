@@ -23,16 +23,21 @@ name = "gps"
 rate_hz = 1
   [[packet.field]]
   name = "lat"
+  decimals = 5
+  label = "Latitude"
   type = "f64"
   unit = "deg"
   frame = "wgs84"
   [[packet.field]]
   name = "lon"
+  decimals = 5
+  label = "Longitude"
   type = "f64"
   unit = "deg"
   frame = "wgs84"
   [[packet.field]]
   name = "alt"
+  label = "Altitude"
   type = "f32"
   unit = "m"
   [[packet.field]]

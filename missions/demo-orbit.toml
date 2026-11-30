@@ -27,17 +27,22 @@ name = "nav"
 rate_hz = 1
   [[packet.field]]
   name = "lat"
+  label = "Latitude"
+  decimals = 4
   type = "i32"
   scale = 1e-7
   unit = "deg"
   frame = "geocentric"
   [[packet.field]]
   name = "lon"
+  label = "Longitude"
+  decimals = 4
   type = "i32"
   scale = 1e-7
   unit = "deg"
   [[packet.field]]
   name = "alt_km"
+  label = "Altitude"
   type = "f32"
   unit = "km"
   limit = { alarm_low = 250.0, warn_low = 400.0 }
@@ -68,15 +73,19 @@ name = "att"
 rate_hz = 5
   [[packet.field]]
   name = "qw"
+  label = "Quaternion W"
   type = "f32"
   [[packet.field]]
   name = "qx"
+  label = "Quaternion X"
   type = "f32"
   [[packet.field]]
   name = "qy"
+  label = "Quaternion Y"
   type = "f32"
   [[packet.field]]
   name = "qz"
+  label = "Quaternion Z"
   type = "f32"
 
 # 1 Hz. Power and thermal.
@@ -86,12 +95,14 @@ name = "eps"
 rate_hz = 1
   [[packet.field]]
   name = "vbat"
+  label = "Battery voltage"
   type = "u16"
   scale = 0.001
   unit = "V"
   limit = { alarm_low = 7.0, warn_low = 7.4, persist = 5, hysteresis = 0.05 }
   [[packet.field]]
   name = "i_solar"
+  label = "Solar current"
   type = "i16"
   scale = 0.001
   unit = "A"
@@ -116,17 +127,20 @@ rate_hz = 1
 
 [[derived]]
 name = "nav.radius"
+decimals = 0
 expr = "sqrt(nav.x^2 + nav.y^2 + nav.z^2)"
 unit = "km"
 
 [[derived]]
 name = "eps.solar_power"
+decimals = 1
 expr = "eps.vbat * eps.i_solar"
 unit = "W"
 
 # Angle of the body z axis away from nadir, from the quaternion and the position.
 [[derived]]
 name = "att.off_nadir"
+decimals = 1
 expr = "deg(acos(clamp(-((2*(att.qx*att.qz + att.qw*att.qy))*nav.x + (2*(att.qy*att.qz - att.qw*att.qx))*nav.y + (1 - 2*(att.qx^2 + att.qy^2))*nav.z) / nav.radius, -1, 1)))"
 unit = "deg"
 limit = { warn_high = 5.0, alarm_high = 15.0, persist = 3 }

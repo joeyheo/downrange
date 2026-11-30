@@ -166,6 +166,13 @@ pub struct FieldDef {
     /// The sensor behind this field and its calibration record. See `calib.rs`.
     #[serde(default)]
     pub sensor: Option<crate::calib::SensorDef>,
+    /// What the console calls it: "Oil temperature" for `oil_temp`. Default: the name, tidied.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Decimal places the console shows. Default: what the type and scale can resolve for an
+    /// integer field (a u16 with scale 0.01 shows 2), or a few significant figures for a float.
+    #[serde(default)]
+    pub decimals: Option<u8>,
 }
 
 /// A channel computed from other channels:
@@ -187,6 +194,12 @@ pub struct DerivedDef {
     pub states: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default)]
     pub limit: Option<LimitSpec>,
+    /// As for a packet field.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// As for a packet field. With none, the console shows a few significant figures.
+    #[serde(default)]
+    pub decimals: Option<u8>,
 }
 
 /// A CCSDS time code (CCSDS 301.0-B-4) inside a packet, with its P-field left out, as packet
@@ -567,6 +580,27 @@ pub struct ChannelInfo {
     /// The sensor and its calibration, for a field that names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensor: Option<crate::calib::SensorRecord>,
+    /// What the console calls it, if the mission file says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Decimal places to show: the mission file's, or what an integer field can resolve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<u8>,
+}
+
+/// Decimal places that show every value an integer field can take, `raw * scale + offset`:
+/// 0 for whole numbers, 2 for a scale of 0.01, 2 for 0.25. At most 6.
+pub fn integer_decimals(scale: f64, offset: f64) -> u8 {
+    let whole = |x: f64| {
+        let r = x.round();
+        (x - r).abs() <= 1e-9 * x.abs().max(1.0)
+    };
+    (0..=6u8)
+        .find(|d| {
+            let m = 10f64.powi(*d as i32);
+            whole(scale * m) && whole(offset * m)
+        })
+        .unwrap_or(6)
 }
 
 fn measured() -> String {
@@ -586,6 +620,8 @@ impl ChannelInfo {
             states: Vec::new(),
             limit: None,
             sensor: None,
+            label: None,
+            decimals: None,
         }
     }
 
@@ -886,6 +922,11 @@ impl Mission {
                     }
                     None => None,
                 };
+                if f.decimals.is_some_and(|d| d > 9) {
+                    return bad(format!("channel '{name}': decimals is at most 9"));
+                }
+                let integer = !matches!(f.ty, FieldType::F32 | FieldType::F64) && f.poly.is_none() && f.table.is_none();
+                let decimals = f.decimals.or(integer.then(|| integer_decimals(f.scale, f.offset)));
                 channels.push(ChannelInfo {
                     id: id.0,
                     name,
@@ -896,6 +937,8 @@ impl Mission {
                     states,
                     limit: f.limit,
                     sensor,
+                    label: f.label.clone(),
+                    decimals,
                 });
                 capacities.push(packet_capacity);
                 fields.push(FieldDec {
@@ -1103,6 +1146,9 @@ impl Mission {
             let id = ChannelId(channels.len() as u16);
             // It is written whenever an input is, so it needs as much room as its busiest input.
             capacities.push(inputs.iter().map(|c| capacities[c.0 as usize]).max().unwrap_or(file.store.capacity));
+            if d.decimals.is_some_and(|d| d > 9) {
+                return Err(SchemaError::Invalid(format!("derived channel '{}': decimals is at most 9", d.name)));
+            }
             channels.push(ChannelInfo {
                 id: id.0,
                 name: d.name.clone(),
@@ -1113,6 +1159,8 @@ impl Mission {
                 states: parse_states(&d.name, &d.states)?,
                 limit: d.limit,
                 sensor: None,
+                label: d.label.clone(),
+                decimals: d.decimals,
             });
             derived.push(Derived { channel: id, expr, inputs });
         }
@@ -1530,6 +1578,29 @@ name = "baro"
   type = "f32"
   unit = "m"
 "#;
+
+    #[test]
+    fn integer_fields_show_the_decimals_their_scale_resolves() {
+        assert_eq!(integer_decimals(1.0, 0.0), 0);
+        assert_eq!(integer_decimals(1.0, -40.0), 0);
+        assert_eq!(integer_decimals(0.01, 0.0), 2);
+        assert_eq!(integer_decimals(0.25, 0.0), 2);
+        assert_eq!(integer_decimals(0.5, 0.0), 1);
+        assert_eq!(integer_decimals(1.0, 0.5), 1);
+        assert_eq!(integer_decimals(1.0 / 3.0, 0.0), 6);
+        let m = Mission::from_toml(GOOD).unwrap();
+        // i16 at 0.01, u8 with an offset, and a float, which is left to the console.
+        let d: Vec<_> = m.channels.iter().map(|c| c.decimals).collect();
+        assert_eq!(d, vec![Some(2), Some(0), None]);
+        let labelled = GOOD.replace(
+            "  name = \"alt\"\n  type = \"f32\"",
+            "  name = \"alt\"\n  type = \"f32\"\n  label = \"Altitude\"\n  decimals = 1",
+        );
+        let m = Mission::from_toml(&labelled).unwrap();
+        assert_eq!(m.channels[2].label.as_deref(), Some("Altitude"));
+        assert_eq!(m.channels[2].decimals, Some(1));
+        assert!(Mission::from_toml(&labelled.replace("decimals = 1", "decimals = 12")).is_err());
+    }
 
     #[test]
     fn decodes_scaled_fields() {

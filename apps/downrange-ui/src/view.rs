@@ -166,6 +166,118 @@ pub fn format_value(v: f64) -> String {
     }
 }
 
+/// A value as an operator reads it: at the channel's own precision when it has one (an integer
+/// field never shows decimals), otherwise three significant figures, and whole numbers from 100
+/// up. Never panics; a non-finite value is never shown as a number.
+pub fn number(v: f64, decimals: Option<u8>) -> String {
+    if v.is_nan() {
+        return "NaN".into();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { "+inf" } else { "-inf" }.into();
+    }
+    let d = match decimals {
+        Some(d) => d.min(9) as usize,
+        // Exactly zero, with no precision of its own, is just 0.
+        None if v == 0.0 => return "0".into(),
+        None if v != 0.0 && (v.abs() >= 1e8 || v.abs() < 1e-3) => return format!("{v:.2e}"),
+        None => match v.abs() {
+            a if a >= 100.0 => 0,
+            a if a >= 10.0 => 1,
+            a if a >= 1.0 => 2,
+            _ => 3,
+        },
+    };
+    let s = format!("{v:.d$}");
+    // "-0" and "-0.00" are zero.
+    if s.starts_with('-') && s[1..].chars().all(|c| c == '0' || c == '.') {
+        s[1..].to_string()
+    } else {
+        s
+    }
+}
+
+/// A state name as people read it: "DRIVER_CHANGE" becomes "DRIVER CHANGE". Conditions and
+/// files keep the name as written; only the screen changes.
+pub fn state(name: &str) -> String {
+    name.replace('_', " ")
+}
+
+/// Short names written in capitals when a channel name is tidied for display.
+const ACRONYMS: &[&str] = &[
+    "ac", "adc", "ams", "apps", "bms", "bspd", "can", "cvt", "dc", "ecu", "fl", "fr", "gnss", "gps", "hv", "id", "imd", "imu", "lv", "met", "mppt",
+    "pwm", "rl", "rpm", "rr", "rssi", "rx", "snr", "soc", "tps", "tx", "utc",
+];
+
+/// The name a person reads: the mission file's `label`, or the field name tidied, so
+/// `oil_temp` reads "Oil temp", `gps_sats` "GPS sats" and `cell_v_max` "Cell V max".
+pub fn label(info: &downrange_core::schema::ChannelInfo) -> String {
+    match &info.label {
+        Some(l) if !l.trim().is_empty() => l.trim().to_string(),
+        _ => tidy(info.name.split_once('.').map_or(info.name.as_str(), |(_, f)| f)),
+    }
+}
+
+pub fn tidy(name: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for w in name.split(['_', ' ']).filter(|w| !w.is_empty()) {
+        let lower = w.to_ascii_lowercase();
+        words.push(
+            if ACRONYMS.contains(&lower.as_str()) || (w.len() == 1 && w.chars().all(|c| c.is_ascii_alphabetic())) {
+                w.to_ascii_uppercase()
+            } else if w.chars().any(|c| c.is_ascii_uppercase()) {
+                // Someone chose the case already: keep it.
+                w.to_string()
+            } else {
+                lower
+            },
+        );
+    }
+    if let Some(first) = words.first_mut() {
+        if first.chars().all(|c| !c.is_ascii_uppercase()) {
+            let mut c = first.chars();
+            if let Some(f) = c.next() {
+                *first = f.to_uppercase().chain(c).collect();
+            }
+        }
+    }
+    if words.is_empty() {
+        name.to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// A unit as it is printed, not as it is typed in a mission file: degC is °C, m/s^2 is m/s²,
+/// kohm is kΩ. Anything not recognised is left as it is.
+pub fn unit(u: &str) -> String {
+    let t = u.trim();
+    let whole = match t {
+        "degC" | "deg C" => Some("°C"),
+        "degF" | "deg F" => Some("°F"),
+        "deg" | "degrees" => Some("°"),
+        "ohm" | "ohms" => Some("Ω"),
+        "kohm" | "kohms" => Some("kΩ"),
+        "Mohm" | "Mohms" => Some("MΩ"),
+        "mohm" | "mohms" => Some("mΩ"),
+        "us" => Some("µs"),
+        "uA" => Some("µA"),
+        "uV" => Some("µV"),
+        "percent" | "pct" => Some("%"),
+        _ => None,
+    };
+    if let Some(w) = whole {
+        return w.to_string();
+    }
+    t.replace("deg/s^2", "°/s²")
+        .replace('*', "·")
+        .replace("deg/s", "°/s")
+        .replace("degC", "°C")
+        .replace("^-1", "⁻¹")
+        .replace("^2", "²")
+        .replace("^3", "³")
+}
+
 /// How a measured value should be coloured: invalid beats stale beats flagged.
 pub fn value_level(v: f64, q: u8, age_us: i64) -> Level {
     if !v.is_finite() || q & quality::NON_FINITE != 0 {
@@ -316,6 +428,48 @@ pub fn overlay_for(hello: &Hello, channel_name: &str) -> Option<(usize, Option<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_read_at_the_channel_s_precision() {
+        assert_eq!(number(10880.0, Some(0)), "10880");
+        assert_eq!(number(2.0, Some(0)), "2");
+        assert_eq!(number(12.3456, Some(2)), "12.35");
+        assert_eq!(number(-0.0001, Some(2)), "0.00");
+        // A float with no precision of its own: three significant figures.
+        assert_eq!(number(39.8, None), "39.8");
+        assert_eq!(number(5.6041, None), "5.60");
+        assert_eq!(number(1797.19, None), "1797");
+        assert_eq!(number(138.2, None), "138");
+        assert_eq!(number(0.704, None), "0.704");
+        assert_eq!(number(f64::NAN, Some(0)), "NaN");
+        assert!(number(2.5e-7, None).contains('e'));
+    }
+
+    #[test]
+    fn names_and_units_read_as_words() {
+        assert_eq!(tidy("oil_temp"), "Oil temp");
+        assert_eq!(tidy("gps_sats"), "GPS sats");
+        assert_eq!(tidy("cell_v_max"), "Cell V max");
+        assert_eq!(tidy("team_id"), "Team ID");
+        assert_eq!(tidy("rpm"), "RPM");
+        assert_eq!(tidy("pc"), "Pc");
+        assert_eq!(tidy("TEAM_ID"), "TEAM ID");
+        assert_eq!(tidy("travel_rr"), "Travel RR");
+        assert_eq!(state("DRIVER_CHANGE"), "DRIVER CHANGE");
+        assert_eq!(state("LOCKED"), "LOCKED");
+        assert_eq!(unit("degC"), "°C");
+        assert_eq!(unit("m/s^2"), "m/s²");
+        assert_eq!(unit("W/m^2"), "W/m²");
+        assert_eq!(unit("deg/s"), "°/s");
+        assert_eq!(unit("kohm"), "kΩ");
+        assert_eq!(unit("bar"), "bar");
+        assert_eq!(unit("N*s"), "N·s");
+        assert_eq!(number(0.0, None), "0");
+        let mut c = downrange_core::schema::ChannelInfo::plain(0, "engine.oil_temp", "degC");
+        assert_eq!(label(&c), "Oil temp");
+        c.label = Some("Oil temperature".into());
+        assert_eq!(label(&c), "Oil temperature");
+    }
     use downrange_core::analysis::{Candidate, SeriesInfo};
     use downrange_core::schema::ChannelInfo;
 

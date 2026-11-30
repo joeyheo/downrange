@@ -58,7 +58,9 @@ Each field becomes a channel named `<packet>.<field>`, here `eps.vbat`. Types: `
 | `at` | Byte offset in the payload. Lets several `bits` fields read the same status word. |
 | `states` | Names for values: `{ "0" = "SAFE", "1" = "ARMED" }`. Shown in place of the number. |
 | `limit` | Warning and alarm bands. See below. |
-| `unit` | Free text. Display conversion in dashboards understands the units listed in `12-dashboards.md`. |
+| `unit` | Free text. Display conversion in dashboards understands the units listed in `12-dashboards.md`. The console prints the common ones properly: `degC` as °C, `m/s^2` as m/s², `kohm` as kΩ. |
+| `label` | What the console calls the channel: `label = "Manifold pressure"` for `engine.map`. Without one, the field name is tidied: `oil_temp` reads "Oil temp", `gps_sats` "GPS sats". |
+| `decimals` | Decimal places the console shows, 0 to 9. Without it, an integer field shows what its type and scale can resolve (a `u16` with `scale = 0.01` shows 2, with no scale 0), and a float shows three significant figures, or whole numbers from 100 up. |
 | `frame` | Free-text coordinate frame label. Not interpreted. |
 | `time` | Raw framing only: marks the field as the packet's vehicle timestamp (`"us"`, `"ms"`, `"s"`, `"ns"`). |
 | `sensor` | The sensor behind the field and its calibration record. See below. |
@@ -232,6 +234,7 @@ Rules:
 - It is computed each time one of its inputs gets a new sample, using the latest value of the others. Its timestamp is that sample's.
 - Nothing is computed until every input has been seen once.
 - Expressions have no loops and read no clock. Functions that remember earlier samples are listed below. Replay gives the same values as the live run, to the bit.
+- `label`, `decimals`, `states` and `limit` work as on a packet field. A derived channel has no type to take its precision from, so give it `decimals` when it counts things: `decimals = 0` for `samples(...)`.
 
 ### Expression language
 

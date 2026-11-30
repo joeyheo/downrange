@@ -39,6 +39,7 @@ rate_hz = 20
   # Manifold absolute pressure.
   [[packet.field]]
   name = "map"
+  label = "Manifold pressure"
   type = "f32"
   unit = "kPa"
   [[packet.field]]
@@ -169,14 +170,17 @@ rate_hz = 2
   type = "u16"
   [[packet.field]]
   name = "lap_time"
+  decimals = 2
   type = "f32"
   unit = "s"
   [[packet.field]]
   name = "last_lap"
+  decimals = 2
   type = "f32"
   unit = "s"
   [[packet.field]]
   name = "best_lap"
+  decimals = 2
   type = "f32"
   unit = "s"
   [[packet.field]]
@@ -190,11 +194,15 @@ name = "gps"
 rate_hz = 10
   [[packet.field]]
   name = "lat"
+  decimals = 5
+  label = "Latitude"
   type = "f64"
   unit = "deg"
   frame = "wgs84"
   [[packet.field]]
   name = "lon"
+  decimals = 5
+  label = "Longitude"
   type = "f64"
   unit = "deg"
   frame = "wgs84"
@@ -207,6 +215,7 @@ rate_hz = 10
 # would alarm every time the engine stops, so it's checked only above 4,000 rpm.
 [[derived]]
 name = "engine.oil_pressure_low"
+decimals = 0
 expr = "if(engine.rpm > 4000, max(3.0 - temps.oil_pressure, 0), 0)"
 unit = "bar"
 limit = { warn_high = 0.5, alarm_high = 1.5 }

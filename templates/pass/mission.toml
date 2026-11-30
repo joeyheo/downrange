@@ -25,10 +25,12 @@ name = "station"
 rate_hz = 2
   [[packet.field]]
   name = "az"
+  label = "Azimuth"
   type = "f32"
   unit = "deg"
   [[packet.field]]
   name = "el"
+  label = "Elevation"
   type = "f32"
   unit = "deg"
   [[packet.field]]
@@ -53,6 +55,7 @@ rate_hz = 2
   states = { "0" = "NO SIGNAL", "1" = "SEARCHING", "2" = "LOCKED" }
   [[packet.field]]
   name = "snr"
+  label = "SNR"
   type = "f32"
   unit = "dB"
   limit = { warn_low = 6.0 }

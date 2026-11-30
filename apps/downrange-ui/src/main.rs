@@ -1874,7 +1874,8 @@ fn channel_list(ui: &mut egui::Ui, m: &Model, selected: &mut [bool], selected_es
                     match m.rings[i].latest() {
                         Some((t, v, q)) => {
                             let level = view::value_level(v, q, now_us - t);
-                            ui.label(mono(view::format_value(v)).color(color(level))).on_hover_text(format!(
+                            let shown = format!("{:>12}", view::number(v, hello.channels[i].decimals));
+                            ui.label(mono(shown).color(color(level))).on_hover_text(format!(
                                 "measured. vehicle time {:.3} s, {:.1} s behind newest. quality: {}",
                                 t as f64 * 1e-6,
                                 (now_us - t) as f64 * 1e-6,
@@ -2491,19 +2492,14 @@ impl eframe::App for App {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(word).size(22.0).strong().color(ink));
                         for a in m.alarms_active.iter().take(6) {
-                            let (name, unit) = m
+                            let (name, value, unit) = m
                                 .hello
                                 .as_ref()
                                 .and_then(|h| h.channels.get(a.channel as usize))
-                                .map(|c| (c.name.as_str(), c.unit.as_str()))
-                                .unwrap_or(("?", ""));
+                                .map(|c| (view::label(c), view::number(a.value, c.decimals), view::unit(&c.unit)))
+                                .unwrap_or_else(|| ("?".into(), view::number(a.value, None), String::new()));
                             let level = if a.level >= 2 { "alarm" } else { "warn" };
-                            ui.label(
-                                RichText::new(format!("{name}  {:.3} {unit}  ({level})", a.value))
-                                    .size(17.0)
-                                    .strong()
-                                    .color(ink),
-                            );
+                            ui.label(RichText::new(format!("{name}  {value} {unit}  ({level})")).size(17.0).strong().color(ink));
                             ui.add_space(14.0);
                         }
                         if m.alarms_active.len() > 6 {
@@ -2591,8 +2587,8 @@ impl eframe::App for App {
                                     None => ring.latest()?,
                                 };
                                 Some(match info.state_name(v) {
-                                    Some(s) => format!("{c}: {s}"),
-                                    None => format!("{c}: {v:.3} {}", info.unit),
+                                    Some(s) => format!("{}: {s}", view::label(info)),
+                                    None => format!("{}: {} {}", view::label(info), view::number(v, info.decimals), view::unit(&info.unit)),
                                 })
                             });
                             if let Some(text) = live {
