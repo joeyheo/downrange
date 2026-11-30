@@ -60,8 +60,13 @@ It opens on a start screen. From there:
 Decode and analysis run one after the other in the page's frame. On the desktop they're on
 separate threads, so a slow analysis module there costs analysis input and never decode time.
 Here it slows the page instead. A tab the browser puts to sleep pauses its simulator and replay;
-they carry on when it's shown again. The download is about 3.5 MB compressed. It draws with
-WebGPU where the browser has it and WebGL otherwise. On a phone the procedure panel starts closed.
+they carry on when it's shown again. The download is about 2.9 MB compressed. It draws with
+WebGL 2, which every current browser has. On a phone the procedure panel starts closed.
+
+`app/?embed#template-fsae` shows a template the way the website does: laid out at 1600 points
+wide and scaled to fit its frame, with nothing kept in the browser's storage. Add `&start=150`
+to open 150 seconds into the run; the data before that plays through in about four seconds,
+so the sequence, the procedure and the limits see all of it.
 
 To build it: `scripts/build-site.sh` (it needs `wasm-bindgen` at the version in `Cargo.lock`;
 the script says how to get it). Without the prebuilt `wasm32-unknown-unknown` standard library,

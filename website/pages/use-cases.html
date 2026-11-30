@@ -3,7 +3,7 @@
 <!-- current: use -->
 <div class="wrap page-head">
   <h1>What you can use it for</h1>
-  <p>Seven jobs Downrange is built for, each with the template or command to start from. The rocket screenshot is a real flight's log played back; the others are simulated data.</p>
+  <p>Seven jobs Downrange is built for, each with the template or command to start from. Press <b>Run it here</b> under a console to run the real thing in this page. The rocket plays a real flight's log; the others are simulators.</p>
 </div>
 
 <section class="block" id="rocket">
@@ -15,7 +15,7 @@
         <p style="margin-top:.8rem">If a value leaves its limits, an amber band across the top says which one. After landing, replay the flight through the same checks, or export it for your report.</p>
         <p style="margin-top:.8rem"><b>Start from</b> the Sounding rocket template. <b>Read</b> <a href="{{root}}docs/mission-file/">the mission file</a> to describe your radio packets.</p>
       </div>
-      <figure class="screen"><img src="{{root}}img/template-rocket.png" width="1600" height="942" loading="lazy" alt="Rocket console 32 seconds after liftoff with the flight sequence, ground track, height, speed, acceleration and igniter voltage plots."></figure>
+      <figure class="screen" data-live="{{root}}app/?embed&amp;start=20#template-rocket" data-full="{{root}}app/#template-rocket" data-name="sounding rocket"><img src="{{root}}img/template-rocket.png" width="1600" height="942" loading="lazy" alt="Rocket console 32 seconds after liftoff with the flight sequence, ground track, height, speed, acceleration and igniter voltage plots."></figure>
     </div>
   </div>
 </section>
@@ -29,7 +29,7 @@
         <p style="margin-top:.8rem">The procedure panel holds the countdown steps. A step can show the value it depends on, so "tank at pressure" shows the tank pressure right there. Write the steps once and the next crew runs the test the same way.</p>
         <p style="margin-top:.8rem"><b>Start from</b> the Engine test stand template. <b>Read</b> <a href="{{root}}docs/dashboards/">dashboards</a> for schematics and procedures.</p>
       </div>
-      <figure class="screen"><img src="{{root}}img/template-stand.png" width="1600" height="942" loading="lazy" alt="Test stand console after a firing with the procedure panel open."></figure>
+      <figure class="screen" data-live="{{root}}app/?embed&amp;start=15#template-stand" data-full="{{root}}app/#template-stand" data-name="engine test stand"><img src="{{root}}img/template-stand.png" width="1600" height="942" loading="lazy" alt="Test stand console after a firing with the procedure panel open."></figure>
     </div>
   </div>
 </section>
@@ -43,7 +43,7 @@
         <p style="margin-top:.8rem">The template's simulator runs about sixty times faster than real time, so a whole orbit passes in under two minutes. Downrange draws the orbit you send it. It doesn't propagate orbits or read TLEs.</p>
         <p style="margin-top:.8rem"><b>Start from</b> the Satellite template.</p>
       </div>
-      <figure class="screen"><img src="{{root}}img/template-satellite.png" width="1600" height="942" loading="lazy" alt="Satellite console with globe, attitude view, ground track and power plots."></figure>
+      <figure class="screen" data-live="{{root}}app/?embed&amp;start=600#template-orbit" data-full="{{root}}app/#template-orbit" data-name="satellite"><img src="{{root}}img/template-satellite.png" width="1600" height="942" loading="lazy" alt="Satellite console with globe, attitude view, ground track and power plots."></figure>
     </div>
   </div>
 </section>
@@ -57,7 +57,7 @@
         <p style="margin-top:.8rem">Model checks compare sensors against simple physics and flag one that drifts, naming the parts involved and the explanations it can't rule out. After the run, <code>downranged evaluate</code> checks your requirements and says PASS, FAIL or INCONCLUSIVE, with the evidence.</p>
         <p style="margin-top:.8rem"><b>Start from</b> the Pump loop template. <b>Read</b> <a href="{{root}}docs/system-definition/">the system definition</a> and <a href="{{root}}docs/model-based-monitoring/">model-based monitoring</a>.</p>
       </div>
-      <figure class="screen"><img src="{{root}}img/template-loop.png" width="1600" height="942" loading="lazy" alt="Pump loop console with the circulation diagram and plots."></figure>
+      <figure class="screen" data-live="{{root}}app/?embed&amp;start=60#template-loop" data-full="{{root}}app/#template-loop" data-name="pump loop"><img src="{{root}}img/template-loop.png" width="1600" height="942" loading="lazy" alt="Pump loop console with the circulation diagram and plots."></figure>
     </div>
   </div>
 </section>
@@ -102,7 +102,7 @@ downrange open hotfire-2026-11-14</pre>
         <p style="margin-top:.8rem">Most cars put their ECU, inverter and battery data on CAN. <code>downranged dbc</code> turns the DBC file into a mission file. Boards that print CSV over serial or a radio go through <code>downrange-feed</code>. The laps, routes and flights in the templates are made up, so check every limit against this year's rules and your own parts.</p>
         <p style="margin-top:.8rem"><b>Start from</b> the Formula SAE, Formula SAE Electric, Baja SAE, Solar car or CanSat Competition template. <b>Read</b> <a href="{{root}}docs/workspaces/">workspaces</a>.</p>
       </div>
-      <figure class="screen"><img src="{{root}}img/template-fsae-ev.png" width="1600" height="942" loading="lazy" alt="Formula SAE Electric console at the driver change: the shutdown circuit, accumulator, power at the energy meter against 80 kW, state of charge and cell temperatures."></figure>
+      <figure class="screen" data-live="{{root}}app/?embed&amp;start=150#template-fsae-ev" data-full="{{root}}app/#template-fsae-ev" data-name="Formula SAE Electric"><img src="{{root}}img/template-fsae-ev.png" width="1600" height="942" loading="lazy" alt="Formula SAE Electric console at the driver change: the shutdown circuit, accumulator, power at the energy meter against 80 kW, state of charge and cell temperatures."></figure>
     </div>
   </div>
 </section>

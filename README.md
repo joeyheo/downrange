@@ -1,6 +1,6 @@
 # Downrange
 
-**Mission control for rockets, engine test stands, small satellites and drones. Open source (AGPL-3.0).**
+**Mission control for rockets, engine test stands, small satellites, CanSats, student race cars, balloons, drones and lab rigs. Open source (AGPL-3.0).**
 
 [Website](https://downrange.site/) | [Download](https://downrange.site/download/) | [Try it in your browser](https://downrange.site/app/) | [Docs](https://downrange.site/docs/) | [How it compares](https://downrange.site/compare/) | [Feedback](https://github.com/joeyheo/downrange/issues/new/choose)
 

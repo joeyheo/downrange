@@ -1,6 +1,6 @@
 [package]
 name = "downrange-gen"
-description = "Downrange demo telemetry generator: simulated rocket flight over UDP with link impairments"
+description = "Downrange telemetry simulators for the templates: rocket flights, test stands, satellites, race cars, CanSats and more, over UDP with link impairments"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

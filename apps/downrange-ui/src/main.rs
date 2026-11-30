@@ -190,6 +190,10 @@ struct App {
     /// In a browser tab: the workspace open here and the tab's own controls.
     #[cfg(target_arch = "wasm32")]
     web: Option<web_home::Opened>,
+    /// Embedded in a web page: zoom so a layout this many points wide fits the frame, as a
+    /// screenshot would, instead of reflowing into a phone layout.
+    #[cfg(target_arch = "wasm32")]
+    fit_width: Option<f32>,
 }
 
 /// Read a font file and check it parses. egui panics on a font it cannot parse, so nothing
@@ -416,6 +420,8 @@ impl App {
             fullscreen: opts.kiosk,
             #[cfg(target_arch = "wasm32")]
             web: None,
+            #[cfg(target_arch = "wasm32")]
+            fit_width: None,
         }
     }
 
@@ -2317,13 +2323,27 @@ impl eframe::App for App {
             }
         }
         // The zoom keys change egui's zoom directly. Keep it inside the allowed range and remember it.
+        // Not when embedded: then the zoom follows the frame's width.
+        #[cfg(target_arch = "wasm32")]
+        let fitted = self.fit_width.is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let fitted = false;
         let zoom = ctx.zoom_factor();
-        if (zoom - self.ui.scale).abs() > 1e-3 && !self.dirty {
+        if (zoom - self.ui.scale).abs() > 1e-3 && !self.dirty && !fitted {
             self.ui.scale = zoom.clamp(0.6, 2.5);
             self.dirty = (zoom - self.ui.scale).abs() > 1e-3;
         }
         if self.dirty {
             self.apply_settings(&ctx);
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(w) = self.fit_width {
+            // The frame's width in CSS pixels, whatever the zoom is now.
+            let px = ctx.content_rect().width() * ctx.zoom_factor();
+            let z = (px / w).clamp(0.35, 1.0);
+            if (ctx.zoom_factor() - z).abs() > 1e-3 {
+                ctx.set_zoom_factor(z);
+            }
         }
         self.dash.begin_frame();
 

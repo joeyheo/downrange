@@ -255,10 +255,18 @@ pub struct Clock {
     pub pos_ns: f64,
     pub speed: f64,
     pub paused: bool,
+    /// Run fast until the data reaches this time, then at `speed`. For a demo that should open
+    /// mid-run: the console still sees every packet on the way, so the sequence and limits
+    /// follow what happened, but it takes only a few seconds.
+    pub catch_up_to_ns: f64,
+    /// The speed the last step ran at: `speed`, or faster while catching up.
+    pub now_speed: f64,
     last: Option<Instant>,
 }
 
 const MAX_STEP_NS: f64 = 1e9;
+/// How long catching up takes, in seconds of real time.
+const CATCH_UP_S: f64 = 4.0;
 
 impl Clock {
     pub fn new(speed: f64) -> Clock {
@@ -266,14 +274,21 @@ impl Clock {
             pos_ns: 0.0,
             speed,
             paused: false,
+            catch_up_to_ns: 0.0,
+            now_speed: speed,
             last: None,
         }
     }
 
     fn advance(&mut self) -> f64 {
         let now = Instant::now();
+        self.now_speed = if self.pos_ns < self.catch_up_to_ns {
+            self.speed.max(self.catch_up_to_ns / (CATCH_UP_S * 1e9))
+        } else {
+            self.speed
+        };
         if let (Some(last), false) = (self.last, self.paused) {
-            self.pos_ns += (now.duration_since(last).as_nanos() as f64).min(MAX_STEP_NS) * self.speed;
+            self.pos_ns += (now.duration_since(last).as_nanos() as f64).min(MAX_STEP_NS) * self.now_speed;
         }
         self.last = Some(now);
         self.pos_ns
@@ -430,7 +445,7 @@ impl Feed {
             Data::Simulator { scenario, framer, pending } => {
                 let due_us = (pos_ns / 1e3) as u64;
                 let now = tab.now_ns();
-                let speed = self.clock.speed.max(1e-6);
+                let speed = self.clock.now_speed.max(1e-6);
                 while handled < MAX_FRAMES_PER_STEP {
                     let p = pending.take().unwrap_or_else(|| scenario.next_packet());
                     if p.t_us > due_us {
@@ -505,6 +520,22 @@ mod tests {
             out.push(m);
         }
         out
+    }
+
+    #[test]
+    fn a_demo_catches_up_fast_then_runs_at_its_own_speed() {
+        let mut c = Clock::new(4.0);
+        c.catch_up_to_ns = 100e9;
+        c.advance();
+        assert_eq!(c.now_speed, 25.0, "100 s in 4 s");
+        c.pos_ns = 100e9;
+        c.advance();
+        assert_eq!(c.now_speed, 4.0);
+        // A template that runs faster than the catch-up would doesn't slow down for it.
+        let mut c = Clock::new(60.0);
+        c.catch_up_to_ns = 100e9;
+        c.advance();
+        assert_eq!(c.now_speed, 60.0);
     }
 
     #[test]

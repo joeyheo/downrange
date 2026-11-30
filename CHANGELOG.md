@@ -16,6 +16,14 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - `examples/competitions`: a simulated CanSat flight in the 2026 guide's CSV format, and a made-up ECU's DBC file with 10 seconds of `candump -L` frames, each played through `downrange-feed`.
 - `samples(x)` in derived channels: how many samples of x have arrived. `count(x > 0)` counts the times a condition turns true, which isn't the same.
 - Text input (`downrange-feed` and workspace input) reads a time of day, hh:mm:ss or hh:mm:ss.sss, as seconds since midnight.
+- The website runs the real console. Every template screenshot on the home and use-cases pages has "Run it here": the browser version starts in its place with its simulator, laid out as in the screenshot and opened partway into the run. One runs at a time, and it stops when it scrolls away or its tab is hidden. On a phone the button opens it in its own tab.
+- `app/?embed#template-<id>` for showing a template inside another page, and `&start=<seconds>` to open partway into the run. The data before that plays through in about four seconds, so the sequence, the procedure and the limits still see all of it.
+- A "CAN bus" way in on the home page, and a race car and a CanSat in the drawing at the top.
+
+### Changed
+- The browser version draws with WebGL 2 through glow instead of wgpu, which also compiled WGSL shaders in the page. The download is 6.8 MB instead of 9.4 MB, 2.9 MB instead of 4.0 MB compressed. In headless Chrome with software rendering, the Formula SAE console kept the page's main thread busy 32% of the time instead of 65%, and drew 47 frames a second instead of 27. Not measured on a real GPU.
+- egui's own fonts (Ubuntu Light and Hack, 670 KB) are no longer built in. Inter is the fallback for every family, and a test checks it has every character the app writes. Hangul still comes from the computer's fonts.
+- The website and README describe everything Downrange is for, not only rockets, satellites and test stands. The templates are one section, in two groups.
 
 ### Fixed
 - A planned sequence no longer stops when a state it waits for lasts a single packet and is missed, at 1 Hz or when that packet is lost. When a later step's event happens first, the steps before it that wait on events are marked as passed at that moment. Steps that go by time are never jumped over.

@@ -14,7 +14,9 @@ downrange-core = { path = "../../crates/downrange-core" }
 downrange-setup = { path = "../../crates/downrange-setup" }
 # Default features minus "links" (pulls in the `webbrowser` crate; Downrange never opens URLs) and
 # "web_screen_reader" (web only). deny.toml bans `webbrowser` so it cannot come back unnoticed.
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "system_fonts", "wayland", "wgpu", "x11"] }
+# The renderer is per target, below: wgpu on a computer, WebGL through glow in a browser.
+# No "default_fonts" either: the app ships its own (src/fonts.rs).
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "system_fonts"] }
 egui_plot = "0.38"
 # Already in the tree through egui. Used to check a user's font file parses before egui sees it,
 # because egui panics on a font it cannot read.
@@ -33,7 +35,7 @@ serde_json.workspace = true
 # run in the tab instead (downranged::tab), fed by the simulators, files and a serial port.
 downranged = { path = "../downranged" }
 downrange-gen = { path = "../downrange-gen" }
-# The browser build: start-up glue, the page's canvas, WebGL for browsers without WebGPU,
+# The browser build: start-up glue, the page's canvas,
 # browser storage for saved layouts and limits, and file downloads and uploads.
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
@@ -41,7 +43,12 @@ web-sys = { version = "0.3", features = [
     "Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "HtmlAnchorElement",
     "Location", "Storage", "Blob", "BlobPropertyBag", "File", "FileList", "Url", "Event", "console",
 ] }
-wgpu = { version = "30", default-features = false, features = ["webgl"] }
+# WebGL 2 through glow. wgpu's WebGL path would also compile WGSL shaders in the page, which
+# takes naga and wgpu with it: about 1.4 MB of the download for the same pictures.
+eframe = { version = "0.37", default-features = false, features = ["glow"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["wayland", "wgpu", "x11"] }
 
 [target.'cfg(unix)'.dependencies]
 # Already in the tree. Reads the computer's UTC offset for the local clock.

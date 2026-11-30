@@ -1,12 +1,12 @@
-<!-- title: Downrange: mission control for rockets, satellites and test stands -->
-<!-- description: Open-source mission control and telemetry software. Live values, limits, a planned sequence, clocks, procedures and replay for rockets, satellites, test stands, balloons and drones. Runs offline on Windows, macOS and Linux. -->
+<!-- title: Downrange: mission control for rockets, race cars, satellites and test stands -->
+<!-- description: Open-source mission control and telemetry software. Live values, limits, a planned sequence, clocks, procedures and replay for rockets, engine test stands, CubeSats, CanSats, Formula SAE, Baja and solar cars, balloons, drones and lab rigs. Reads serial, UDP, CAN, Modbus and CSV logs. Runs offline on Windows, macOS and Linux. -->
 <section class="hero">
-  <canvas class="scene" data-fill="1" data-ground="110" data-fade="none" data-tow="tow" aria-label="A pixel drawing of a desert launch range at dawn: a plane tows a banner across the sky, a rocket lifts off its pad, an engine fires on a test stand, a drone flies over the range, satellites cross the sky and a ground station dish follows them." role="img"></canvas>
+  <canvas class="scene" data-fill="1" data-ground="110" data-fade="none" data-tow="tow" aria-label="A pixel drawing of a desert launch range at dawn: a plane tows a banner across the sky, a rocket lifts off its pad, an engine fires on a test stand, a drone flies over the range, a CanSat drifts down under its parachute, a race car laps the track in front, satellites cross the sky and a ground station dish follows them." role="img"></canvas>
   <a class="tow" id="tow" href="https://www.olin.edu/">Proudly made by an Oliner</a>
   <div class="wrap">
     <div>
-      <h1>Mission control for rockets, satellites and test stands</h1>
-      <p class="lede">Downrange shows your telemetry live, checks it against your limits, puts the whole sequence on screen before it happens and ticks off the procedure as it goes. <b>It runs on a laptop at the launch site, with no account and no internet.</b></p>
+      <h1>Mission control for whatever your team builds</h1>
+      <p class="lede">Rockets and engine test stands. CubeSats and CanSats. Formula SAE, Baja and solar cars. Balloons, drones and lab rigs. Downrange shows the telemetry live, checks it against your limits, puts the whole sequence on screen before it happens and ticks off the procedure as it goes. <b>It runs on a laptop in the field, with no account and no internet.</b></p>
       <div class="get">
         <a class="go" id="get-main" href="{{root}}download/" data-mac="{{dl_macos}}" data-mac-intel="{{dl_macos_intel_ready}}" data-win="{{dl_windows}}" data-linux="{{dl_linux}}" data-web="{{root}}app/">Download<small>v{{version}}</small></a>
         <span class="alt"><a href="{{root}}app/">Try it in your browser</a><a href="{{root}}download/">Other systems</a><a href="{{repo}}">Source</a></span>
@@ -43,9 +43,10 @@
 <section class="block alt" id="templates">
   <div class="wrap">
     <div class="intro">
-      <h2>Eight consoles to start from</h2>
-      <p>The sounding rocket plays a <b>real flight</b>: Prometheus, by the Western Engineering Rocketry Team, at Spaceport America Cup 2022, from its own flight computer's log. The others are simulators. The slow ones run faster than real time, and say so.</p>
+      <h2>Thirteen consoles. Run any of them here.</h2>
+      <p>Each one is the real console, running in this page with its simulator: press <b>Run it here</b> and click around. The sounding rocket plays a <b>real flight</b>: Prometheus, by the Western Engineering Rocketry Team, at Spaceport America Cup 2022, from its own flight computer's log. The slow ones run faster than real time, and say so.</p>
     </div>
+    <h3 class="group">Flight, space and test</h3>
     <div class="switch">
       <div role="tablist" aria-label="Templates">
         <button role="tab" id="t-rocket" aria-selected="true" aria-controls="p-rocket" tabindex="0">Sounding rocket<span>A real flight, pad to recovery</span></button>
@@ -59,7 +60,7 @@
       </div>
       <div>
         <div role="tabpanel" id="p-rocket" aria-labelledby="t-rocket">
-          <figure class="screen"><img src="{{root}}img/template-rocket.png" width="1600" height="942" loading="lazy" alt="Sounding rocket console 32 seconds after liftoff, under the drogue: flight computer state, ground track, the flight sequence with apogee just passed, height, vertical speed, acceleration and igniter voltage plots, and a simulated attitude view."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=20#template-rocket" data-full="{{root}}app/#template-rocket" data-name="sounding rocket"><img src="{{root}}img/template-rocket.png" width="1600" height="942" loading="lazy" alt="Sounding rocket console 32 seconds after liftoff, under the drogue: flight computer state, ground track, the flight sequence with apogee just passed, height, vertical speed, acceleration and igniter voltage plots, and a simulated attitude view."></figure>
           <ul class="onscreen">
             <li>The flight computer's own log, played as if live</li>
             <li>The sequence from liftoff to landing, visible before it happens</li>
@@ -68,7 +69,7 @@
           </ul>
         </div>
         <div role="tabpanel" id="p-stand" aria-labelledby="t-stand" hidden>
-          <figure class="screen"><img src="{{root}}img/template-stand.png" width="1600" height="942" loading="lazy" alt="Engine test stand console during the firing: P&amp;ID with live pressures and valve states, the sequence timeline, thrust, tank and chamber pressure plots, and a procedure ticking itself off."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=15#template-stand" data-full="{{root}}app/#template-stand" data-name="engine test stand"><img src="{{root}}img/template-stand.png" width="1600" height="942" loading="lazy" alt="Engine test stand console during the firing: P&amp;ID with live pressures and valve states, the sequence timeline, thrust, tank and chamber pressure plots, and a procedure ticking itself off."></figure>
           <ul class="onscreen">
             <li>A P&amp;ID with live pressures, temperatures and valve states</li>
             <li>The hot-fire sequence from pressurisation to safing</li>
@@ -77,7 +78,7 @@
           </ul>
         </div>
         <div role="tabpanel" id="p-pass" aria-labelledby="t-pass" hidden>
-          <figure class="screen"><img src="{{root}}img/template-pass.png" width="1600" height="942" loading="lazy" alt="CubeSat ground pass console mid-pass: receiver locked, a sky plot with the satellite at 35 degrees, the pass timeline from AOS to LOS, received signal, elevation, range, Doppler and battery plots."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=330#template-pass" data-full="{{root}}app/#template-pass" data-name="CubeSat pass"><img src="{{root}}img/template-pass.png" width="1600" height="942" loading="lazy" alt="CubeSat ground pass console mid-pass: receiver locked, a sky plot with the satellite at 35 degrees, the pass timeline from AOS to LOS, received signal, elevation, range, Doppler and battery plots."></figure>
           <ul class="onscreen">
             <li>A sky plot of the pass over the station</li>
             <li>AOS, lock, highest point, loss of lock and LOS on one line</li>
@@ -86,7 +87,7 @@
           </ul>
         </div>
         <div role="tabpanel" id="p-tvac" aria-labelledby="t-tvac" hidden>
-          <figure class="screen"><img src="{{root}}img/template-tvac.png" width="1600" height="942" loading="lazy" alt="Thermal vacuum test console: chamber pressure on a log scale, the test profile, shroud and unit temperatures, a dwell clock, battery temperature, supply current and a chamber schematic."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=1000#template-tvac" data-full="{{root}}app/#template-tvac" data-name="thermal vacuum"><img src="{{root}}img/template-tvac.png" width="1600" height="942" loading="lazy" alt="Thermal vacuum test console: chamber pressure on a log scale, the test profile, shroud and unit temperatures, a dwell clock, battery temperature, supply current and a chamber schematic."></figure>
           <ul class="onscreen">
             <li>Chamber pressure on a log scale, from air to high vacuum</li>
             <li>The whole profile: pump down, hot and cold plateaus, vent</li>
@@ -95,7 +96,7 @@
           </ul>
         </div>
         <div role="tabpanel" id="p-balloon" aria-labelledby="t-balloon" hidden>
-          <figure class="screen"><img src="{{root}}img/template-balloon.png" width="1600" height="942" loading="lazy" alt="High-altitude balloon console during ascent: flight state, payload table, flight path, map, flight plan to burst and landing, altitude, vertical speed, temperature, air pressure and radio signal plots."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=2500#template-balloon" data-full="{{root}}app/#template-balloon" data-name="balloon"><img src="{{root}}img/template-balloon.png" width="1600" height="942" loading="lazy" alt="High-altitude balloon console during ascent: flight state, payload table, flight path, map, flight plan to burst and landing, altitude, vertical speed, temperature, air pressure and radio signal plots."></figure>
           <ul class="onscreen">
             <li>Release, tropopause, burst and landing on one timeline</li>
             <li>Altitude, vertical speed and air pressure to 31 km</li>
@@ -104,7 +105,7 @@
           </ul>
         </div>
         <div role="tabpanel" id="p-drone" aria-labelledby="t-drone" hidden>
-          <figure class="screen"><img src="{{root}}img/template-drone.png" width="1600" height="942" loading="lazy" alt="Survey drone ground station during the survey: flight mode, an attitude indicator, the survey track on a map, the mission timeline, height, battery, current and RC signal plots."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=90#template-drone" data-full="{{root}}app/#template-drone" data-name="survey drone"><img src="{{root}}img/template-drone.png" width="1600" height="942" loading="lazy" alt="Survey drone ground station during the survey: flight mode, an attitude indicator, the survey track on a map, the mission timeline, height, battery, current and RC signal plots."></figure>
           <ul class="onscreen">
             <li>An attitude indicator with pitch ladder and heading tape</li>
             <li>The survey pattern on a map, and the mission from arm to land</li>
@@ -113,7 +114,7 @@
           </ul>
         </div>
         <div role="tabpanel" id="p-sat" aria-labelledby="t-sat" hidden>
-          <figure class="screen"><img src="{{root}}img/template-satellite.png" width="1600" height="942" loading="lazy" alt="Satellite console: a 3-D globe with the orbit, a 3-D attitude view, a world map ground track, battery and panel temperature plots."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=600#template-orbit" data-full="{{root}}app/#template-orbit" data-name="satellite"><img src="{{root}}img/template-satellite.png" width="1600" height="942" loading="lazy" alt="Satellite console: a 3-D globe with the orbit, a 3-D attitude view, a world map ground track, battery and panel temperature plots."></figure>
           <ul class="onscreen">
             <li>The orbit on a globe and the ground track on a map</li>
             <li>Attitude in 3-D with roll, pitch and yaw</li>
@@ -122,7 +123,7 @@
           </ul>
         </div>
         <div role="tabpanel" id="p-loop" aria-labelledby="t-loop" hidden>
-          <figure class="screen"><img src="{{root}}img/template-loop.png" width="1600" height="942" loading="lazy" alt="Pump loop console: a system diagram of tank, pump, flow meter and valve with live values, and plots of flow, pressure, motor current and tank level."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=60#template-loop" data-full="{{root}}app/#template-loop" data-name="pump loop"><img src="{{root}}img/template-loop.png" width="1600" height="942" loading="lazy" alt="Pump loop console: a system diagram of tank, pump, flow meter and valve with live values, and plots of flow, pressure, motor current and tank level."></figure>
           <ul class="onscreen">
             <li>A system diagram drawn from a system definition file</li>
             <li>Each part shows whether its data is fresh, stale or missing</li>
@@ -132,15 +133,8 @@
         </div>
       </div>
     </div>
-  </div>
-</section>
-
-<section class="block" id="competitions">
-  <div class="wrap">
-    <div class="intro">
-      <h2>Five more for student competition teams</h2>
-      <p>Formula SAE, Formula SAE Electric, Baja SAE, solar car racing and the CanSat Competition. Each one has the channels those teams log and the limits their rules set, where the rules set one. The laps, routes and flights are made up, and so are the numbers.</p>
-    </div>
+    <h3 class="group" id="competitions">Student competition teams</h3>
+    <p class="groupnote">Formula SAE, Formula SAE Electric, Baja SAE, solar car racing and the CanSat Competition, with the channels those teams log and the limits their rules set, where the rules set one. Their laps, routes and flights are made up.</p>
     <div class="switch">
       <div role="tablist" aria-label="Competition templates">
         <button role="tab" id="t-fsae" aria-selected="true" aria-controls="p-fsae" tabindex="0">Formula SAE<span>Laps, engine, chassis</span></button>
@@ -151,7 +145,7 @@
       </div>
       <div>
         <div role="tabpanel" id="p-fsae" aria-labelledby="t-fsae">
-          <figure class="screen"><img src="{{root}}img/template-fsae.png" width="1600" height="942" loading="lazy" alt="Formula SAE console on a flying lap: session state, lap times, engine table, the lap on a map, the session timeline, speed, engine speed, throttle, brake pressure, lateral g, coolant and oil plots, and a procedure."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=150#template-fsae" data-full="{{root}}app/#template-fsae" data-name="Formula SAE"><img src="{{root}}img/template-fsae.png" width="1600" height="942" loading="lazy" alt="Formula SAE console on a flying lap: session state, lap times, engine table, the lap on a map, the session timeline, speed, engine speed, throttle, brake pressure, lateral g, coolant and oil plots, and a procedure."></figure>
           <ul class="onscreen">
             <li>Lap times and the car on a map of a made-up lap</li>
             <li>Speed, engine speed, throttle and both brake pressures</li>
@@ -160,7 +154,7 @@
           </ul>
         </div>
         <div role="tabpanel" id="p-fsae-ev" aria-labelledby="t-fsae-ev" hidden>
-          <figure class="screen"><img src="{{root}}img/template-fsae-ev.png" width="1600" height="942" loading="lazy" alt="Formula SAE Electric console at the driver change: vehicle state, the shutdown circuit and safety devices, accumulator table, power at the energy meter against 80 kW, state of charge, hottest cell, lowest and highest cell voltage, inverter and motor temperature."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=150#template-fsae-ev" data-full="{{root}}app/#template-fsae-ev" data-name="Formula SAE Electric"><img src="{{root}}img/template-fsae-ev.png" width="1600" height="942" loading="lazy" alt="Formula SAE Electric console at the driver change: vehicle state, the shutdown circuit and safety devices, accumulator table, power at the energy meter against 80 kW, state of charge, hottest cell, lowest and highest cell voltage, inverter and motor temperature."></figure>
           <ul class="onscreen">
             <li>Power at the energy meter against the rules' 80 kW</li>
             <li>The shutdown circuit, IMD, AMS and BSPD, and the insulation reading</li>
@@ -169,7 +163,7 @@
           </ul>
         </div>
         <div role="tabpanel" id="p-baja" aria-labelledby="t-baja" hidden>
-          <figure class="screen"><img src="{{root}}img/template-baja.png" width="1600" height="942" loading="lazy" alt="Baja SAE console in endurance: race state, lap times, drivetrain table, a dirt loop on a map, the endurance timeline, speed, engine speed, CVT ratio, CVT belt temperature, fuel and front suspension travel."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=300#template-baja" data-full="{{root}}app/#template-baja" data-name="Baja SAE"><img src="{{root}}img/template-baja.png" width="1600" height="942" loading="lazy" alt="Baja SAE console in endurance: race state, lap times, drivetrain table, a dirt loop on a map, the endurance timeline, speed, engine speed, CVT ratio, CVT belt temperature, fuel and front suspension travel."></figure>
           <ul class="onscreen">
             <li>Engine speed against the Kohler CH440's 3,800 rpm governor</li>
             <li>The CVT's ratio, and belt temperature through the race</li>
@@ -178,7 +172,7 @@
           </ul>
         </div>
         <div role="tabpanel" id="p-solar" aria-labelledby="t-solar" hidden>
-          <figure class="screen"><img src="{{root}}img/template-solar.png" width="1600" height="942" loading="lazy" alt="Solar car strategy console in the early afternoon: the battery's charge against the plan, the race day timeline, array and motor power, speed against target, net power into the battery, the sun and the route."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=18000#template-solar" data-full="{{root}}app/#template-solar" data-name="solar car"><img src="{{root}}img/template-solar.png" width="1600" height="942" loading="lazy" alt="Solar car strategy console in the early afternoon: the battery's charge against the plan, the race day timeline, array and motor power, speed against target, net power into the battery, the sun and the route."></figure>
           <ul class="onscreen">
             <li>State of charge against the strategy's plan, and how far ahead it is</li>
             <li>Array and motor power, and what's left over for the battery</li>
@@ -187,7 +181,7 @@
           </ul>
         </div>
         <div role="tabpanel" id="p-cansat" aria-labelledby="t-cansat" hidden>
-          <figure class="screen"><img src="{{root}}img/template-cansat.png" width="1600" height="942" loading="lazy" alt="CanSat ground station on one light page with large text: flight software state, telemetry and GPS tables, altitude, acceleration, battery voltage and rotation rate plots, the flight timeline with the paraglider out, a map and limits."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=112#template-cansat" data-full="{{root}}app/#template-cansat" data-name="CanSat"><img src="{{root}}img/template-cansat.png" width="1600" height="942" loading="lazy" alt="CanSat ground station on one light page with large text: flight software state, telemetry and GPS tables, altitude, acceleration, battery voltage and rotation rate plots, the flight timeline with the paraglider out, a map and limits."></figure>
           <ul class="onscreen">
             <li>The 2026 mission guide's telemetry packet, field by field</li>
             <li>One page, no tabs, dark text on a light background, as the guide asks</li>
@@ -200,13 +194,13 @@
   </div>
 </section>
 
-<section class="block alt" id="your-data">
+<section class="block" id="your-data">
   <div class="wrap">
     <div class="pair">
       <div>
         <h2>Bring the data you already have</h2>
-        <p>Drop a CSV log from your flight computer or DAQ onto Downrange. It reads the columns, guesses names, units and what each one measures, tells you how sure it is, and builds the pages. <b>You check its work before anything is written.</b></p>
-        <p>For live data, pipe any program's output into <code>downrange-feed</code>. It reads serial ports and lines of CSV, JSON or key=value, so your vehicle code doesn't change.</p>
+        <p>Drop a CSV log from your flight computer, data logger or DAQ onto Downrange. It reads the columns, guesses names, units and what each one measures, tells you how sure it is, and builds the pages. <b>You check its work before anything is written.</b></p>
+        <p>For live data, pipe any program's output into <code>downrange-feed</code>. It reads serial ports and lines of CSV, JSON or key=value, a car's CAN bus, and LabJack or other Modbus devices, so your vehicle code doesn't change.</p>
       </div>
       <div>
         <div class="winlabel">terminal</div>
@@ -240,6 +234,14 @@ format = "kv"
 time = "t:ms"</pre></div>
       </div>
       <div>
+        <h3>A CAN bus</h3>
+        <p>Give it your ECU's or inverter's DBC file and it writes the mission file. Then feed it what <code>candump</code> sees, live or from a log.</p>
+        <div class="term"><pre><span class="p">$ </span>downranged dbc car.dbc --out my-car
+<span class="p">$ </span>candump -L can0 | downrange-feed \
+    --candump - \
+    --mission my-car/mission.toml</pre></div>
+      </div>
+      <div>
         <h3>Binary packets over UDP</h3>
         <p>Describe your packets in <code>mission.toml</code>, field by field, and send them to the UDP port. Downrange decodes, checks and records them.</p>
         <div class="term"><pre>[[packet]]
@@ -256,7 +258,7 @@ rate_hz = 50
   </div>
 </section>
 
-<section class="block" id="time">
+<section class="block alt" id="time">
   <div class="wrap">
     <div class="pair flip">
       <div>
@@ -277,7 +279,7 @@ rate_hz = 50
   </div>
 </section>
 
-<section class="block alt" id="steady">
+<section class="block" id="steady">
   <div class="wrap">
     <div class="pair">
       <div>
@@ -290,7 +292,7 @@ rate_hz = 50
   </div>
 </section>
 
-<section class="block" id="console">
+<section class="block alt" id="console">
   <div class="wrap">
     <div class="intro">
       <h2>Made for the people at the console</h2>
@@ -307,7 +309,7 @@ rate_hz = 50
   </div>
 </section>
 
-<section class="block" id="compare">
+<section class="block alt" id="compare">
   <div class="wrap">
     <div class="intro">
       <h2>Next to the tools you know</h2>
@@ -320,7 +322,7 @@ rate_hz = 50
 <section class="launch" id="go">
   <div class="wrap">
     <h2>Clear for launch</h2>
-    <p>Download it, open a template, and watch a real flight fly. Then tell us what your console needs.</p>
+    <p>Download it, open a template, and watch a real flight, a hot fire or an endurance run. Then tell us what your console needs.</p>
     <div class="actions"><a class="button" href="{{root}}download/">Download</a><a class="button quiet" href="{{issues}}">Send feedback</a></div>
   </div>
   <canvas class="scene" data-variant="night" data-rows="64" data-fade="none" role="img" aria-label="The same launch site at night, a rocket lifting off."></canvas>

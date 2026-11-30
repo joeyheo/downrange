@@ -22,6 +22,25 @@ pub fn narrow() -> bool {
         .is_some_and(|w| w < 760.0)
 }
 
+/// Shown inside another page (`?embed` in the address), as the website's templates are: the
+/// console fits its frame like a screenshot, and nothing is kept in this browser's storage.
+pub fn embedded() -> bool {
+    web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .is_some_and(|q| q.trim_start_matches('?').split('&').any(|p| p == "embed"))
+}
+
+/// `?embed&start=120`: open the data this many seconds in, caught up quickly, so a demo shows
+/// the run under way. Only when embedded.
+pub fn start_at_s() -> Option<f64> {
+    let q = web_sys::window()?.location().search().ok()?;
+    q.trim_start_matches('?')
+        .split('&')
+        .find_map(|p| p.strip_prefix("start="))
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0 && *v <= 86_400.0)
+}
+
 /// Starts the app in the page's `<canvas id="downrange">`.
 pub fn start(app: impl FnOnce(&eframe::CreationContext<'_>) -> Box<dyn eframe::App> + 'static) {
     let options = eframe::WebOptions::default();

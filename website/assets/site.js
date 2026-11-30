@@ -7,10 +7,14 @@
   // ---------------------------------------------------------------------------------------
   // The launch scene. A small canvas scaled up with crisp pixels: a desert range at dawn, a
   // rocket on its pad that launches every LAUNCH_EVERY seconds, an engine on a test stand, a
-  // survey drone, satellites crossing, and a ground station dish following them. The footer's countdown is to the same launches.
+  // survey drone, a CanSat coming down under its parachute, a race car lapping the track in
+  // front, satellites crossing, and a ground station dish following them. The footer's
+  // countdown is to the same launches.
 
   var LAUNCH_EVERY = 26; // seconds between launches
   var HOTFIRE_EVERY = 34; // seconds between test-stand firings
+  var CANSAT_EVERY = 40; // seconds between CanSat drops
+  var CAR_EVERY = 11; // seconds for the race car to cross the scene
   var epoch = Date.now() / 1000 - 15; // the first launch comes 11 s after the page opens
   function tMinus() {
     var t = (Date.now() / 1000 - epoch) % LAUNCH_EVERY;
@@ -49,7 +53,7 @@
       // pixels) is how much of it is ground. Otherwise it is data-rows tall, 72% sky.
       H = canvas.dataset.fill ? Math.max(60, Math.round(canvas.clientHeight / scale)) : parseInt(canvas.dataset.rows || "88", 10);
       HOR = canvas.dataset.ground ? H - Math.round(parseInt(canvas.dataset.ground, 10) / scale) : Math.round(H * 0.72);
-      SPOT = canvas.dataset.fill ? { pad: 0.6, stand: 0.36, drone: 0.47, dish: 0.86 } : { pad: 0.26, stand: 0.47, drone: 0.62, dish: 0.78 };
+      SPOT = canvas.dataset.fill ? { pad: 0.6, stand: 0.36, drone: 0.47, dish: 0.86, cansat: 0.72 } : { pad: 0.26, stand: 0.47, drone: 0.62, dish: 0.78, cansat: 0.9 };
       canvas.width = W;
       canvas.height = H;
       img = ctx.createImageData(W, H);
@@ -322,6 +326,28 @@
       put(dx - 2, dy + 1, STEEL); put(dx + 2, dy + 1, STEEL); // skids
       put(dx, dy + 1, DARK); // camera
       if (Math.floor(t * 2.5) % 2 === 0) { put(dx - 4, dy, RED); put(dx + 4, dy, GREEN); }
+      // A CanSat under its orange parachute, drifting down every CANSAT_EVERY seconds.
+      var cs = (t + 6) % CANSAT_EVERY;
+      if (cs < 24) {
+        var cx = Math.round(W * SPOT.cansat + cs * 0.35), cy = Math.round(4 + (horizon - 8) * cs / 24);
+        rect(cx - 3, cy - 3, 7, 1, ORANGE); rect(cx - 2, cy - 4, 5, 1, ORANGE); // canopy
+        put(cx - 3, cy - 2, STEEL); put(cx + 3, cy - 2, STEEL); put(cx - 2, cy - 1, STEEL); put(cx + 2, cy - 1, STEEL); // lines
+        rect(cx - 1, cy, 3, 3, WHITE); put(cx, cy + 1, DARK); // the can
+      }
+      // A race car lapping the track in front of the range: open wheels, a driver, a rear wing,
+      // and dust behind it. Drawn on the ground below the horizon, so it passes in front.
+      var ty = horizon + 7;
+      if (ty + 3 < H) {
+        for (var tx = 0; tx < W; tx++) if ((tx & 3) !== 0) put(tx, ty + 4, mix(pal.mesa, pal.glow, 0.3), 0.6); // the track's edge
+        var lap = (t % CAR_EVERY) / CAR_EVERY;
+        var cxr = Math.round(lap * (W + 40)) - 20;
+        if (!reduce) for (var du = 0; du < 8; du++) put(cxr - 3 - du * 2 - Math.random() * 2, ty + 2 - Math.random() * 2, mix(pal.mesa, pal.glow, 0.4), 0.6 - du * 0.07);
+        rect(cxr - 1, ty, 10, 2, RED); // body
+        rect(cxr + 9, ty + 1, 2, 1, RED); // nose
+        put(cxr + 4, ty - 1, WHITE); // helmet
+        rect(cxr - 2, ty - 2, 1, 3, DARK); rect(cxr - 3, ty - 2, 3, 1, DARK); // rear wing
+        rect(cxr, ty + 2, 2, 2, DARK); rect(cxr + 7, ty + 2, 2, 2, DARK); // wheels
+      }
       // Ground station: a dish on a post, turned toward the nearest satellite.
       var gx = Math.round(W * SPOT.dish), gy = horizon + 1;
       rect(gx, gy - 5, 1, 5, STEEL);
@@ -481,6 +507,7 @@
         var panel = document.getElementById(t.getAttribute("aria-controls"));
         if (panel) panel.hidden = !on;
       });
+      liveCheck();
     }
     tabs.forEach(function (t, i) {
       t.addEventListener("click", function () { show(t); });
@@ -493,6 +520,59 @@
         next.focus();
       });
     });
+  });
+
+  // ---------------------------------------------------------------------------------------
+  // Live consoles. A screenshot with data-live can run the real console in its place: the
+  // browser version, in a frame, laid out at the screenshot's size and caught up to the
+  // interesting part of the run. One runs at a time, and it stops when it scrolls out of
+  // view or its tab is hidden, so a page of them doesn't load the computer. On a phone the
+  // button opens the console in its own tab instead.
+  var running = null;
+  function liveStop(fig) {
+    var f = fig.querySelector("iframe");
+    if (f) f.remove();
+    fig.querySelector("img").hidden = false;
+    fig.classList.remove("on");
+    var b = fig.querySelector(".livebar");
+    b.querySelector(".state").textContent = b.dataset.idle;
+    b.querySelector(".run").textContent = "Run it here";
+    if (running === fig) running = null;
+  }
+  function liveStart(fig) {
+    if (window.innerWidth < 760) { window.open(fig.dataset.full, "_blank", "noopener"); return; }
+    if (running && running !== fig) liveStop(running);
+    var img = fig.querySelector("img");
+    var f = document.createElement("iframe");
+    f.src = fig.dataset.live;
+    f.title = "The " + (fig.dataset.name || "template") + " console, running in this page";
+    f.style.aspectRatio = (img.getAttribute("width") || 1600) + " / " + (img.getAttribute("height") || 942);
+    img.hidden = true;
+    img.after(f);
+    fig.classList.add("on");
+    var b = fig.querySelector(".livebar");
+    b.querySelector(".state").textContent = "Running in this page. Click a tab or a widget, press Space to hold.";
+    b.querySelector(".run").textContent = "Stop";
+    running = fig;
+  }
+  function liveCheck() {
+    if (running && (running.closest("[hidden]") || running.offsetParent === null)) liveStop(running);
+  }
+  var seen = window.IntersectionObserver && new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) { if (!e.isIntersecting && e.target === running) liveStop(e.target); });
+  });
+  document.querySelectorAll("figure.screen[data-live]").forEach(function (fig) {
+    var bar = document.createElement("div");
+    bar.className = "livebar";
+    bar.dataset.idle = "A screenshot. The real console runs here, simulator included: about 3 MB, nothing installed.";
+    bar.innerHTML = '<button type="button" class="run">Run it here</button><span class="state"></span><a class="full" target="_blank" rel="noopener">Open full size</a>';
+    bar.querySelector(".state").textContent = bar.dataset.idle;
+    bar.querySelector(".full").href = fig.dataset.full;
+    var img = fig.querySelector("img");
+    img.after(bar);
+    bar.querySelector(".run").addEventListener("click", function () { running === fig ? liveStop(fig) : liveStart(fig); });
+    img.addEventListener("click", function () { liveStart(fig); });
+    if (seen) seen.observe(fig);
   });
 
   // Copy buttons on commands.

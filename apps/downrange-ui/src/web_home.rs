@@ -53,16 +53,26 @@ impl Opened {
 /// Open a workspace in the console. The daemon starts in the tab, fed by `frames` if there
 /// are any, by the workspace's simulator otherwise.
 fn open(ws: Workspace, frames: Vec<(u64, Vec<u8>)>, note: Option<String>, edit: bool) -> Result<App, String> {
-    let feed = Feed::new(&ws, frames)?;
+    let mut feed = Feed::new(&ws, frames)?;
+    if web::embedded() {
+        if let Some(s) = web::start_at_s() {
+            feed.clock.catch_up_to_ns = s * 1e9;
+        }
+    }
     let link = Link::in_tab(ws.name.clone(), feed, 1 << 18);
     web::set_hash(&ws.key);
     // Kept straight away, as a computer keeps a workspace folder: it is on the start screen
-    // next time, with any changes saved into it.
-    let kept = web::save(&ws);
+    // next time, with any changes saved into it. Not when it's a demo inside the website.
+    let embedded = web::embedded();
+    let kept = if embedded { Ok(()) } else { web::save(&ws) };
     downrange_ui::files::set_workspace(ws.system.iter().map(|t| ("system.toml".to_string(), t.clone())).collect());
     let mut app = App::open_web(ws, link, note);
     if let Err(e) = kept {
         app.note = Some(format!("Not kept in this browser: {e}"));
+    }
+    if embedded {
+        // The width the templates are laid out and photographed at.
+        app.fit_width = Some(1600.0);
     }
     app.edit = edit;
     Ok(app)
@@ -134,7 +144,9 @@ impl Shell {
             message: String::new(),
         };
         let h = web::hash();
-        let wanted = web::load(&h)
+        // Embedded, a template always opens as it ships, whatever this browser kept of it.
+        let kept = if web::embedded() { None } else { web::load(&h) };
+        let wanted = kept
             .or_else(|| Workspace::template(h.trim_start_matches("template-")))
             .or_else(|| Workspace::device(h.strip_prefix("device-")?))
             .filter(|_| !h.is_empty());

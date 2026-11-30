@@ -32,9 +32,6 @@ allow = [
     "Unlicense",
     "CC0-1.0",
     "MPL-2.0",
-    # Fonts bundled with egui.
-    "OFL-1.1",
-    "Ubuntu-font-1.0",
 ]
 confidence-threshold = 0.9
 
