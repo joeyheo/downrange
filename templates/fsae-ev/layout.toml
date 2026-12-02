@@ -212,6 +212,7 @@ row_height = 48.0
 
 [[page]]
 name = "Accumulator and pedals"
+menu = "Channels"
 columns = 12
 row_height = 96.0
 
@@ -265,6 +266,7 @@ row_height = 96.0
 
 [[page]]
 name = "All channels"
+menu = "Channels"
 columns = 12
 row_height = 96.0
 

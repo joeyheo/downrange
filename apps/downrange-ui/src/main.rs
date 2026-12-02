@@ -39,6 +39,7 @@ mod fonts;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod home;
 mod icon;
+mod playback;
 mod sysview;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -115,6 +116,12 @@ struct Session {
     last_data: Option<web_time::Instant>,
     /// Vehicle time of the first telemetry of this connection.
     run_started: Option<i64>,
+    /// Link trouble seen since this console connected, for the run log.
+    watch: downrange_ui::linkwatch::LinkWatch,
+    /// Sequence steps as they started, every cycle, for the run log: (step, vehicle time).
+    steps_seen: Vec<(usize, i64)>,
+    /// Alarms as the operator has handled them: acknowledged, shelved, or still to see.
+    alarms: downrange_ui::alarmbook::AlarmBook,
 }
 
 /// A page shown in its own window.
@@ -168,6 +175,9 @@ struct App {
     proc_auto: Vec<bool>,
     proc_cycle: i64,
     show_proc: bool,
+    /// Whether the operator opened or closed the procedure panel by hand. Until they do, it
+    /// opens on its own only while steps are left and the window has room beside the page.
+    proc_choice: Option<bool>,
     proc_new: String,
     /// What happens to the procedure this run, written to the workspace as it happens.
     asrun: AsRun,
@@ -182,6 +192,21 @@ struct App {
     replay_paused: bool,
     replay_speed: f64,
     replay_n: u64,
+    /// The playback bar: playing or not, and how fast.
+    transport: playback::Transport,
+    /// The channel whose detail window is open: (session, channel).
+    inspect: Option<(usize, String)>,
+    /// Wall display: the page alone, larger, for a screen the room reads from a distance.
+    wall: bool,
+    /// The go/no-go poll: open or not, and each station's answer by name (true: go).
+    poll_open: bool,
+    poll: Vec<(String, Option<bool>)>,
+    /// A screenshot asked for, for the run record: the page it was of.
+    snap_pending: Option<String>,
+    /// The alarm band shows every alarm, over as many lines as it takes, instead of one line.
+    band_open: bool,
+    /// A snapshot written, or why not, from the thread that got the pixels.
+    snap_done: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>,
     /// Settings changed since they were last applied to egui.
     dirty: bool,
     /// Font paths already installed, so a file is read once.
@@ -206,6 +231,64 @@ fn read_font(path: &str) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     skrifa::FontRef::from_index(&bytes, 0).map_err(|e| format!("{path}: not a usable .ttf or .otf font ({e})"))?;
     Ok(bytes)
+}
+
+/// A monotonic clock for gathering link trouble into lines.
+static LOG_CLOCK: std::sync::LazyLock<web_time::Instant> = std::sync::LazyLock::new(web_time::Instant::now);
+
+/// The lines a run log shows besides the alarm changes the daemon keeps: sequence steps as
+/// they started, link trouble, and the as-run record's ticks and notes.
+fn run_log(s: &Session, asrun: &[downrange_core::asrun::Event]) -> Vec<dash::LogLine> {
+    let mut out = Vec::new();
+    for &(k, t) in &s.steps_seen {
+        if let Some(step) = s.plan.steps.get(k) {
+            out.push(dash::LogLine {
+                t_us: Some(t),
+                tag: dash::LogTag::Step,
+                text: format!("{} started", step.name),
+            });
+        }
+    }
+    for l in &s.watch.lines {
+        out.push(dash::LogLine {
+            t_us: Some(l.t_us),
+            tag: if l.lost { dash::LogTag::Lost } else { dash::LogTag::Link },
+            text: l.text.clone(),
+        });
+    }
+    for e in asrun {
+        let (tag, what) = match e.kind.as_str() {
+            "tick" => (dash::LogTag::Proc, "ticked"),
+            "auto" => (dash::LogTag::Proc, "ticked itself"),
+            "untick" => (dash::LogTag::Proc, "unticked"),
+            "reset" => (dash::LogTag::Proc, ""),
+            "note" => (dash::LogTag::Note, ""),
+            "limits" => (dash::LogTag::Limits, ""),
+            "ack" => (dash::LogTag::Alarm, ""),
+            "poll" => (dash::LogTag::Step, ""),
+            "snapshot" => (dash::LogTag::Note, ""),
+            _ => continue,
+        };
+        let head = match (e.step, what.is_empty()) {
+            (Some(n), false) => format!("step {n} {what}: "),
+            (Some(n), true) => format!("step {n}: "),
+            (None, false) => format!("{what}: "),
+            (None, true) => String::new(),
+        };
+        let mut text = format!("{head}{}", e.text);
+        if !e.value.is_empty() {
+            text.push_str(&format!(" ({})", e.value));
+        }
+        if !e.by.is_empty() {
+            text.push_str(&format!(", {}", e.by));
+        }
+        out.push(dash::LogLine {
+            t_us: e.t_vehicle_s.map(|v| (v * 1e6) as i64),
+            tag,
+            text,
+        });
+    }
+    out
 }
 
 impl Session {
@@ -233,6 +316,9 @@ impl Session {
             last_now: 0,
             last_data: None,
             run_started: None,
+            watch: Default::default(),
+            steps_seen: Vec::new(),
+            alarms: Default::default(),
         }
     }
 
@@ -245,6 +331,14 @@ impl Session {
             let t1 = now_us as f64 * 1e-6;
             self.view = (t1 - WINDOWS[self.window].0, t1);
         }
+    }
+
+    /// Hold the display at `t_us`, or move a held display there.
+    fn hold_at(&mut self, t_us: i64) {
+        self.paused = true;
+        self.hold_us = t_us;
+        let t1 = t_us as f64 * 1e-6;
+        self.view = (t1 - WINDOWS[self.window].0, t1);
     }
 
     /// A new connection or a new mission: start the per-connection choices over.
@@ -265,6 +359,7 @@ impl Session {
         self.run_started = None;
         self.last_data = None;
         self.open_event = None;
+        self.alarms.clear();
         let mut note = None;
         match file_pages {
             None => self.pages = Layout::auto(h).pages,
@@ -347,9 +442,11 @@ impl App {
             remote_cameras: false,
         };
         let mut app = Self::build(vec![Session::with_link(link)], layout, from_file, note, opts);
-        // On a phone the procedure panel would take the whole screen. It's one tap away.
+        // On a phone the procedure panel would take the whole screen. The next step stays on a
+        // line at the bottom, and the whole list is one tap away.
         if web::narrow() {
             app.show_proc = false;
+            app.proc_choice = Some(false);
         }
         app.web = Some(web_home::Opened::new(ws));
         app
@@ -381,6 +478,7 @@ impl App {
             note,
             start_page: opts.page,
             show_proc: !layout.procedure.is_empty(),
+            proc_choice: None,
             proc_done: vec![None; layout.procedure.len()],
             proc_auto: vec![false; layout.procedure.len()],
             proc_cycle: 0,
@@ -408,6 +506,14 @@ impl App {
             replay_paused: false,
             replay_speed: 1.0,
             replay_n: 0,
+            transport: playback::Transport::default(),
+            inspect: None,
+            wall: false,
+            poll_open: false,
+            poll: Vec::new(),
+            snap_pending: None,
+            band_open: false,
+            snap_done: Default::default(),
             start_windows: layout.windows,
             windows: Vec::new(),
             next_win: 1,
@@ -448,13 +554,27 @@ impl App {
         visuals.window_stroke = egui::Stroke::new(1.0, pal.grid);
         visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, pal.grid);
         visuals.widgets.noninteractive.fg_stroke.color = pal.text;
+        // Controls are drawn as quiet outlines on the panel colour, so they don't compete with
+        // the data. Hovered, they lighten a step.
         visuals.widgets.inactive.weak_bg_fill = pal.panel;
         visuals.widgets.inactive.bg_fill = pal.grid;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, pal.grid);
+        visuals.widgets.inactive.fg_stroke.color = pal.text;
         visuals.widgets.hovered.weak_bg_fill = pal.grid;
-        // The accent marks what is selected: the active tab, a chosen option, a slider's fill.
-        visuals.selection.bg_fill = pal.accent.gamma_multiply(0.55);
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, pal.dim);
+        visuals.widgets.active.weak_bg_fill = pal.grid;
+        // What is selected (the open tab, a chosen option) is a lit outline in the accent with a
+        // faint tint, not a block of colour.
+        let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * 0.22).round() as u8;
+        visuals.selection.bg_fill = egui::Color32::from_rgb(
+            m(pal.panel.r(), pal.accent.r()),
+            m(pal.panel.g(), pal.accent.g()),
+            m(pal.panel.b(), pal.accent.b()),
+        );
         visuals.selection.stroke = egui::Stroke::new(1.0, pal.text);
         visuals.hyperlink_color = pal.accent;
+        visuals.window_corner_radius = egui::CornerRadius::same(4);
+        visuals.menu_corner_radius = egui::CornerRadius::same(4);
         for w in [
             &mut visuals.widgets.noninteractive,
             &mut visuals.widgets.inactive,
@@ -462,7 +582,7 @@ impl App {
             &mut visuals.widgets.active,
             &mut visuals.widgets.open,
         ] {
-            w.corner_radius = egui::CornerRadius::same(4);
+            w.corner_radius = egui::CornerRadius::same(3);
         }
         ctx.set_visuals(visuals);
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.brand.display_name().to_string()));
@@ -476,7 +596,8 @@ impl App {
                 }
             }
         }
-        ctx.set_zoom_factor(self.ui.scale);
+        // A wall display reads from across the room: everything a third larger.
+        ctx.set_zoom_factor(self.ui.scale * if self.wall { 1.35 } else { 1.0 });
         for (path, family, name, done) in [
             (
                 self.ui.font.clone(),
@@ -584,10 +705,42 @@ impl App {
             if ui.selectable_label(s.page == 0, tr("Plots")).clicked() {
                 s.page = 0;
             }
+            // A page with a `menu` shares one drop-down with the others that name it, where
+            // the first of them would have its tab.
+            let mut menus_done: Vec<&str> = Vec::new();
+            let mut pick_page = None;
             for (i, p) in s.pages.iter().enumerate() {
-                if ui.selectable_label(s.page == i + 1, &p.name).clicked() {
-                    s.page = i + 1;
+                match p.menu.as_deref() {
+                    None => {
+                        let level = self.dash.rollup.get(i).map_or(0, |r| r.1);
+                        if ui.selectable_label(s.page == i + 1, tab_text(&p.name, level)).clicked() {
+                            pick_page = Some(i + 1);
+                        }
+                    }
+                    Some(menu) if !menus_done.contains(&menu) => {
+                        menus_done.push(menu);
+                        let members: Vec<usize> = (0..s.pages.len()).filter(|&k| s.pages[k].menu.as_deref() == Some(menu)).collect();
+                        let open_one = members.iter().find(|&&k| s.page == k + 1);
+                        let label = match open_one {
+                            Some(&k) => format!("{menu}: {}", s.pages[k].name),
+                            None => menu.to_string(),
+                        };
+                        let level = members.iter().filter_map(|&k| self.dash.rollup.get(k)).map(|r| r.1).max().unwrap_or(0);
+                        let text = tab_text(&label, level);
+                        egui::ComboBox::from_id_salt(("page-menu", menu)).selected_text(text).show_ui(ui, |ui| {
+                            for &k in &members {
+                                let level = self.dash.rollup.get(k).map_or(0, |r| r.1);
+                                if ui.selectable_label(s.page == k + 1, tab_text(&s.pages[k].name, level)).clicked() {
+                                    pick_page = Some(k + 1);
+                                }
+                            }
+                        });
+                    }
+                    Some(_) => {}
                 }
+            }
+            if let Some(n) = pick_page {
+                s.page = n;
             }
             ui.separator();
             let (warn, alarm) = (m.health.alarms_warn, m.health.alarms_alarm);
@@ -602,47 +755,109 @@ impl App {
             }
             let (avail, row_h) = (ui.available_size_before_wrap().x, ui.spacing().interact_size.y);
             let right = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true), |ui| {
-                if ui
-                    .button("feedback")
-                    .on_hover_text("Opens a page in your browser where you can report a problem or ask for something")
-                    .clicked()
-                {
-                    home::open_link(home::FEEDBACK_URL);
-                }
-                if ui.button(tr("view")).on_hover_text("Bars, text size, fonts, colours, language").clicked() {
-                    self.show_view = !self.show_view;
-                }
-                if ui
-                    .selectable_label(self.show_clocks, "clocks")
-                    .on_hover_text("Choose the clocks shown under the top bar")
-                    .clicked()
-                {
-                    self.show_clocks = !self.show_clocks;
+                // Right to left: the things used least sit at the far right, in menus.
+                ui.menu_button("More", |ui| {
+                    if ui
+                        .button(tr("View settings (V)"))
+                        .on_hover_text("Bars, text size, fonts, colours, language")
+                        .clicked()
+                    {
+                        self.show_view = !self.show_view;
+                        ui.close();
+                    }
+                    if ui
+                        .button(tr("Wall display (W)"))
+                        .on_hover_text("This page alone, a third larger, for a screen the room reads. W or Esc to leave.")
+                        .clicked()
+                    {
+                        self.wall = true;
+                        self.dirty = true;
+                        ui.close();
+                    }
+                    if ui
+                        .selectable_label(self.show_clocks, tr("Choose clocks"))
+                        .on_hover_text("Choose the clocks shown under the top bar")
+                        .clicked()
+                    {
+                        self.show_clocks = !self.show_clocks;
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .button(tr("Send feedback"))
+                        .on_hover_text("Opens a page in your browser where you can report a problem or ask for something")
+                        .clicked()
+                    {
+                        home::open_link(home::FEEDBACK_URL);
+                        ui.close();
+                    }
+                });
+                let page = self.sessions[self.active].page;
+                ui.menu_button(tr("Layout"), |ui| {
+                    if page > 0 {
+                        if ui
+                            .selectable_label(self.edit, tr("Edit this page (E)"))
+                            .on_hover_text("Add, move, resize and change widgets on this page")
+                            .clicked()
+                        {
+                            self.edit = !self.edit;
+                            self.editing = None;
+                            ui.close();
+                        }
+                        if ui
+                            .button(tr("Pop out this page"))
+                            .on_hover_text("Open this page in its own window. Put it on another monitor if you like.")
+                            .clicked()
+                            && self.windows.len() < 8
+                        {
+                            self.windows.push(Win {
+                                id: self.next_win,
+                                session: self.active,
+                                page: page - 1,
+                                size: [900.0, 600.0],
+                            });
+                            self.next_win += 1;
+                            ui.close();
+                        }
+                    }
+                    if ui
+                        .button(tr("Save layout"))
+                        .on_hover_text("Write the pages, windows and view settings to a TOML file")
+                        .clicked()
+                    {
+                        self.save_layout(&mission);
+                        ui.close();
+                    }
+                });
+                if self.edit && page > 0 {
+                    let done = egui::Button::new(RichText::new(tr("Done editing")).color(Color32::from_rgb(12, 12, 14))).fill(dash::pal().accent);
+                    if ui.add(done).on_hover_text("Leave edit mode (E)").clicked() {
+                        self.edit = false;
+                        self.editing = None;
+                    }
                 }
                 ui.separator();
-                let held = self.sessions[self.active].paused;
                 if ui
-                    .selectable_label(held, if held { "HELD (Space)" } else { "hold (Space)" })
-                    .on_hover_text("Stop the display at this moment. Telemetry keeps being received and recorded.")
+                    .selectable_label(self.show_limits, tr("limits"))
+                    .on_hover_text("Set warning and alarm levels for each channel")
                     .clicked()
                 {
-                    let now = m.health.t_vehicle_us as i64;
-                    self.sessions[self.active].toggle_hold(now);
+                    self.show_limits = !self.show_limits;
                 }
                 if ui
-                    .selectable_label(self.analyze, "analyze")
-                    .on_hover_text("Plots answer the pointer, 3-D views turn, and the time range can change. For looking back at data.")
+                    .selectable_label(self.poll_open, tr("poll"))
+                    .on_hover_text("Go/no-go: ask each station in turn before a step. Answers go in the run record.")
                     .clicked()
                 {
-                    self.analyze = true;
+                    self.poll_open = !self.poll_open;
                 }
                 if ui
-                    .selectable_label(!self.analyze, "operate")
-                    .on_hover_text("Everything stays where it is and only the data moves. Nothing scrolls, zooms or pans.")
+                    .selectable_label(self.show_proc, tr("procedure"))
+                    .on_hover_text("Steps to tick off during a run. Saved with the layout.")
                     .clicked()
                 {
-                    self.analyze = false;
-                    self.dash.range_s = None;
+                    self.show_proc = !self.show_proc;
+                    self.proc_choice = Some(self.show_proc);
                 }
                 ui.separator();
                 #[cfg(target_arch = "wasm32")]
@@ -650,31 +865,42 @@ impl App {
                     let source = m.hello.as_ref().map_or("", |h| h.source.as_str()).to_string();
                     self.web_controls(ui, &source, &mission);
                 }
-                // A replay can be paused, sped up and skipped ahead. Going back means opening
-                // the workspace again: the daemon decodes forward only.
+                // A replay file can be paused, sped up and skipped ahead. Going back means
+                // opening the workspace again: the daemon decodes forward only. This is how
+                // fast the file is read; the bar at the bottom moves the display.
                 if let (Some(path), true) = (self.replay_ctl.clone(), m.hello.as_ref().is_some_and(|h| h.source == "replay")) {
                     let mut skip: Option<f64> = None;
                     let mut changed = false;
-                    for (label, add) in [("+60 s", 60.0), ("+10 s", 10.0)] {
-                        if ui
-                            .button(label)
-                            .on_hover_text("Skip ahead. What is skipped is still decoded, so limits and events stay right.")
-                            .clicked()
-                        {
-                            skip = Some(add);
+                    let speed = self.replay_speed;
+                    let label = if self.replay_paused {
+                        "File: paused".to_string()
+                    } else {
+                        format!("File: {speed}x")
+                    };
+                    ui.menu_button(label, |ui| {
+                        ui.label(RichText::new("How fast the replay file is read").small().color(dash::pal().dim));
+                        for sp in [16.0, 4.0, 1.0, 0.25] {
+                            if ui.selectable_label(self.replay_speed == sp, format!("{sp}x")).clicked() {
+                                self.replay_speed = sp;
+                                changed = true;
+                            }
                         }
-                    }
-                    for sp in [16.0, 4.0, 1.0, 0.25] {
-                        if ui.selectable_label(self.replay_speed == sp, format!("{sp}x")).clicked() {
-                            self.replay_speed = sp;
+                        if ui.button(if self.replay_paused { "Carry on reading" } else { "Pause reading" }).clicked() {
+                            self.replay_paused = !self.replay_paused;
+                            REPLAY_PAUSED.store(self.replay_paused, std::sync::atomic::Ordering::Relaxed);
                             changed = true;
                         }
-                    }
-                    if ui.button(if self.replay_paused { "Play" } else { "Pause" }).clicked() {
-                        self.replay_paused = !self.replay_paused;
-                        REPLAY_PAUSED.store(self.replay_paused, std::sync::atomic::Ordering::Relaxed);
-                        changed = true;
-                    }
+                        ui.separator();
+                        for (label, add) in [("Skip 10 s", 10.0), ("Skip 60 s", 60.0)] {
+                            if ui
+                                .button(label)
+                                .on_hover_text("Skip ahead. What is skipped is still decoded, so limits and events stay right.")
+                                .clicked()
+                            {
+                                skip = Some(add);
+                            }
+                        }
+                    });
                     if skip.is_some() {
                         self.replay_n += 1;
                     }
@@ -690,65 +916,35 @@ impl App {
                     }
                     ui.separator();
                 }
-                if ui
-                    .selectable_label(self.show_limits, tr("limits"))
-                    .on_hover_text("Set warning and alarm levels for each channel")
-                    .clicked()
-                {
-                    self.show_limits = !self.show_limits;
-                }
-                if ui
-                    .selectable_label(self.show_proc, tr("procedure"))
-                    .on_hover_text("Steps to tick off during a run. Saved with the layout.")
-                    .clicked()
-                {
-                    self.show_proc = !self.show_proc;
-                }
-                if ui
-                    .button(tr("save layout"))
-                    .on_hover_text("Write the pages, windows and view settings to a TOML file")
-                    .clicked()
-                {
-                    self.save_layout(&mission);
-                }
-                let page = self.sessions[self.active].page;
-                if page > 0 {
-                    if ui
-                        .button(tr("pop out"))
-                        .on_hover_text("Open this page in its own window. Put it on another monitor if you like.")
-                        .clicked()
-                        && self.windows.len() < 8
-                    {
-                        self.windows.push(Win {
-                            id: self.next_win,
-                            session: self.active,
-                            page: page - 1,
-                            size: [900.0, 600.0],
-                        });
-                        self.next_win += 1;
-                    }
-                    if ui
-                        .selectable_label(self.edit, if self.edit { tr("done") } else { tr("edit") })
-                        .on_hover_text("Add, move, resize and change widgets on this page (E)")
-                        .clicked()
-                    {
-                        self.edit = !self.edit;
-                        self.editing = None;
-                    }
-                    // One time range for every plot on every page, as a dashboard should have.
-                    // Only while analysing: operating, every plot keeps the axis it was laid out with.
+                // One time range for every plot on every page, as a dashboard should have.
+                // Only while analysing: operating, every plot keeps the axis it was laid out with.
+                if self.analyze && page > 0 {
                     let label = match self.dash.range_s {
                         None => tr("Time range").to_string(),
                         Some(s) => WINDOWS.iter().find(|w| w.0 == s).map_or(format!("{s} s"), |w| w.1.to_string()),
                     };
-                    if self.analyze {
-                        egui::ComboBox::from_id_salt("range").selected_text(label).width(90.0).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.dash.range_s, None, "per widget");
-                            for (s, name) in WINDOWS {
-                                ui.selectable_value(&mut self.dash.range_s, Some(s), name);
-                            }
-                        });
-                    }
+                    egui::ComboBox::from_id_salt("range").selected_text(label).width(90.0).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.dash.range_s, None, "per widget");
+                        for (s, name) in WINDOWS {
+                            ui.selectable_value(&mut self.dash.range_s, Some(s), name);
+                        }
+                    });
+                }
+                // The two ways of working, as one switch.
+                if ui
+                    .selectable_label(self.analyze, "analyze")
+                    .on_hover_text("Plots answer the pointer, maps and 3-D views move, and the time range can change. For looking back at data.")
+                    .clicked()
+                {
+                    self.analyze = true;
+                }
+                if ui
+                    .selectable_label(!self.analyze, "operate")
+                    .on_hover_text("Everything stays where it is and only the data moves. Nothing scrolls, zooms or pans.")
+                    .clicked()
+                {
+                    self.analyze = false;
+                    self.dash.range_s = None;
                 }
                 ui.min_rect()
             });
@@ -772,6 +968,7 @@ impl App {
                 if ui.button(tr("add page")).clicked() && s.pages.len() < 32 {
                     s.pages.push(Page {
                         name: format!("Page {}", s.pages.len() + 1),
+                        menu: None,
                         columns: 4,
                         row_height: 150.0,
                         widgets: Vec::new(),
@@ -786,7 +983,7 @@ impl App {
                 }
                 ui.label(
                     RichText::new(
-                        "Drag a widget by its grey bar to move it. Changes are kept until you quit; \"save layout\" writes them to a file.",
+                        "Drag a widget by its grey bar to move it. Changes are kept until you quit; Layout, Save layout writes them to a file.",
                     )
                     .small()
                     .color(dash::pal().dim),
@@ -926,7 +1123,7 @@ impl App {
             .default_width(460.0)
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new("Shown under the top bar on every page, left to right. \"save layout\" keeps them.")
+                    RichText::new("Shown under the top bar on every page, left to right. Layout, Save layout keeps them.")
                         .small()
                         .color(dash::pal().dim),
                 );
@@ -1184,6 +1381,7 @@ impl App {
                     ("Widget titles", &mut u.titles),
                     ("Hints", &mut u.hints),
                     ("Colour only when abnormal", &mut u.quiet),
+                    ("Let pages scroll", &mut u.scroll),
                 ] {
                     ui.label(tr(label));
                     ui.checkbox(flag, "");
@@ -1314,6 +1512,8 @@ impl App {
                                 Kind::Horizon,
                                 Kind::Sky,
                                 Kind::Laps,
+                                Kind::Log,
+                                Kind::Status,
                             ] {
                                 ui.selectable_value(&mut w.kind, kind, format!("{kind:?}").to_lowercase());
                             }
@@ -1473,7 +1673,7 @@ impl App {
                             w.angles = (!a.is_empty()).then_some(a);
                         }
                         // A schematic's symbols are placed in the layout file. A system diagram is edited on the diagram.
-                        Kind::Alarms | Kind::Attitude | Kind::Schematic | Kind::System => {}
+                        Kind::Alarms | Kind::Log | Kind::Attitude | Kind::Schematic | Kind::System | Kind::Status => {}
                     }
                     if w.kind == Kind::Map {
                         ui.label("imagery folder");
@@ -1615,6 +1815,20 @@ impl App {
                     ui.label(tr("Rows"));
                     ui.add(egui::DragValue::new(&mut w.span[1]).range(1..=12));
                     ui.end_row();
+                    ui.label(tr("When space runs out"));
+                    ui.horizontal(|ui| {
+                        let now = w.keep();
+                        for (p, name, tip) in [
+                            (1u8, "keep", "Stays on screen as long as anything does"),
+                            (2, "normal", "Left out after the priority 3 widgets"),
+                            (3, "leave out first", "The first to go when the window is too small"),
+                        ] {
+                            if ui.selectable_label(now == p, name).on_hover_text(tip).clicked() {
+                                w.priority = Some(p);
+                            }
+                        }
+                    });
+                    ui.end_row();
                 });
             });
         if let Some(path) = reload {
@@ -1722,6 +1936,21 @@ fn ctx_for<'a>(models: &'a [std::sync::MutexGuard<'_, Model>], ops: &'a [dash::O
         cx.held = true;
     }
     Some(cx)
+}
+
+/// A page tab's text: its name, after a dot in the colour of the worst limit level on the page
+/// when anything there is out of limits, as space operations displays roll status up.
+fn tab_text(name: &str, level: u8) -> egui::WidgetText {
+    if level == 0 {
+        return name.into();
+    }
+    let p = dash::pal();
+    let colour = if level >= 2 { p.bad } else { p.warn };
+    let mut job = egui::text::LayoutJob::default();
+    let font = egui::TextStyle::Button.resolve(&egui::Style::default());
+    job.append("\u{25CF} ", 0.0, egui::TextFormat::simple(font.clone(), colour));
+    job.append(name, 0.0, egui::TextFormat::simple(font, p.text));
+    job.into()
 }
 
 fn mono(s: impl Into<String>) -> RichText {
@@ -2378,7 +2607,10 @@ impl eframe::App for App {
         let fitted = self.fit_width.is_some();
         #[cfg(not(target_arch = "wasm32"))]
         let fitted = false;
-        let zoom = ctx.zoom_factor();
+        // Zoom changed by the keyboard becomes the setting. A wall display's extra third is
+        // not part of it.
+        let wall = if self.wall { 1.35 } else { 1.0 };
+        let zoom = ctx.zoom_factor() / wall;
         if (zoom - self.ui.scale).abs() > 1e-3 && !self.dirty && !fitted {
             self.ui.scale = zoom.clamp(0.6, 2.5);
             self.dirty = (zoom - self.ui.scale).abs() > 1e-3;
@@ -2404,7 +2636,28 @@ impl eframe::App for App {
                 let s = &mut self.sessions[self.active];
                 if i.key_pressed(egui::Key::Space) {
                     let now = models[self.active].health.t_vehicle_us as i64;
-                    s.toggle_hold(now);
+                    if self.transport.playing && s.paused {
+                        self.transport.playing = false;
+                    } else {
+                        s.toggle_hold(now);
+                    }
+                }
+                // Held: the arrow keys step through time, a second at a time, ten with Shift.
+                if s.paused {
+                    let step = if i.modifiers.shift { 10_000_000 } else { 1_000_000 };
+                    let now = models[self.active].health.t_vehicle_us as i64;
+                    if i.key_pressed(egui::Key::ArrowLeft) {
+                        self.transport.playing = false;
+                        s.hold_at(s.hold_us - step);
+                    }
+                    if i.key_pressed(egui::Key::ArrowRight) {
+                        self.transport.playing = false;
+                        if s.hold_us + step >= now {
+                            s.paused = false;
+                        } else {
+                            s.hold_at(s.hold_us + step);
+                        }
+                    }
                 }
                 for (n, key) in [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5]
                     .into_iter()
@@ -2427,6 +2680,14 @@ impl eframe::App for App {
                 }
                 if i.key_pressed(egui::Key::V) {
                     self.show_view = !self.show_view;
+                }
+                if i.key_pressed(egui::Key::W) {
+                    self.wall = !self.wall;
+                    self.dirty = true;
+                }
+                if i.key_pressed(egui::Key::Escape) && self.wall {
+                    self.wall = false;
+                    self.dirty = true;
                 }
                 if i.key_pressed(egui::Key::Escape) {
                     self.edit = false;
@@ -2458,9 +2719,74 @@ impl eframe::App for App {
             }
             let probe = dash::Ctx::new(mm, h, i + 1);
             s.plan.update(now, |n| probe.lookup(n));
+            s.watch.update(&mm.health, LOG_CLOCK.elapsed().as_secs_f64());
+            for k in 0..s.plan.steps.len() {
+                if let Some(t) = s.plan.actual_start_us(k) {
+                    if !s.steps_seen.contains(&(k, t)) {
+                        s.steps_seen.push((k, t));
+                        if s.steps_seen.len() > 4000 {
+                            s.steps_seen.drain(..1000);
+                        }
+                    }
+                }
+            }
+        }
+        // A display being played back moves on by this frame's share of time.
+        {
+            let s = &mut self.sessions[self.active];
+            let now = models[self.active].health.t_vehicle_us as i64;
+            match self.transport.advance(s.paused.then_some(s.hold_us), now) {
+                Some(playback::Act::Live) => s.paused = false,
+                Some(playback::Act::HoldAt(t)) => s.hold_at(t),
+                None => {}
+            }
+            if self.transport.playing {
+                ctx.request_repaint();
+            }
         }
         self.auto_tick(&models);
         let replay_held = REPLAY_PAUSED.load(std::sync::atomic::Ordering::Relaxed);
+        // A snapshot finished on another thread: into the record, or say why not.
+        let snap = self.snap_done.lock().unwrap().take();
+        if let Some(r) = snap {
+            let page = self.snap_pending.take().unwrap_or_default();
+            let t_s = Some(models[self.active].health.t_vehicle_us as f64 / 1e6);
+            match r {
+                Ok(file) => self.asrun.log("snapshot", "", t_s, None, &format!("snapshot of {page}"), &file),
+                Err(e) => self.asrun.error = format!("Snapshot not saved: {e}"),
+            }
+        }
+        // Alarms the operator still has to see, and every page's worst state for the tabs and
+        // the overview.
+        for (k, s) in self.sessions.iter_mut().enumerate() {
+            if let Some(m) = models.get(k) {
+                s.alarms.update(&m.alarm_log, &m.alarms_active);
+            }
+        }
+        self.dash.rollup = {
+            let m = &models[self.active];
+            match &m.hello {
+                Some(h) => {
+                    let names: Vec<&str> = h.channels.iter().map(|c| c.name.as_str()).collect();
+                    let level: std::collections::HashMap<&str, u8> = m
+                        .alarms_active
+                        .iter()
+                        .filter_map(|a| h.channels.get(a.channel as usize).map(|c| (c.name.as_str(), a.level)))
+                        .collect();
+                    let label = |n: &String| h.channels.iter().find(|c| &c.name == n).map_or_else(|| n.clone(), view::label);
+                    self.sessions[self.active]
+                        .pages
+                        .iter()
+                        .map(|p| {
+                            let (worst, out) = layout::rollup(p, &names, |n| level.get(n).copied().unwrap_or(0));
+                            let overview = p.widgets.iter().any(|w| w.kind == Kind::Status);
+                            (p.name.clone(), worst, out.iter().map(label).collect(), overview)
+                        })
+                        .collect()
+                }
+                None => Vec::new(),
+            }
+        };
         let ops_ctx: Vec<dash::OpsCtx> = self
             .sessions
             .iter()
@@ -2471,6 +2797,7 @@ impl eframe::App for App {
                 paused: s.paused || replay_held,
                 run_started: s.run_started,
                 last_data: s.last_data,
+                log: run_log(s, &self.asrun.events),
             })
             .collect();
         let holds: Vec<Option<i64>> = self.sessions.iter().map(|s| s.paused.then_some(s.hold_us)).collect();
@@ -2512,15 +2839,22 @@ impl eframe::App for App {
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         let ink = Color32::from_rgb(12, 12, 14);
-                        ui.label(RichText::new(format!("DISPLAY HELD AT {at}")).size(17.0).strong().color(ink));
+                        let head = if self.transport.playing {
+                            format!("PLAYING BACK AT {}x: {at}", self.transport.speed)
+                        } else {
+                            format!("DISPLAY HELD AT {at}")
+                        };
+                        ui.label(RichText::new(head).size(17.0).strong().color(ink));
                         ui.label(
-                            RichText::new("Telemetry is still being received and recorded. The limit band stays live. Space to follow live data.")
-                                .color(ink),
+                            RichText::new(
+                                "Telemetry is still being received and recorded. The limit band stays live. LIVE, below, to follow live data.",
+                            )
+                            .color(ink),
                         );
                     });
                 });
         }
-        if self.ui.health_bar {
+        if self.ui.health_bar && !self.wall {
             egui::Panel::bottom("health").show(ui, |ui| {
                 ui.add_space(4.0);
                 // Scrolls sideways in a narrow window: every counter stays reachable.
@@ -2528,36 +2862,254 @@ impl eframe::App for App {
                 ui.add_space(4.0);
             });
         }
-        // Out of limits: a band across the whole window, in the colour of the worst level. It
-        // can't be scrolled away or covered by a page, and it goes when the condition clears.
-        if !m.alarms_active.is_empty() {
+        // The playback bar: hold, play back, drag to any moment kept, back to live.
+        if m.hello.is_some() && !self.wall {
             let p = dash::pal();
-            let worst = m.alarms_active.iter().map(|a| a.level).max().unwrap_or(0);
-            let (fill, word) = if worst >= 2 { (p.bad, "ALARM") } else { (p.warn, "WARNING") };
-            let ink = Color32::from_rgb(12, 12, 14);
-            egui::Panel::top("alarm-band")
-                .frame(egui::Frame::new().fill(fill).inner_margin(8.0))
+            let s = &self.sessions[active];
+            let now = m.health.t_vehicle_us as i64;
+            let start = m.rings.iter().filter_map(|r| r.get(r.first()).map(|x| x.0)).min().unwrap_or(now).min(now);
+            let plan = &s.plan;
+            let mut marks = Vec::new();
+            if let Some(t0) = plan.t0_us(now) {
+                marks.push(playback::Mark {
+                    t_us: t0,
+                    colour: p.accent,
+                    name: "T-0".into(),
+                });
+            }
+            for &(k, t) in &s.steps_seen {
+                if let Some(st) = plan.steps.get(k) {
+                    marks.push(playback::Mark {
+                        t_us: t,
+                        colour: p.text.gamma_multiply(0.7),
+                        name: st.name.clone(),
+                    });
+                }
+            }
+            if let Some(h) = &m.hello {
+                for a in m.alarm_log.iter().rev().take(300).filter(|a| a.to > a.from) {
+                    let name = h.channels.get(a.channel as usize).map_or_else(|| "?".to_string(), view::label);
+                    let (colour, word) = if a.to >= 2 { (p.bad, "alarm") } else { (p.warn, "warning") };
+                    marks.push(playback::Mark {
+                        t_us: a.t_us,
+                        colour,
+                        name: format!("{name} {word}"),
+                    });
+                }
+            }
+            let held = s.paused.then_some(s.hold_us);
+            let when = |t: i64| plan.met(t).map(ops::fmt_met).unwrap_or_else(|| format!("{:.1} s", t as f64 / 1e6));
+            let transport = &mut self.transport;
+            let act = egui::Panel::bottom("playback")
                 .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(word).size(22.0).strong().color(ink));
-                        for a in m.alarms_active.iter().take(6) {
-                            let (name, value, unit) = m
-                                .hello
-                                .as_ref()
-                                .and_then(|h| h.channels.get(a.channel as usize))
-                                .map(|c| (view::label(c), view::number(a.value, c.decimals), view::unit(&c.unit)))
-                                .unwrap_or_else(|| ("?".into(), view::number(a.value, None), String::new()));
-                            let level = if a.level >= 2 { "alarm" } else { "warn" };
-                            ui.label(RichText::new(format!("{name}  {value} {unit}  ({level})")).size(17.0).strong().color(ink));
-                            ui.add_space(14.0);
+                    ui.add_space(3.0);
+                    let a = playback::bar(ui, transport, start, now, held, &marks, &when);
+                    ui.add_space(3.0);
+                    a
+                })
+                .inner;
+            match act {
+                Some(playback::Act::Live) => self.sessions[active].paused = false,
+                Some(playback::Act::HoldAt(t)) => self.sessions[active].hold_at(t.clamp(start, now)),
+                None => {}
+            }
+        }
+        // Out of limits: a band across the whole window, in the colour of the worst level. It
+        // can't be scrolled away or covered by a page. Each alarm stays on it until someone
+        // acknowledges it, even back in limits (ISA-18.2), and can be shelved for 15 minutes.
+        {
+            let now_s = dash::unix_now();
+            let book = &self.sessions[active].alarms;
+            let shown: Vec<downrange_ui::alarmbook::Entry> = book.shown(now_s).into_iter().cloned().collect();
+            let (shelved, unacked) = (book.shelved(now_s), book.unacked(now_s));
+            let mut acks: Vec<u16> = Vec::new();
+            let mut shelve: Vec<u16> = Vec::new();
+            let mut ack_all = false;
+            if !shown.is_empty() || shelved > 0 {
+                let p = dash::pal();
+                let worst = shown.iter().map(|e| e.level).max().unwrap_or(0);
+                let (fill, word, ink) = match worst {
+                    2.. => (p.bad, "ALARM", Color32::from_rgb(12, 12, 14)),
+                    1 => (p.warn, "WARNING", Color32::from_rgb(12, 12, 14)),
+                    // Only alarms that have cleared but not been seen, or shelved ones: quiet.
+                    _ if !shown.is_empty() => (p.panel, "CLEARED", p.text),
+                    _ => (p.panel, "", p.dim),
+                };
+                let name = |ch: u16| {
+                    m.hello
+                        .as_ref()
+                        .and_then(|h| h.channels.get(ch as usize))
+                        .map(|c| (view::label(c), c.decimals, view::unit(&c.unit)))
+                };
+                let band_open = self.band_open;
+                let mut toggle = false;
+                egui::Panel::top("alarm-band")
+                    .frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(8, 6)))
+                    .show(ui, |ui| {
+                        // One line unless opened: as many alarms as fit, worst first, then how
+                        // many more. Opened, every one, wrapping.
+                        let mut body = |ui: &mut egui::Ui| {
+                            if !word.is_empty() {
+                                ui.label(RichText::new(word).size(22.0).strong().color(ink));
+                            }
+                            let mut drawn = 0;
+                            for e in shown.iter() {
+                                let (label, dec, unit) = name(e.channel).unwrap_or_else(|| ("?".into(), None, String::new()));
+                                let live = m.alarms_active.iter().find(|a| a.channel == e.channel).map_or(e.value, |a| a.value);
+                                let state = match (e.level, e.acked) {
+                                    (0, _) => "back in limits".to_string(),
+                                    (l, a) => format!("{}{}", if l >= 2 { "alarm" } else { "warn" }, if a { ", acknowledged" } else { "" }),
+                                };
+                                let colour = if e.level == 0 && worst > 0 { ink.gamma_multiply(0.75) } else { ink };
+                                let text = format!("{label}  {} {unit}  ({state})", view::number(live, dec));
+                                let font = egui::FontId::proportional(17.0);
+                                let need = ui.painter().layout_no_wrap(text.clone(), font.clone(), colour).size().x + 240.0;
+                                if !band_open && drawn > 0 && ui.available_width() < need + 150.0 {
+                                    break;
+                                }
+                                ui.label(RichText::new(text).font(font).strong().color(colour));
+                                if !e.acked
+                                    && ui
+                                        .small_button("Acknowledge")
+                                        .on_hover_text("Seen it. It goes from this band once it is back in limits.")
+                                        .clicked()
+                                {
+                                    acks.push(e.channel);
+                                }
+                                if ui
+                                    .small_button("Shelve 15 min")
+                                    .on_hover_text("Hide it from this band for 15 minutes. It is still recorded.")
+                                    .clicked()
+                                {
+                                    shelve.push(e.channel);
+                                }
+                                ui.add_space(12.0);
+                                drawn += 1;
+                            }
+                            if drawn < shown.len()
+                                && ui
+                                    .small_button(format!("{} more", shown.len() - drawn))
+                                    .on_hover_text("Show every alarm")
+                                    .clicked()
+                            {
+                                toggle = true;
+                            }
+                            if band_open && shown.len() > 1 && ui.small_button("one line").clicked() {
+                                toggle = true;
+                            }
+                            if unacked > 1 && ui.small_button(format!("Acknowledge all {unacked}")).clicked() {
+                                ack_all = true;
+                            }
+                            if shelved > 0 {
+                                ui.label(RichText::new(format!("{shelved} shelved")).size(13.0).color(ink.gamma_multiply(0.8)));
+                            }
+                        };
+                        if band_open {
+                            ui.horizontal_wrapped(|ui| body(ui));
+                        } else {
+                            ui.horizontal(|ui| body(ui));
                         }
-                        if m.alarms_active.len() > 6 {
-                            ui.label(RichText::new(format!("and {} more", m.alarms_active.len() - 6)).size(17.0).color(ink));
+                    });
+                if toggle {
+                    self.band_open = !self.band_open;
+                }
+            }
+            let label_of = |ch: u16| {
+                m.hello
+                    .as_ref()
+                    .and_then(|h| h.channels.get(ch as usize))
+                    .map_or_else(|| "?".to_string(), view::label)
+            };
+            let t_s = Some(m.health.t_vehicle_us as f64 / 1e6);
+            let book = &mut self.sessions[active].alarms;
+            if ack_all {
+                book.ack_all(now_s);
+                self.asrun.log("ack", "", t_s, None, "acknowledged every alarm shown", "");
+            }
+            for ch in acks {
+                book.ack(ch);
+                self.asrun.log("ack", "", t_s, None, &format!("acknowledged {}", label_of(ch)), "");
+            }
+            for ch in shelve {
+                book.shelve(ch, now_s + 900.0);
+                self.asrun
+                    .log("ack", "", t_s, None, &format!("shelved {} for 15 minutes", label_of(ch)), "");
+            }
+        }
+        let steps_left = (0..self.procedure.len()).any(|i| self.proc_done.get(i).is_none_or(|d| d.is_none()));
+        if self.proc_choice.is_none() {
+            // The full list takes 320 points beside the page. Below this width that would squeeze
+            // the page, so the next step goes on one line at the bottom instead.
+            self.show_proc = steps_left && ui.ctx().content_rect().width() >= PROC_PANEL_MIN_WIDTH;
+        }
+        if !self.show_proc && !self.wall && !self.procedure.is_empty() {
+            let held_at = holds.get(active).copied().flatten();
+            let now_us = m.health.t_vehicle_us as i64;
+            let now = ops_ctx
+                .get(active)
+                .and_then(|o| o.plan.met(now_us))
+                .map(ops::fmt_met)
+                .unwrap_or_else(|| format!("T+{:.1} s", now_us as f64 / 1e6));
+            self.proc_done.resize(self.procedure.len(), None);
+            self.proc_auto.resize(self.procedure.len(), false);
+            let count = self.procedure.len();
+            let next = (0..count).find(|&i| self.proc_done[i].is_none());
+            let mut tick = None;
+            egui::Panel::bottom("procedure_line").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let p = dash::pal();
+                    match next {
+                        Some(i) => {
+                            ui.label(RichText::new(format!("{} {} / {count}", tr("next step"), i + 1)).color(p.dim));
+                            let text = &self.procedure[i].text;
+                            ui.add(egui::Label::new(RichText::new(text).size(15.0).strong()).truncate());
+                            if let Some(h) = m.hello.as_ref() {
+                                let v = step_value_now(m, h, self.procedure[i].channel.as_deref(), held_at);
+                                if !v.is_empty() {
+                                    ui.label(mono(v).color(p.accent));
+                                }
+                            }
+                            if ui.button(tr("done")).on_hover_text("Tick this step").clicked() {
+                                tick = Some(i);
+                            }
+                        }
+                        None => {
+                            ui.label(RichText::new(format!("{} {count} / {count}", tr("Procedure done"))).color(p.dim));
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button(tr("all steps"))
+                            .on_hover_text("Open the whole procedure beside the page")
+                            .clicked()
+                        {
+                            self.show_proc = true;
+                            self.proc_choice = Some(true);
                         }
                     });
                 });
+            });
+            if let Some(i) = tick {
+                self.proc_done[i] = Some(now.clone());
+                self.proc_auto[i] = false;
+                let value = match m.hello.as_ref() {
+                    Some(h) => {
+                        self.asrun.mission = h.mission.clone();
+                        step_value_now(m, h, self.procedure[i].channel.as_deref(), held_at)
+                    }
+                    None => String::new(),
+                };
+                self.asrun.log(
+                    "tick",
+                    &now,
+                    Some(now_us as f64 / 1e6),
+                    Some(i + 1),
+                    &self.procedure[i].text.clone(),
+                    &value,
+                );
+            }
         }
-        if self.show_proc {
+        if self.show_proc && !self.wall {
             let now_us = m.health.t_vehicle_us as i64;
             let now = ops_ctx
                 .get(active)
@@ -2727,7 +3279,7 @@ impl eframe::App for App {
                 });
                 ui.label(
                     RichText::new(
-                        "End a step with @ and a channel name to show its value. Turn on edit to reword or reorder. \"save layout\" keeps the list.",
+                        "End a step with @ and a channel name to show its value. Layout, Edit this page lets you reword or reorder. Layout, Save layout keeps the list.",
                     )
                     .small()
                     .color(dash::pal().dim),
@@ -2740,6 +3292,42 @@ impl eframe::App for App {
                             .desired_width(220.0),
                     );
                     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if ui
+                        .button("snapshot")
+                        .on_hover_text("A picture of the window now, saved beside the as-run record and listed in it")
+                        .clicked()
+                    {
+                        let name = self.sessions[active]
+                            .page
+                            .checked_sub(1)
+                            .and_then(|k| self.sessions[active].pages.get(k))
+                            .map_or_else(|| "Plots".to_string(), |p| p.name.clone());
+                        if let Some(h) = m.hello.as_ref() {
+                            self.asrun.mission = h.mission.clone();
+                        }
+                        // The record's file opens with its first line, so it has a name to
+                        // put the picture beside.
+                        if self.asrun.events.is_empty() {
+                            self.asrun.log("note", &now, Some(now_us as f64 / 1e6), None, "record opened for a snapshot", "");
+                        }
+                        match self.asrun.snapshot_path() {
+                            None => self.asrun.error = "A snapshot needs a workspace folder to go in.".into(),
+                            Some(path) => {
+                                self.snap_pending = Some(name);
+                                let (done, again) = (self.snap_done.clone(), ctx.clone());
+                                ctx.request_screenshot(move |img| {
+                                    let px: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+                                    let r = image::RgbaImage::from_raw(img.size[0] as u32, img.size[1] as u32, px)
+                                        .ok_or_else(|| "the picture came back the wrong size".to_string())
+                                        .and_then(|im| im.save(&path).map_err(|e| e.to_string()))
+                                        .map(|()| path.display().to_string());
+                                    *done.lock().unwrap() = Some(r);
+                                    again.request_repaint();
+                                });
+                            }
+                        }
+                    }
                     if (ui.button("log").clicked() || enter) && !self.asrun.note.trim().is_empty() {
                         if let Some(h) = m.hello.as_ref() {
                             self.asrun.mission = h.mission.clone();
@@ -2823,7 +3411,7 @@ impl eframe::App for App {
 
         let mut pending: Vec<(usize, usize, Vec<dash::Action>)> = Vec::new();
         egui::CentralPanel::default().show(ui, |ui| {
-            if self.ui.tabs {
+            if self.ui.tabs && !self.wall {
                 self.tabs(ui, &models);
                 ui.add_space(2.0);
             }
@@ -2845,6 +3433,109 @@ impl eframe::App for App {
                 }
             }
         });
+
+        // An overview tile asked for its page; a click on a value asked for its detail.
+        if let Some(name) = self.dash.goto.take() {
+            let s = &mut self.sessions[self.active];
+            if let Some(i) = s.pages.iter().position(|p| p.name == name) {
+                s.page = i + 1;
+            }
+        }
+        if let Some((number, ch)) = self.dash.inspect.take() {
+            self.inspect = Some((number.saturating_sub(1), ch));
+        }
+        if let Some((si, ch)) = self.inspect.clone() {
+            let mut open = true;
+            if let Some(cx) = cx_of(si) {
+                let title = cx.hello.channels.iter().find(|c| c.name == ch).map_or_else(|| ch.clone(), view::label);
+                egui::Window::new(title)
+                    .pivot(egui::Align2::CENTER_CENTER)
+                    .default_pos(ctx.content_rect().center())
+                    .open(&mut open)
+                    .default_size([520.0, 400.0])
+                    .show(&ctx, |ui| dash::detail(ui, cx, &ch));
+            }
+            if !open {
+                self.inspect = None;
+            }
+        }
+
+        // The go/no-go poll: the flight director's round of the room before a step. Each page
+        // is a station; beside it, what the console sees there. The answer is the station's.
+        if self.poll_open {
+            let stations: Vec<(String, u8, usize)> = self.dash.rollup.iter().filter(|r| !r.3).map(|r| (r.0.clone(), r.1, r.2.len())).collect();
+            for st in &stations {
+                if !self.poll.iter().any(|p| p.0 == st.0) {
+                    self.poll.push((st.0.clone(), None));
+                }
+            }
+            self.poll.retain(|p| stations.iter().any(|s| s.0 == p.0));
+            let (mut open, mut said, mut fresh) = (true, Vec::<String>::new(), false);
+            let poll = &mut self.poll;
+            egui::Window::new(tr("Go / no-go poll"))
+                .open(&mut open)
+                .default_width(400.0)
+                .pivot(egui::Align2::CENTER_CENTER)
+                .default_pos(ctx.content_rect().center())
+                .show(&ctx, |ui| {
+                let p = dash::pal();
+                ui.label(
+                    RichText::new("Ask each station in turn. Beside each is what this console sees on its page; the answer is the station's. Every answer goes in the run record.")
+                        .small()
+                        .color(p.dim),
+                );
+                ui.add_space(4.0);
+                egui::Grid::new("poll-grid").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
+                    for st in &stations {
+                        ui.label(RichText::new(&st.0).font(dash::bold(13.0)).color(p.text));
+                        let (seen, colour) = match st.1 {
+                            0 => ("in limits".to_string(), p.dim),
+                            1 => (format!("{} past warn", st.2), p.warn),
+                            _ => (format!("{} past alarm", st.2), p.bad),
+                        };
+                        ui.label(RichText::new(seen).color(colour));
+                        let Some(ans) = poll.iter_mut().find(|p| p.0 == st.0) else { continue };
+                        if ui.selectable_label(ans.1 == Some(true), "GO").clicked() {
+                            ans.1 = Some(true);
+                            said.push(format!("{} GO", st.0));
+                        }
+                        if ui.selectable_label(ans.1 == Some(false), "NO GO").clicked() {
+                            ans.1 = Some(false);
+                            said.push(format!("{} NO GO", st.0));
+                        }
+                        ui.end_row();
+                    }
+                });
+                ui.separator();
+                let nogo: Vec<&str> = poll.iter().filter(|p| p.1 == Some(false)).map(|p| p.0.as_str()).collect();
+                let waiting = poll.iter().filter(|p| p.1.is_none()).count();
+                let go = poll.len() - nogo.len() - waiting;
+                let (text, colour) = if !nogo.is_empty() {
+                    (format!("NO GO: {}", nogo.join(", ")), p.bad)
+                } else if waiting == 0 && !poll.is_empty() {
+                    ("ALL GO".to_string(), p.good)
+                } else {
+                    (format!("{go} of {} go, {waiting} still to ask", poll.len()), p.text)
+                };
+                ui.label(RichText::new(text).font(dash::bold(18.0)).color(colour));
+                if ui.button(tr("New poll")).on_hover_text("Clear every answer, for the next step").clicked() {
+                    fresh = true;
+                }
+            });
+            let t_s = Some(models[self.active].health.t_vehicle_us as f64 / 1e6);
+            if fresh {
+                for p in &mut self.poll {
+                    p.1 = None;
+                }
+                self.asrun.log("poll", "", t_s, None, "new go/no-go poll", "");
+            }
+            for line in said {
+                self.asrun.log("poll", "", t_s, None, &format!("poll: {line}"), "");
+            }
+            if !open {
+                self.poll_open = false;
+            }
+        }
 
         // Popped-out pages. Each is a real window: move it to another monitor, resize it, close it.
         let mut closed = Vec::new();
@@ -3007,6 +3698,9 @@ fn step_value(probe: &dash::Ctx<'_>, h: &downrange_core::ipc::Hello, channel: Op
 }
 
 /// The same from the rings directly, at the held moment when the display is held.
+/// Narrowest window, in points, that opens the procedure panel on its own.
+const PROC_PANEL_MIN_WIDTH: f32 = 1400.0;
+
 fn step_value_now(m: &Model, h: &downrange_core::ipc::Hello, channel: Option<&str>, held_at: Option<i64>) -> String {
     let Some(c) = channel else { return String::new() };
     let Some(info) = h.channels.iter().find(|x| x.name == c) else {

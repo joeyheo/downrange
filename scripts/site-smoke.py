@@ -5,8 +5,9 @@
     python3 -m http.server -d site-dist 8080 --bind 127.0.0.1 &
     python3 scripts/site-smoke.py http://127.0.0.1:8080 out-dir
 
-Loads the page, takes the built-in sample through import, switches a limit on, plays, pauses,
-seeks, and checks that the page made no request to any other host. Exit code 0: all passed.
+Loads the page, takes the built-in sample through import (its training limits come ticked),
+plays, pauses, seeks, and checks that the page made no request to any other host. Exit code 0:
+all passed.
 """
 import asyncio
 import os
@@ -59,10 +60,10 @@ async def main():
         await page.wait_for_timeout(300)
         clock = await page.locator(".clock").inner_text()
         check(clock.startswith("30.0"), f"seek jumps to 30 s ({clock})")
-        # A suggested limit sits outside the file's own range, so it can't alarm on this file.
-        # What shows it is on: the alarm list stops saying that no limits are set.
-        alarms = await page.locator(".w", has_text="Alarms").inner_text()
-        check("Nothing is out of limits" in alarms, "the limit that was ticked is active")
+        # The sample is a training run: its limits come ticked, and the valve bus current is
+        # over its warn line for the whole burn (20 s to 45 s), so at 30 s it shows.
+        alarms = await page.locator(".w", has_text="Alarms").first.inner_text()
+        check("WARN" in alarms, "a training limit is tripped at 30 s")
         tabs = page.locator("#tabs button")
         for i in range(await tabs.count()):
             name = (await tabs.nth(i).inner_text()).strip()

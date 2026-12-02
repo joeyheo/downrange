@@ -139,8 +139,8 @@ Press "procedure" in the tab row for a side panel of steps.
   the step: `Tanks pressurised @ prop.lox_tank_p`.
 - Tick a step and it is stamped with the vehicle time.
 - "reset" unticks everything for the next run.
-- Turn on "edit" to reword, reorder or remove steps.
-- "save layout" keeps the list in the layout file, so whoever runs it next gets the same steps.
+- Turn on Layout, Edit this page to reword, reorder or remove steps.
+- Layout, Save layout keeps the list in the layout file, so whoever runs it next gets the same steps.
 
 ### The as-run record
 
@@ -159,9 +159,9 @@ The name is whatever was typed: there are no accounts, so it says who was at the
 
 ## Reading it outdoors or across a room
 
-"view" has three presets: outdoors (light background, larger text, thick plot lines), wall
+View settings (More, or V) has three presets: outdoors (light background, larger text, thick plot lines), wall
 screen, and desk. "Line thickness" and "Text size" under them set each part by hand, and
-"save layout" keeps them.
+Layout, Save layout keeps them.
 
 ## Connecting your own data
 

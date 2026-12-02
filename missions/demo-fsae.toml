@@ -168,6 +168,7 @@ rate_hz = 2
   states = { "0" = "PITS", "1" = "OUT_LAP", "2" = "RACING", "3" = "IN_LAP", "4" = "PARKED" }
   [[packet.field]]
   name = "lap"
+  label = "Laps completed"
   type = "u16"
   [[packet.field]]
   name = "lap_time"

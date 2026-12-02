@@ -87,7 +87,7 @@ fn open_file(name: &str, bytes: &[u8]) -> Result<App, String> {
     } else if lower.ends_with(".toml") {
         let t = text();
         if t.contains("downrange_layout") {
-            return Err(format!("{name} is a layout. Open the workspace it is for, then press edit to change its pages; layouts can't be loaded on their own here yet."));
+            return Err(format!("{name} is a layout. Open the workspace it is for, then use Layout, Edit this page to change its pages; layouts can't be loaded on their own here yet."));
         }
         intab::open_mission(name, &t)?
     } else if [".csv", ".tsv", ".txt"].iter().any(|e| lower.ends_with(e)) {

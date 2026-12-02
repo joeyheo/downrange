@@ -77,6 +77,13 @@ pub enum Kind {
     /// Laps against distance round the lap: a list of laps with sector times, the time gained
     /// or lost on one lap against another, and channels such as speed and throttle for both.
     Laps,
+    /// The run as a terminal shows it: every alarm and return to limits, sequence steps,
+    /// procedure ticks and notes, and link trouble, timestamped, newest at the bottom.
+    Log,
+    /// The overview: one tile per page with the worst limit state on it, out-of-limits pages
+    /// first. Quiet while everything is in limits. Clicking a tile opens that page. `channels`
+    /// may list page names to show only those.
+    Status,
 }
 
 /// A symbol on a schematic.
@@ -169,7 +176,7 @@ pub enum Show {
 }
 
 /// How the workstation looks. Everything here can also be changed in the "view" window and is
-/// written out by "save layout".
+/// written out by Layout, Save layout.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct UiSettings {
@@ -211,6 +218,9 @@ pub struct UiSettings {
     pub min_column_width: f32,
     /// Columns stop growing at this width, so a very wide window does not stretch widgets.
     pub max_column_width: f32,
+    /// Let a page scroll when the window is too small for it. Off: the page always fits the
+    /// window, and the widgets that matter least are hidden until there is room for them.
+    pub scroll: bool,
     /// Plot line colours, "#rrggbb". Empty: the built-in six.
     pub series: Vec<String>,
     /// Colour overrides, "#rrggbb", by name: text dim good warn bad panel grid track land background.
@@ -239,6 +249,7 @@ impl Default for UiSettings {
             gap: 8.0,
             min_column_width: 170.0,
             max_column_width: 900.0,
+            scroll: false,
             series: Vec::new(),
             colors: Default::default(),
         }
@@ -335,6 +346,11 @@ pub struct Widget {
     /// [columns, rows] this widget covers.
     #[serde(default = "one_by_one")]
     pub span: [usize; 2],
+    /// Which widgets stay when the window is too small for the whole page: 1 stays longest,
+    /// 3 goes first. Default: 1 for single readings, alarms and the overview, 2 for plots,
+    /// tables, maps and diagrams, 3 for text and the log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
     /// [column, row] of its top-left cell, counted from 0, when it has been put somewhere by
     /// hand. Without it the widget takes the first free spot. Ignored when a narrow window has
     /// dropped columns: then everything flows.
@@ -448,9 +464,80 @@ pub struct Widget {
     /// trajectory: open in the side view, height against distance from the pad.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub side: bool,
+    /// globe, map: where the orbit goes over the next revolution, and its period and height,
+    /// worked out from the fixes (two-body: no drag, no J2). Needs `alt`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub predict: bool,
+    /// globe, map: outline the ground that sees the spacecraft at least this many degrees above
+    /// the horizon. Needs `alt`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footprint_el: Option<f64>,
 }
 
 impl Widget {
+    /// Shortest this widget can be drawn, in points at text size 1, before its words collide
+    /// or its plot has no room left for data.
+    pub fn min_height(&self) -> f32 {
+        match self.kind {
+            Kind::Text => 20.0,
+            Kind::Light => 36.0,
+            Kind::Clock | Kind::Bar => 44.0,
+            Kind::Value => 52.0,
+            Kind::Stat | Kind::Status => 60.0,
+            Kind::Alarms | Kind::Log | Kind::Table => 72.0,
+            // A title, the header line, a lane and the time axis.
+            Kind::Timeline => 90.0,
+            Kind::Gauge => 96.0,
+            Kind::Plot | Kind::Camera => 100.0,
+            Kind::Horizon | Kind::Attitude => 110.0,
+            Kind::Map | Kind::Globe | Kind::Trajectory | Kind::Sky => 120.0,
+            Kind::Schematic | Kind::System => 140.0,
+            Kind::Laps => 160.0,
+        }
+    }
+
+    /// `priority`, or the default for its kind: 1 stays longest when space runs out.
+    pub fn keep(&self) -> u8 {
+        self.priority.map(|p| p.clamp(1, 3)).unwrap_or(match self.kind {
+            Kind::Value | Kind::Gauge | Kind::Light | Kind::Stat | Kind::Bar | Kind::Alarms | Kind::Status | Kind::Clock | Kind::Horizon => 1,
+            Kind::Text | Kind::Log => 3,
+            _ => 2,
+        })
+    }
+
+    /// Every channel this widget reads, with `.*` patterns expanded against `all`.
+    pub fn channel_names(&self, all: &[&str]) -> Vec<String> {
+        let mut out: Vec<String> = [
+            &self.channel,
+            &self.lat,
+            &self.lon,
+            &self.alt,
+            &self.color_by,
+            &self.heading,
+            &self.lap,
+            &self.lap_timer,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .chain(self.items.iter().filter_map(|i| i.channel.clone()))
+        .chain(self.angles.iter().flatten().cloned())
+        .chain(self.quat.iter().flatten().cloned())
+        .collect();
+        // An overview's `channels` names pages, not channels.
+        let lists: &[String] = if self.kind == Kind::Status { &[] } else { &self.channels };
+        for pat in lists {
+            if pat.ends_with(".*") {
+                out.extend(expand(pat, all.iter().copied()));
+            } else {
+                out.push(pat.clone());
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
     pub fn new(kind: Kind) -> Self {
         Widget {
             kind,
@@ -459,6 +546,7 @@ impl Widget {
             channels: Vec::new(),
             at: None,
             span: [1, 1],
+            priority: None,
             min: None,
             max: None,
             unit: None,
@@ -493,6 +581,8 @@ impl Widget {
             sectors: None,
             impact: false,
             side: false,
+            predict: false,
+            footprint_el: None,
         }
     }
     pub fn on(mut self, channel: &str) -> Self {
@@ -524,6 +614,11 @@ fn default_row() -> f32 {
 #[serde(deny_unknown_fields)]
 pub struct Page {
     pub name: String,
+    /// Put this page in a drop-down on the tab row under this name, with the other pages that
+    /// name it, instead of giving it a tab of its own. For detail pages an operator opens now
+    /// and then: `menu = "Channels"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu: Option<String>,
     /// Number of equal columns across the page.
     #[serde(default = "four")]
     pub columns: usize,
@@ -621,25 +716,86 @@ impl Page {
     /// How many columns fit in `width` points when none may be narrower than `min_column`.
     /// Never more than the page asks for, never fewer than one.
     pub fn fit_columns(&self, width: f32, gap: f32, min_column: f32) -> usize {
-        let fit = ((width + gap) / (min_column + gap)).floor();
-        (if fit.is_finite() { fit as usize } else { 1 }).clamp(1, self.columns.clamp(1, 12))
+        let full = self.columns.clamp(1, 12);
+        // Columns may go a quarter under the minimum before the page reflows: a laptop screen
+        // keeps the layout as drawn.
+        let fit = ((width + gap) / (min_column * 0.75 + gap)).floor();
+        let fit = (if fit.is_finite() { fit as usize } else { 1 }).clamp(1, full);
+        // Reflow to a third, a sixth or a half of the columns, so the spans of a twelve-column
+        // layout (3, 4, 6, 8, 9) still add up across a row and leave no holes.
+        let steps = [
+            Some(full),
+            full.is_multiple_of(3).then_some(full / 3),
+            full.is_multiple_of(6).then_some(full / 6),
+            (full.is_multiple_of(2) && !full.is_multiple_of(3)).then_some(full / 2),
+            Some(1),
+        ];
+        steps.into_iter().flatten().find(|&c| c <= fit).unwrap_or(1)
     }
 
     /// `place` with a different column count: a narrow window gets fewer columns and more rows.
     pub fn place_in(&self, columns: usize) -> (Vec<Cell>, usize) {
+        let (cells, rows) = self.place_some(columns, &vec![true; self.widgets.len()]);
+        (cells.into_iter().flatten().collect(), rows)
+    }
+
+    /// The page in a `width` by `height` space without scrolling. Every widget needs a
+    /// smallest readable height for its kind (`Widget::min_height`, times `text_scale`). When
+    /// the rows can't give every widget that much, the widgets that matter least are left out,
+    /// highest `priority` number first and later widgets before earlier ones, and the rest
+    /// flow up into the room they leave. At least one widget always stays.
+    pub fn fit(&self, width: f32, height: f32, gap: f32, min_column: f32, text_scale: f32) -> Fit {
+        let columns = self.fit_columns(width, gap, min_column);
+        let mut keep = vec![true; self.widgets.len()];
+        loop {
+            let (cells, rows) = self.place_some(columns, &keep);
+            let row_h = (height - gap * rows.saturating_sub(1) as f32) / rows.max(1) as f32;
+            let short: Vec<bool> = self
+                .widgets
+                .iter()
+                .zip(&cells)
+                .map(|(w, c)| c.is_some_and(|c| c.rows as f32 * row_h + gap * (c.rows as f32 - 1.0) < w.min_height() * text_scale))
+                .collect();
+            let kept = keep.iter().filter(|k| **k).count();
+            if !short.contains(&true) || kept <= 1 {
+                return Fit { columns, cells, rows };
+            }
+            // From the least important widgets still showing, the last one that is too short,
+            // or the last one if none of them is.
+            let worst = (0..keep.len()).filter(|&k| keep[k]).map(|k| self.widgets[k].keep()).max().unwrap_or(1);
+            let class: Vec<usize> = (0..keep.len()).filter(|&k| keep[k] && self.widgets[k].keep() == worst).collect();
+            let k = class.iter().rev().find(|&&k| short[k]).or(class.last()).copied();
+            match k {
+                Some(k) => keep[k] = false,
+                None => return Fit { columns, cells, rows },
+            }
+        }
+    }
+
+    /// `place_in` for the widgets marked in `keep`; the others get no cell.
+    pub fn place_some(&self, columns: usize, keep: &[bool]) -> (Vec<Option<Cell>>, usize) {
         let columns = columns.clamp(1, 12);
         let mut taken: Vec<Vec<bool>> = Vec::new();
         let mut cells: Vec<Option<Cell>> = vec![None; self.widgets.len()];
         // Widgets placed by hand go first, in file order, each at its own cell or the nearest
         // free one below it. The rest then flow into the first free spots around them.
-        let pinned = columns == self.columns.clamp(1, 12);
+        // With widgets left out, the rest flow up into the room they leave.
+        let pinned = columns == self.columns.clamp(1, 12) && keep.iter().all(|k| *k);
         for pass in [true, false] {
             for (k, w) in self.widgets.iter().enumerate() {
                 let at = w.at.filter(|_| pinned);
-                if at.is_some() != pass {
+                if at.is_some() != pass || !keep.get(k).copied().unwrap_or(true) {
                     continue;
                 }
-                let cols = w.span[0].clamp(1, columns);
+                // Fewer columns than laid out: each widget keeps its share of the width, so a
+                // quarter-width widget stays a quarter and the rows still fill, instead of every
+                // span being cut to the new width and leaving holes beside wide widgets.
+                let full = self.columns.clamp(1, 12);
+                let cols = if columns < full {
+                    ((w.span[0] as f32 * columns as f32 / full as f32).round() as usize).clamp(1, columns)
+                } else {
+                    w.span[0].clamp(1, columns)
+                };
                 let rows = w.span[1].clamp(1, 12);
                 let mut row = at.map_or(0, |a| a[1].min(500));
                 let only = at.map(|a| a[0].min(columns - cols));
@@ -662,9 +818,42 @@ impl Page {
                 cells[k] = Some(cell);
             }
         }
-        let cells: Vec<Cell> = cells.into_iter().flatten().collect();
-        let used = cells.iter().map(|c| c.row + c.rows).max().unwrap_or(0);
+        let used = cells.iter().flatten().map(|c| c.row + c.rows).max().unwrap_or(0);
+        if !pinned {
+            // Widgets left out, or a narrower window, leave holes. The widgets beside a hole
+            // grow into it: down first, then right, so nothing sits next to dead space.
+            for _ in 0..2 {
+                for cell in cells.iter_mut() {
+                    let Some(c) = cell else { continue };
+                    while c.row + c.rows < used && taken[c.row + c.rows][c.col..c.col + c.cols].iter().all(|t| !t) {
+                        taken[c.row + c.rows][c.col..c.col + c.cols].fill(true);
+                        c.rows += 1;
+                    }
+                    while c.col + c.cols < columns && (c.row..c.row + c.rows).all(|y| !taken[y][c.col + c.cols]) {
+                        for row in taken.iter_mut().skip(c.row).take(c.rows) {
+                            row[c.col + c.cols] = true;
+                        }
+                        c.cols += 1;
+                    }
+                }
+            }
+        }
         (cells, used)
+    }
+}
+
+/// A page fitted to a window: one cell per widget, `None` for those left out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fit {
+    pub columns: usize,
+    pub cells: Vec<Option<Cell>>,
+    pub rows: usize,
+}
+
+impl Fit {
+    /// Indexes of the widgets left out.
+    pub fn hidden(&self) -> Vec<usize> {
+        self.cells.iter().enumerate().filter(|(_, c)| c.is_none()).map(|(k, _)| k).collect()
     }
 }
 
@@ -772,6 +961,20 @@ impl Layout {
                         Err(format!("page '{}': a {:?} widget needs {what}", p.name, w.kind).to_lowercase())
                     }
                 };
+                if (w.predict || w.footprint_el.is_some()) && w.alt.is_none() {
+                    return Err(format!(
+                        "page '{}': predict and footprint_el need alt = \"...\" as well as lat and lon",
+                        p.name
+                    ));
+                }
+                if let Some(el) = w.footprint_el {
+                    if !(0.0..90.0).contains(&el) {
+                        return Err(format!(
+                            "page '{}': footprint_el is an elevation in degrees, from 0 up to 90, not {el}",
+                            p.name
+                        ));
+                    }
+                }
                 if w.impact && w.alt.is_none() {
                     return Err(format!("page '{}': the impact point needs alt = \"...\" as well as lat and lon", p.name));
                 }
@@ -802,7 +1005,7 @@ impl Layout {
                     Kind::Trajectory | Kind::Globe => need(w.lat.is_some() && w.lon.is_some() && w.alt.is_some(), "lat, lon and alt")?,
                     Kind::Attitude => need(w.quat.is_some(), "quat = [w, x, y, z]")?,
                     Kind::Text => need(w.text.is_some(), "text = \"...\"")?,
-                    Kind::Alarms => {}
+                    Kind::Alarms | Kind::Log | Kind::Status => {}
                     Kind::Camera => {
                         need(
                             w.source.as_deref().is_some_and(|s| !s.trim().is_empty()),
@@ -896,7 +1099,7 @@ impl Layout {
         let has = |n: &str| hello.channels.iter().any(|c| c.name == n);
         let mut out = Vec::new();
         for p in &self.pages {
-            for w in &p.widgets {
+            for w in p.widgets.iter().filter(|w| w.kind != Kind::Status) {
                 let items = w.items.iter().filter_map(|i| i.channel.clone());
                 let singles = [&w.channel, &w.lat, &w.lon, &w.alt, &w.color_by, &w.heading, &w.lap, &w.lap_timer]
                     .into_iter()
@@ -940,6 +1143,7 @@ impl Layout {
 
         let mut overview = Page {
             name: "Overview".into(),
+            menu: None,
             columns: 6,
             row_height: 120.0,
             widgets: Vec::new(),
@@ -973,6 +1177,7 @@ impl Layout {
         if pos.is_some() || att.is_some() {
             let mut page = Page {
                 name: "Map & 3-D".into(),
+                menu: None,
                 columns: 6,
                 row_height: 210.0,
                 widgets: Vec::new(),
@@ -1087,8 +1292,50 @@ pub fn convert(v: f64, from: &str, to: &str) -> Option<f64> {
     (a.1 == b.1).then(|| v * a.2 / b.2)
 }
 
+/// A page's status rolled up, as an overview shows it: the worst limit level of any channel on
+/// it (0 in limits, 1 warning, 2 alarm) and the channels out of limits, worst first.
+pub fn rollup(page: &Page, all: &[&str], level_of: impl Fn(&str) -> u8) -> (u8, Vec<String>) {
+    let mut out: Vec<(u8, String)> = Vec::new();
+    for w in &page.widgets {
+        for n in w.channel_names(all) {
+            let l = level_of(&n);
+            if l > 0 && !out.iter().any(|o| o.1 == n) {
+                out.push((l, n));
+            }
+        }
+    }
+    out.sort_by_key(|o| std::cmp::Reverse(o.0));
+    (out.first().map_or(0, |o| o.0), out.into_iter().map(|o| o.1).collect())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_page_rolls_up_to_its_worst_channel() {
+        let toml = r#"
+[[page]]
+name = "Engine"
+  [[page.widget]]
+  kind = "table"
+  channels = ["eng.*", "fuel.p"]
+  [[page.widget]]
+  kind = "value"
+  channel = "eng.oil_t"
+"#;
+        let l: Layout = toml::from_str(toml).unwrap();
+        let all = ["eng.oil_t", "eng.oil_p", "fuel.p", "cell.v"];
+        let level = |n: &str| match n {
+            "eng.oil_p" => 1,
+            "fuel.p" => 2,
+            "cell.v" => 2,
+            _ => 0,
+        };
+        let (worst, out) = rollup(&l.pages[0], &all, level);
+        assert_eq!(worst, 2);
+        // Worst first; cell.v is not on this page.
+        assert_eq!(out, vec!["fuel.p".to_string(), "eng.oil_p".to_string()]);
+    }
+
     use super::*;
 
     #[test]
@@ -1170,6 +1417,7 @@ columns = 3
         let w = |c, r| Widget::new(Kind::Alarms).span(c, r);
         let page = Page {
             name: "p".into(),
+            menu: None,
             columns: 4,
             row_height: 100.0,
             widgets: vec![w(2, 2), w(1, 1), w(1, 1), w(3, 1), w(1, 1), w(9, 1)],
@@ -1193,11 +1441,71 @@ columns = 3
     }
 
     #[test]
+    fn a_page_too_big_for_its_window_leaves_out_widgets_instead_of_shrinking_them() {
+        let page = Page {
+            name: "p".into(),
+            menu: None,
+            columns: 2,
+            row_height: 100.0,
+            widgets: vec![
+                Widget::new(Kind::Value), // keep 1
+                Widget::new(Kind::Plot),  // keep 2
+                Widget::new(Kind::Log),   // keep 3
+                Widget::new(Kind::Plot),  // keep 2
+                Widget {
+                    priority: Some(1),
+                    ..Widget::new(Kind::Plot)
+                }, // set to 1
+                Widget::new(Kind::Value), // keep 1
+            ],
+        };
+        // Room for everything: two columns, three rows of plots at 100 points or more.
+        let f = page.fit(600.0, 340.0, 8.0, 170.0, 1.0);
+        assert_eq!((f.hidden(), f.columns, f.rows), (vec![], 2, 3));
+        // Room for two rows of plots: the log goes first, then the later of the plots left at
+        // priority 2. The one set to priority 1 stays.
+        let f = page.fit(600.0, 220.0, 8.0, 170.0, 1.0);
+        assert_eq!((f.hidden(), f.rows), (vec![2, 3], 2));
+        // Bigger text needs taller widgets, so more go.
+        let f = page.fit(600.0, 220.0, 8.0, 170.0, 1.6);
+        assert!(f.hidden().len() > 2 && !f.hidden().contains(&0), "{:?}", f.hidden());
+        // However small the window, one widget always stays.
+        let f = page.fit(600.0, 10.0, 8.0, 170.0, 1.0);
+        assert_eq!(f.cells.iter().flatten().count(), 1);
+        assert!(f.cells[0].is_some(), "the first of the most important");
+    }
+
+    #[test]
+    fn widgets_left_beside_a_gap_grow_into_it() {
+        let w = |c, r| Widget::new(Kind::Value).span(c, r);
+        let page = Page {
+            name: "p".into(),
+            menu: None,
+            columns: 4,
+            row_height: 100.0,
+            widgets: vec![w(2, 2), w(2, 1), w(2, 1)],
+        };
+        // The middle one left out: the one below it moves up and the hole it leaves is taken
+        // by its neighbour growing down. No cell of the grid is left empty.
+        let (cells, rows) = page.place_some(4, &[true, false, true]);
+        let at = |i: usize| cells[i].map(|c| (c.col, c.row, c.cols, c.rows));
+        assert_eq!((at(0), at(1), at(2), rows), (Some((0, 0, 2, 2)), None, Some((2, 0, 2, 2)), 2));
+    }
+
+    #[test]
+    fn scrolling_is_off_unless_asked_for() {
+        assert!(!UiSettings::default().scroll);
+        let l = Layout::from_toml("[ui]\nscroll = true\n[[page]]\nname = \"P\"\n").unwrap();
+        assert!(l.ui.scroll);
+    }
+
+    #[test]
     fn a_widget_put_somewhere_by_hand_stays_there_and_the_rest_flow_around_it() {
         let w = |c, r| Widget::new(Kind::Alarms).span(c, r);
         let pin = |c, r, at: [usize; 2]| Widget { at: Some(at), ..w(c, r) };
         let mut page = Page {
             name: "p".into(),
+            menu: None,
             columns: 4,
             row_height: 100.0,
             // The pinned one is last in the file and still gets its cell first.
@@ -1221,10 +1529,11 @@ columns = 3
         assert_eq!(at(&cells, 0), (1, 0, 2, 1));
         assert_eq!(at(&cells, 1), (1, 1, 2, 1));
         assert_eq!(at(&cells, 2), (2, 2, 2, 1));
-        // A narrow window that drops columns ignores the pins and flows everything.
+        // A narrow window that drops columns ignores the pins and flows everything, each
+        // widget keeping at least one column.
         page.widgets = vec![w(1, 1), pin(2, 1, [2, 5])];
         let (cells, rows) = page.place_in(2);
-        assert_eq!((at(&cells, 0), at(&cells, 1), rows), ((0, 0, 1, 1), (0, 1, 2, 1), 2));
+        assert_eq!((at(&cells, 0), at(&cells, 1), rows), ((0, 0, 1, 1), (1, 0, 1, 1), 1));
     }
 
     #[test]
@@ -1328,20 +1637,23 @@ columns = 3
     fn a_narrow_window_gets_fewer_columns_and_never_none() {
         let mut p = Page {
             name: "p".into(),
+            menu: None,
             columns: 6,
             row_height: 100.0,
             widgets: (0..6).map(|_| Widget::new(Kind::Alarms)).collect(),
         };
         p.widgets[0].span = [4, 1];
         assert_eq!(p.fit_columns(1600.0, 8.0, 170.0), 6, "wide: what the page asked for");
-        assert_eq!(p.fit_columns(640.0, 8.0, 170.0), 3);
+        // Narrower: a third of the columns, so a six-column page's spans still add up.
+        assert_eq!(p.fit_columns(640.0, 8.0, 170.0), 2);
         assert_eq!(p.fit_columns(100.0, 8.0, 170.0), 1);
         for w in [0.0, -5.0, f32::NAN, f32::INFINITY] {
             assert!((1..=6).contains(&p.fit_columns(w, 8.0, 170.0)), "width {w}");
         }
-        // A widget wider than the page is narrowed to fit, and nothing overlaps.
+        // With half the columns, each widget keeps its share of the width: four of six becomes
+        // two of three. Nothing overlaps.
         let (cells, rows) = p.place_in(3);
-        assert_eq!((cells[0].cols, rows), (3, 3));
+        assert_eq!((cells[0].cols, rows), (2, 3));
         for (i, a) in cells.iter().enumerate() {
             assert!(a.col + a.cols <= 3);
             for b in &cells[..i] {

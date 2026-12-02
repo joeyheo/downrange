@@ -591,13 +591,14 @@ mod tests {
             // The layout is self-contained: nothing in it points outside the folder.
             let layout = std::fs::read_to_string(dir.join("layout.toml")).unwrap();
             assert!(!layout.contains("../"), "{} points outside its folder", t.id);
-            // The first page has a spatial view, a plot and the alarm list on it.
+            // The first page has a spatial view, a plot and the alarm list on it: an alarms
+            // widget, or the run log, which carries every alarm change and more.
             let first = layout.split("[[page]]").nth(1).unwrap();
             let spatial = ["trajectory", "globe", "attitude", "schematic", "system", "map", "sky", "horizon"]
                 .iter()
                 .any(|k| first.contains(&format!("kind = \"{k}\"")));
             assert!(
-                spatial && first.contains("kind = \"plot\"") && first.contains("kind = \"alarms\""),
+                spatial && first.contains("kind = \"plot\"") && (first.contains("kind = \"alarms\"") || first.contains("kind = \"log\"")),
                 "{}",
                 t.id
             );

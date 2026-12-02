@@ -17,11 +17,13 @@ use downrange_ui::layout::{self, Kind, Page, UiSettings, Widget};
 use downrange_ui::link::Model;
 use downrange_ui::mesh::{self, Mesh};
 use downrange_ui::ops;
+use downrange_ui::orbit;
 use downrange_ui::view::{self, STALE_US};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use egui_plot::{GridMark, HLine, Line, LineStyle, Plot, PlotBounds, PlotPoint, Points, Text, VLine};
 
 mod lapview;
+mod logview;
 mod mapview;
 mod trajview;
 
@@ -68,6 +70,7 @@ struct Style {
     hints: bool,
     min_column: f32,
     max_column: f32,
+    scroll: bool,
 }
 
 static STYLE: RwLock<Style> = RwLock::new(Style {
@@ -83,6 +86,7 @@ static STYLE: RwLock<Style> = RwLock::new(Style {
     hints: true,
     min_column: 170.0,
     max_column: 900.0,
+    scroll: false,
 });
 
 /// Take the look from the layout's settings. Call after loading or changing them.
@@ -104,6 +108,7 @@ pub fn restyle(ui: &UiSettings, brand: &layout::Brand) {
     st.hints = ui.hints;
     st.min_column = ui.min_column_width;
     st.max_column = ui.max_column_width;
+    st.scroll = ui.scroll;
 }
 
 /// Thickness for plotted data lines, from the layout's settings.
@@ -112,37 +117,40 @@ pub fn line_width() -> f32 {
 }
 
 pub fn pal() -> Pal {
+    // Grey surfaces, as process-control and space-operations guidance asks (ISA-101, the ASM
+    // Consortium, Astro UXDS): normal is quiet, so the only saturated colours on a screen are
+    // a limit crossed or the data itself. Status colours are never used for data series.
     let mut p = if is_light() {
         Pal {
-            text: Color32::from_rgb(30, 32, 36),
-            dim: Color32::from_rgb(120, 124, 130),
-            good: Color32::from_rgb(30, 130, 60),
-            warn: Color32::from_rgb(190, 120, 0),
-            bad: Color32::from_rgb(200, 40, 30),
-            panel: Color32::from_rgb(238, 239, 241),
-            grid: Color32::from_rgb(200, 203, 208),
-            estimated: Color32::from_rgb(60, 60, 60),
-            track: Color32::from_rgb(20, 100, 200),
-            land: Color32::from_rgb(110, 120, 110),
-            background: Color32::from_rgb(246, 247, 249),
-            accent: Color32::from_rgb(20, 100, 200),
+            text: Color32::from_rgb(24, 27, 31),
+            dim: Color32::from_rgb(88, 95, 104),
+            good: Color32::from_rgb(26, 122, 58),
+            warn: Color32::from_rgb(178, 106, 0),
+            bad: Color32::from_rgb(198, 28, 28),
+            panel: Color32::from_rgb(236, 238, 240),
+            grid: Color32::from_rgb(190, 195, 201),
+            estimated: Color32::from_rgb(50, 54, 60),
+            track: Color32::from_rgb(24, 96, 186),
+            land: Color32::from_rgb(120, 128, 122),
+            background: Color32::from_rgb(214, 218, 222),
+            accent: Color32::from_rgb(24, 96, 186),
         }
     } else {
         Pal {
-            // A cool, low-glare dark: near-black background, panels one step up, hairline borders.
-            // Status colours are the brightest things on the screen, on purpose.
-            text: Color32::from_rgb(222, 227, 233),
-            dim: Color32::from_rgb(122, 133, 146),
-            good: Color32::from_rgb(64, 204, 140),
-            warn: Color32::from_rgb(245, 184, 61),
-            bad: Color32::from_rgb(255, 92, 87),
-            panel: Color32::from_rgb(19, 23, 29),
-            grid: Color32::from_rgb(42, 49, 58),
+            // Charcoal, not black: a dark control room's grey, with panels a step lighter and
+            // hairline edges.
+            text: Color32::from_rgb(221, 225, 230),
+            dim: Color32::from_rgb(141, 149, 160),
+            good: Color32::from_rgb(98, 200, 122),
+            warn: Color32::from_rgb(255, 179, 2),
+            bad: Color32::from_rgb(255, 72, 66),
+            panel: Color32::from_rgb(37, 41, 47),
+            grid: Color32::from_rgb(58, 64, 72),
             estimated: Color32::from_rgb(235, 238, 242),
-            track: Color32::from_rgb(77, 163, 255),
-            land: Color32::from_rgb(104, 128, 116),
-            background: Color32::from_rgb(11, 13, 17),
-            accent: Color32::from_rgb(77, 163, 255),
+            track: Color32::from_rgb(92, 176, 255),
+            land: Color32::from_rgb(128, 142, 136),
+            background: Color32::from_rgb(27, 30, 35),
+            accent: Color32::from_rgb(92, 176, 255),
         }
     };
     let st = STYLE.read().unwrap();
@@ -167,20 +175,34 @@ pub fn pal() -> Pal {
     p
 }
 
+/// Data colours, in order. None is red, amber or green, the colours a limit uses, so a trace
+/// can never be mistaken for an alarm.
 const SERIES: [Color32; 6] = [
-    Color32::from_rgb(100, 170, 255),
-    Color32::from_rgb(240, 150, 70),
-    Color32::from_rgb(140, 200, 120),
-    Color32::from_rgb(200, 130, 220),
-    Color32::from_rgb(230, 200, 90),
-    Color32::from_rgb(110, 200, 200),
+    Color32::from_rgb(92, 176, 255),
+    Color32::from_rgb(190, 146, 255),
+    Color32::from_rgb(255, 128, 196),
+    Color32::from_rgb(70, 206, 198),
+    Color32::from_rgb(226, 230, 236),
+    Color32::from_rgb(150, 160, 255),
+];
+const SERIES_LIGHT: [Color32; 6] = [
+    Color32::from_rgb(24, 96, 186),
+    Color32::from_rgb(118, 66, 196),
+    Color32::from_rgb(186, 36, 128),
+    Color32::from_rgb(0, 124, 118),
+    Color32::from_rgb(56, 60, 66),
+    Color32::from_rgb(66, 76, 196),
 ];
 
 /// Colour of the k-th line or state.
 pub fn series_color(k: usize) -> Color32 {
     let st = STYLE.read().unwrap();
     if st.series.is_empty() {
-        SERIES[k % SERIES.len()]
+        if is_light() {
+            SERIES_LIGHT[k % SERIES_LIGHT.len()]
+        } else {
+            SERIES[k % SERIES.len()]
+        }
     } else {
         st.series[k % st.series.len()]
     }
@@ -226,8 +248,21 @@ pub struct DashState {
     map_cams: HashMap<(usize, usize), mapview::MapCam>,
     /// Laps picked on each lap chart: (lap A, lap B) by the time each started.
     lap_pick: HashMap<(usize, usize), (Option<i64>, Option<i64>)>,
+    /// Which lines each run log shows: everything, or one kind.
+    log_filter: HashMap<(usize, usize), u8>,
     /// Trajectory widgets switched away from the view their layout opens them in.
     side_views: std::collections::HashSet<(usize, usize)>,
+    /// A channel clicked for its detail: (vehicle number, channel). Taken by the app.
+    pub inspect: Option<(usize, String)>,
+    /// A page an overview tile asked to open, by name. Taken by the app.
+    pub goto: Option<String>,
+    /// Every page's status for the overview and the tabs: (name, worst level, channels out
+    /// of limits, whether it is itself an overview), in page order. Filled by the app each frame.
+    pub rollup: Vec<(String, u8, Vec<String>, bool)>,
+    /// A widget left out to fit the window, opened on its own: (page key, widget index).
+    popout: Option<(usize, usize)>,
+    /// Window height not given to the page while operating: bars, clocks, tabs.
+    page_chrome: Option<f32>,
 }
 
 impl DashState {
@@ -428,12 +463,49 @@ pub struct OpsCtx {
     pub run_started: Option<i64>,
     /// When new telemetry last reached the screen, for the data-age clock.
     pub last_data: Option<web_time::Instant>,
+    /// Sequence steps, link trouble and as-run lines for the run log. Alarm changes come
+    /// from the daemon's own log.
+    pub log: Vec<LogLine>,
 }
 
-fn mono(size: f32) -> FontId {
-    FontId::monospace(size * STYLE.read().unwrap().text_scale)
+/// What a run log line is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogTag {
+    Alarm,
+    Warn,
+    Ok,
+    Step,
+    Proc,
+    Note,
+    Limits,
+    /// Data lost or unusable on the link.
+    Lost,
+    /// The link went quiet or came back.
+    Link,
 }
-fn prop(size: f32) -> FontId {
+
+#[derive(Clone, Debug)]
+pub struct LogLine {
+    /// Vehicle time, microseconds. None for a line with no vehicle time.
+    pub t_us: Option<i64>,
+    pub tag: LogTag,
+    pub text: String,
+}
+
+/// Figures. From 18 points up, bold: a readout meant to be read from across the room.
+pub(crate) fn mono(size: f32) -> FontId {
+    let family = if size >= 18.0 {
+        crate::fonts::mono_bold()
+    } else {
+        egui::FontFamily::Monospace
+    };
+    FontId::new(size * STYLE.read().unwrap().text_scale, family)
+}
+/// Bold text: titles.
+pub(crate) fn bold(size: f32) -> FontId {
+    FontId::new(size * STYLE.read().unwrap().text_scale, crate::fonts::bold())
+}
+pub(crate) fn prop(size: f32) -> FontId {
     FontId::proportional(size * STYLE.read().unwrap().text_scale)
 }
 
@@ -457,43 +529,86 @@ pub fn page(ui: &mut egui::Ui, cxs: &[Ctx<'_>], cx: &Ctx<'_>, page: &Page, page_
     };
     let mut actions = Vec::new();
     state.editing = edit;
-    // Operating, the page fills the window exactly and never scrolls: every widget stays where
-    // the operator expects it. Editing or analysing, rows keep their set height and the page
-    // scrolls if it is taller than the window.
-    let locked = !edit && !cx.analyze();
-    let avail_h = ui.available_height();
+    let scroll = STYLE.read().unwrap().scroll;
+    // The page fills the window and never scrolls, unless it is being edited or Settings says
+    // pages may scroll. Each kind of widget has a smallest readable height. When the window
+    // can't give every widget that, the widgets that matter least are left out, so the rest
+    // stay readable instead of all shrinking until their words collide. With scrolling on, no
+    // row gets shorter than three quarters of the layout's row height.
+    let mut avail = ui.available_size();
+    // Editing adds a toolbar above the page. Judge what fits by the height the page gets
+    // while operating, measured the last time it was drawn that way.
+    let window_h = ui.ctx().content_rect().height();
+    if edit {
+        if let Some(chrome) = state.page_chrome {
+            avail.y = window_h - chrome;
+        }
+    } else {
+        state.page_chrome = Some(window_h - avail.y);
+    }
+    let floor = (page.row_height * 0.75).max(30.0);
+    let strip = 28.0;
+    let text_scale = STYLE.read().unwrap().text_scale;
+    let fitted = |h: f32| page.fit(avail.x.max(1.0), h.max(1.0), gap, min_column, text_scale);
+    let mut fit = fitted(avail.y);
+    if !fit.hidden().is_empty() {
+        // Room for the line that names what was left out.
+        fit = fitted(avail.y - strip);
+    }
+    let left_out = if scroll { Vec::new() } else { fit.hidden() };
+    let scrolls = edit || scroll;
+    let area_h = if scrolls || left_out.is_empty() { avail.y } else { avail.y - strip };
     egui::ScrollArea::vertical()
+        .id_salt(("page", page_key))
         .auto_shrink([false, false])
-        .scroll_source(if locked {
-            egui::scroll_area::ScrollSource::NONE
-        } else {
+        .max_height(area_h.max(1.0))
+        .scroll_source(if scrolls {
             egui::scroll_area::ScrollSource::ALL
-        })
-        .scroll_bar_visibility(if locked {
-            egui::scroll_area::ScrollBarVisibility::AlwaysHidden
         } else {
+            egui::scroll_area::ScrollSource::NONE
+        })
+        .scroll_bar_visibility(if scrolls {
             egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+        } else {
+            egui::scroll_area::ScrollBarVisibility::AlwaysHidden
         })
         .show(ui, |ui| {
+            if edit && !left_out.is_empty() {
+                let names: Vec<String> = left_out.iter().map(|k| widget_name(&page.widgets[*k])).collect();
+                ui.label(
+                    egui::RichText::new(format!(
+                        "At this window size {} of {} widgets don't fit and are left out while operating: {}. Remove or shrink some, or set priority 1 on the ones that must stay.",
+                        left_out.len(),
+                        page.widgets.len(),
+                        names.join(", ")
+                    ))
+                    .color(pal().warn),
+                );
+            }
             let width = ui.available_width().max(1.0);
             // Responsive: a narrow window gets fewer columns, a very wide one stops stretching.
-            let columns = page.fit_columns(width, gap, min_column);
-            let (cells, rows) = page.place_in(columns);
-            let fill = ((avail_h - gap * rows.saturating_sub(1) as f32) / rows.max(1) as f32).max(8.0);
+            let (columns, cells, rows) = if scrolls {
+                let columns = page.fit_columns(width, gap, min_column);
+                let (cells, rows) = page.place_some(columns, &vec![true; page.widgets.len()]);
+                (columns, cells, rows)
+            } else {
+                (fit.columns, fit.cells.clone(), fit.rows)
+            };
+            let fill = ((area_h - gap * rows.saturating_sub(1) as f32) / rows.max(1) as f32).max(8.0);
             let row_h = if edit {
                 page.row_height
-            } else if locked {
-                fill
+            } else if scroll {
+                fill.max(floor)
             } else {
-                fill.max(page.row_height)
+                fill
             };
             let cell_w = ((width - gap * (columns as f32 - 1.0)) / columns as f32).clamp(1.0, max_column);
             let used = cell_w * columns as f32 + gap * (columns as f32 - 1.0);
             let left = ((width - used) / 2.0).max(0.0);
             let total_h = rows as f32 * row_h + gap * rows.saturating_sub(1) as f32;
             let (area, _) = ui.allocate_exact_size(Vec2::new(width, total_h.max(1.0)), Sense::hover());
-            let mut rects = Vec::with_capacity(cells.len());
             for (k, (w, c)) in page.widgets.iter().zip(&cells).enumerate() {
+                let Some(c) = c else { continue };
                 let min = Pos2::new(
                     area.min.x + left + c.col as f32 * (cell_w + gap),
                     area.min.y + c.row as f32 * (row_h + gap),
@@ -503,7 +618,6 @@ pub fn page(ui: &mut egui::Ui, cxs: &[Ctx<'_>], cx: &Ctx<'_>, page: &Page, page_
                     c.rows as f32 * row_h + gap * (c.rows as f32 - 1.0),
                 );
                 let rect = Rect::from_min_size(min, size);
-                rects.push(rect);
                 if !ui.is_rect_visible(rect) {
                     continue;
                 }
@@ -524,6 +638,14 @@ pub fn page(ui: &mut egui::Ui, cxs: &[Ctx<'_>], cx: &Ctx<'_>, page: &Page, page_
                 }
                 if edit {
                     edit_bar(ui, w, k, columns, rect, page_key, state, &mut actions);
+                    if left_out.contains(&k) {
+                        let p = pal();
+                        dashed(ui.painter(), rect.shrink(3.0), Stroke::new(1.5, p.warn));
+                        let tag = ui.painter().layout_no_wrap("left out at this window size".into(), prop(11.0), p.warn);
+                        let at = Rect::from_min_size(rect.left_bottom() + Vec2::new(8.0, -12.0 - tag.size().y), tag.size() + Vec2::new(8.0, 4.0));
+                        ui.painter().rect_filled(at, 3.0, p.panel);
+                        ui.painter().galley(at.min + Vec2::new(4.0, 2.0), tag, p.warn);
+                    }
                 }
                 if let Some(v) = state.systems.get_mut(&(page_key, k)).filter(|v| v.places_changed) {
                     v.places_changed = false;
@@ -563,12 +685,93 @@ pub fn page(ui: &mut egui::Ui, cxs: &[Ctx<'_>], cx: &Ctx<'_>, page: &Page, page_
                         }
                     }
                 }
-                if ui.button(tr("add widget")).clicked() {
+                // A page that already leaves widgets out at this size takes no more.
+                let full = !left_out.is_empty();
+                let add = ui
+                    .add_enabled(!full, egui::Button::new(tr("add widget")))
+                    .on_disabled_hover_text("This page is full at this window size. Remove a widget or make one smaller first, or turn on Let pages scroll in Settings.");
+                if add.clicked() {
                     actions.push(Action::Add);
                 }
             }
         });
+    if !scrolls && !left_out.is_empty() {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(tr("Left out to fit this window:")).color(pal().dim))
+                .on_hover_text("Widen the window to bring them back, or turn on Let pages scroll in Settings.");
+            // As many names as fit on the line; the rest under "N more".
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let pad = ui.spacing().button_padding.x * 2.0 + ui.spacing().item_spacing.x;
+            let mut room = ui.available_width() - 90.0;
+            let mut shown = 0;
+            for &k in &left_out {
+                let name = widget_name(&page.widgets[k]);
+                let w = ui.painter().layout_no_wrap(name.clone(), font.clone(), Color32::WHITE).size().x + pad;
+                let last = shown + 1 == left_out.len();
+                if w > room + if last { 90.0 } else { 0.0 } {
+                    break;
+                }
+                room -= w;
+                shown += 1;
+                if ui.small_button(name).on_hover_text("Open it in its own window").clicked() {
+                    state.popout = Some((page_key, k));
+                }
+            }
+            if shown < left_out.len() {
+                ui.menu_button(format!("{} more", left_out.len() - shown), |ui| {
+                    for &k in &left_out[shown..] {
+                        if ui.button(widget_name(&page.widgets[k])).clicked() {
+                            state.popout = Some((page_key, k));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+    }
+    // A left-out widget opened on its own, over the page.
+    if let Some((key, k)) = state.popout.filter(|(key, _)| *key == page_key) {
+        match page.widgets.get(k) {
+            Some(w) if !edit => {
+                let mut open = true;
+                let ctx = ui.ctx().clone();
+                egui::Window::new(widget_name(w))
+                    .open(&mut open)
+                    .resizable(true)
+                    .default_size([560.0, 340.0])
+                    .show(&ctx, |ui| {
+                        let (rect, _) = ui.allocate_exact_size(ui.available_size().max(Vec2::new(240.0, 140.0)), Sense::hover());
+                        let target = w.vehicle.as_deref().and_then(|v| pick(cxs, v)).unwrap_or(cx);
+                        widget(ui, target, w, rect, (key, k), state);
+                    });
+                if !open {
+                    state.popout = None;
+                }
+            }
+            _ => state.popout = None,
+        }
+    }
     actions
+}
+
+/// A dashed outline round `r`.
+fn dashed(painter: &egui::Painter, r: Rect, stroke: Stroke) {
+    let c = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+    painter.extend(egui::Shape::dashed_line(&c, stroke, 6.0, 4.0));
+}
+
+/// What to call a widget where it has to be named: its title, or what kind it is.
+fn widget_name(w: &Widget) -> String {
+    match w.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => t.to_string(),
+        None => {
+            let kind = format!("{:?}", w.kind).to_lowercase();
+            match w.channel.as_deref() {
+                Some(c) => format!("{kind} {c}"),
+                None => kind,
+            }
+        }
+    }
 }
 
 /// The strip of edit controls over a widget: drag handle, move, resize, edit, delete.
@@ -643,6 +846,8 @@ fn default_title(w: &Widget) -> String {
         Kind::Horizon => tr("Attitude").into(),
         Kind::Sky => "Sky".into(),
         Kind::Laps => tr("Laps").into(),
+        Kind::Status => "Status".into(),
+        Kind::Log => tr("Run log").into(),
     }
 }
 
@@ -659,18 +864,23 @@ fn widget(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, rect: Rect, key: (usize, 
     // Small widgets give up their padding before they give up their content.
     let mut body = rect.shrink(if rect.width() < 120.0 || rect.height() < 70.0 { 3.0 } else { 8.0 });
     if titles && !title.is_empty() && w.kind != Kind::Text && body.height() > 44.0 {
-        // Small capitals in the dim colour: a label, not content.
-        painter.text(body.min, Align2::LEFT_TOP, title.to_uppercase(), prop(10.5), p.dim);
-        body.min.y += 18.0 * STYLE.read().unwrap().text_scale;
+        // The title as written, in bold: it names the panel, so it reads first. Not capitals,
+        // which slow reading and say nothing more.
+        painter.text(body.min, Align2::LEFT_TOP, title, bold(12.5), p.text.gamma_multiply(0.88));
+        body.min.y += 21.0 * STYLE.read().unwrap().text_scale;
     }
     if body.width() < 8.0 || body.height() < 8.0 {
         return;
     }
+    // Places that open a channel's detail when clicked: a row of a table, or the whole of a
+    // one-channel widget.
+    let mut hits: Vec<(Rect, String)> = Vec::new();
     match w.kind {
         Kind::Value => value(&painter, cx, w, body),
         Kind::Gauge => gauge(&painter, cx, w, body),
         Kind::Light => light(&painter, cx, w, body),
-        Kind::Table => table(&painter, cx, w, body),
+        Kind::Table => hits = table(&painter, cx, w, body),
+        Kind::Status => status(ui, &painter, w, body, key, state),
         Kind::Alarms => alarms(&painter, cx, body),
         Kind::Text => {
             painter.text(
@@ -704,6 +914,7 @@ fn widget(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, rect: Rect, key: (usize, 
         Kind::Timeline => timeline(&painter, cx, w, body, if cx.analyze() { state.range_s } else { None }),
         Kind::Map => mapview::map(ui, &painter, cx, w, body, key, state),
         Kind::Laps => lapview::laps_widget(ui, &painter, cx, w, body, key, state),
+        Kind::Log => logview::log_widget(ui, cx, body, key, state),
         Kind::Clock => clocks(&painter, cx, w, body),
         Kind::Horizon => horizon(&painter, cx, w, body),
         Kind::Sky => sky(&painter, cx, w, body),
@@ -716,6 +927,15 @@ fn widget(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, rect: Rect, key: (usize, 
                 Kind::Trajectory => Camera::new(-35.0, 22.0, 3.2),
                 _ => Camera::new(-30.0, 18.0, 4.2),
             });
+            // Operating, the globe turns to keep the spacecraft facing the screen, as an
+            // operator wants. Analysing, it stays where it is put, starting from there.
+            if w.kind == Kind::Globe && !cx.analyze() {
+                let at = |n: &Option<String>| n.as_deref().and_then(|n| cx.latest(n)).map(|s| s.1).filter(|v| v.is_finite());
+                if let (Some(lat), Some(lon)) = (at(&w.lat), at(&w.lon)) {
+                    cam.yaw = (lon + 90.0).to_radians();
+                    cam.pitch = lat.clamp(-60.0, 60.0).to_radians();
+                }
+            }
             if resp.dragged() {
                 let d = resp.drag_delta();
                 cam.orbit(d.x as f64, d.y as f64);
@@ -745,6 +965,165 @@ fn widget(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, rect: Rect, key: (usize, 
             if hints && cx.analyze() && body.width() > 220.0 && !flat {
                 painter.text(body.right_top(), Align2::RIGHT_TOP, tr("drag to turn, scroll to zoom"), prop(10.0), p.dim);
             }
+        }
+    }
+    // A one-channel widget opens its channel's detail anywhere on it.
+    if matches!(w.kind, Kind::Value | Kind::Gauge | Kind::Light | Kind::Stat | Kind::Bar) {
+        if let Some(ch) = &w.channel {
+            hits.push((body, ch.clone()));
+        }
+    }
+    // A widget whose channels have all stopped while others carry on: a dashed edge and how
+    // long it has been, so an old value isn't read as a live one (Open MCT does the same).
+    let reads = !matches!(
+        w.kind,
+        Kind::Text | Kind::Clock | Kind::Status | Kind::Log | Kind::Alarms | Kind::Timeline | Kind::Camera | Kind::System
+    );
+    if reads {
+        if let Some(age) = stale_age(cx, w) {
+            dashed(&painter, rect, Stroke::new(1.5, p.text.gamma_multiply(0.7)));
+            label_on(
+                &painter,
+                rect.right_top() + Vec2::new(-6.0, 5.0),
+                Align2::RIGHT_TOP,
+                format!("no data for {}", age_text(age)),
+                prop(11.0),
+                Color32::WHITE,
+            );
+        }
+    }
+    // Click a value for its history and limits: the detail view, as Open MCT and ISA-101's
+    // level 4 have it. Not while editing, when a click picks the widget up.
+    if !state.editing && !hits.is_empty() {
+        let id = ui.scope_id().with(("inspect", key.0, key.1));
+        let resp = ui.interact(body, id, Sense::click());
+        if let Some(pos) = resp.hover_pos() {
+            if let Some((hr, _)) = hits.iter().find(|h| h.0.contains(pos)) {
+                painter.rect_stroke(hr.expand(1.0), 2.0, Stroke::new(1.0, p.dim.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+        }
+        if resp.clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if let Some((_, ch)) = hits.iter().find(|h| h.0.contains(pos)) {
+                    state.inspect = Some((cx.number, ch.clone()));
+                }
+            }
+        }
+    }
+}
+
+/// How long a channel may go without a sample before it counts as quiet, from its usual gap
+/// between samples: three gaps, and never less than 2 s.
+fn quiet_after(gap: Option<f64>) -> f64 {
+    gap.filter(|g| g.is_finite() && *g > 0.0).map_or(2.0, |g| (3.0 * g).max(2.0))
+}
+
+/// Seconds since the newest sample of a widget's channels, when every one of them has gone
+/// quiet while the rest of the stream carries on: a sensor or packet that stopped. A channel
+/// counts as quiet after three of its usual gaps between samples, and never before 2 s. None
+/// while any of them is fresh, or for a widget with no channels.
+fn stale_age(cx: &Ctx<'_>, w: &Widget) -> Option<f64> {
+    let all: Vec<&str> = cx.hello.channels.iter().map(|c| c.name.as_str()).collect();
+    let mut youngest: Option<f64> = None;
+    for n in w.channel_names(&all) {
+        let Some(i) = cx.ch(&n) else { continue };
+        if cx.at(i).is_none() {
+            continue;
+        }
+        let age = quiet_for(cx, i)?;
+        youngest = Some(youngest.map_or(age, |y: f64| y.min(age)));
+    }
+    youngest
+}
+
+/// Seconds since channel `i`'s last sample, if it has gone quiet (see `quiet_after`).
+fn quiet_for(cx: &Ctx<'_>, i: usize) -> Option<f64> {
+    let (t, _, _) = cx.at(i)?;
+    let gap = cx.m.rings.get(i).and_then(|r| {
+        let h = r.head();
+        (h >= 2)
+            .then(|| r.get(h - 1).zip(r.get(h - 2)).map(|(a, b)| (a.0 - b.0) as f64 / 1e6))
+            .flatten()
+    });
+    let age = (cx.now_us - t).max(0) as f64 / 1e6;
+    (age > quiet_after(gap)).then_some(age)
+}
+
+/// The overview: a tile per page with its worst limit state. In limits, a tile is quiet: the
+/// page name and "in limits" in grey. Out of limits, it takes the colour of the level, names
+/// the channels, and moves to the front. Clicking a tile opens the page.
+fn status(ui: &mut egui::Ui, painter: &egui::Painter, w: &Widget, r: Rect, key: (usize, usize), state: &mut DashState) {
+    let p = pal();
+    // `channels` here names pages, to show only those. Overview pages don't get a tile.
+    let mut tiles: Vec<(String, u8, Vec<String>)> = state
+        .rollup
+        .iter()
+        .filter(|t| !t.3 && (w.channels.is_empty() || w.channels.iter().any(|c| c.eq_ignore_ascii_case(&t.0))))
+        .map(|t| (t.0.clone(), t.1, t.2.clone()))
+        .collect();
+    if tiles.is_empty() {
+        painter.text(r.center(), Align2::CENTER_CENTER, "no pages to show", prop(12.0), p.dim);
+        return;
+    }
+    // Worst first; pages in limits keep their order.
+    tiles.sort_by_key(|t| std::cmp::Reverse(t.1));
+    let n = tiles.len();
+    let cols = ((r.width() / 190.0).floor() as usize).clamp(1, n);
+    let rows = n.div_ceil(cols);
+    let gap = 6.0;
+    let tw = (r.width() - gap * (cols as f32 - 1.0)) / cols as f32;
+    let th = ((r.height() - gap * (rows as f32 - 1.0)) / rows as f32).min(110.0);
+    let id = ui.scope_id().with(("status", key.0, key.1));
+    let resp = ui.interact(r, id, Sense::click());
+    for (k, (name, level, out)) in tiles.iter().enumerate() {
+        let (c, row) = (k % cols, k / cols);
+        let t = Rect::from_min_size(
+            Pos2::new(r.min.x + c as f32 * (tw + gap), r.min.y + row as f32 * (th + gap)),
+            Vec2::new(tw, th),
+        );
+        let colour = level_color(*level);
+        let hovered = resp.hover_pos().is_some_and(|q| t.contains(q));
+        let edge = if *level > 0 {
+            colour
+        } else if hovered {
+            p.dim
+        } else {
+            p.grid
+        };
+        painter.rect(
+            t,
+            3.0,
+            p.background,
+            Stroke::new(if *level > 0 { 2.0 } else { 1.0 }, edge),
+            egui::StrokeKind::Inside,
+        );
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let inner = t.shrink(8.0);
+        painter.text(inner.left_top(), Align2::LEFT_TOP, name, bold(13.0), p.text);
+        let (word, wc) = match level {
+            0 => ("in limits".to_string(), p.dim),
+            1 => (format!("WARN  {}", out.len()), colour),
+            _ => (format!("ALARM  {}", out.len()), colour),
+        };
+        painter.text(inner.left_top() + Vec2::new(0.0, 20.0), Align2::LEFT_TOP, word, prop(12.0), wc);
+        if *level > 0 && inner.height() > 52.0 {
+            let lines = ((inner.height() - 40.0) / 15.0).floor().max(0.0) as usize;
+            for (j, ch) in out.iter().take(lines).enumerate() {
+                let t = fit_text(ch, inner.width(), |s| text_w(painter, s, &prop(11.0)));
+                painter.text(
+                    inner.left_top() + Vec2::new(0.0, 40.0 + j as f32 * 15.0),
+                    Align2::LEFT_TOP,
+                    t,
+                    prop(11.0),
+                    p.text,
+                );
+            }
+        }
+        if resp.clicked() && resp.interact_pointer_pos().is_some_and(|q| t.contains(q)) {
+            state.goto = Some(name.clone());
         }
     }
 }
@@ -833,7 +1212,7 @@ fn value(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
     } else {
         r
     };
-    let big = (top.height() * 0.75).min(r.width() / (longest * 0.62)).clamp(10.0, 110.0) / ts;
+    let big = (top.height() * 0.75).min(r.width() / (longest * 0.68)).clamp(10.0, 110.0) / ts;
     match &s.state {
         // A state is its name. The number behind it is in the channel's tooltip and tables.
         Some(name) => {
@@ -937,7 +1316,8 @@ fn gauge(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
     if let Some(l) = s.limit {
         let (al, wl) = (l.alarm_low.unwrap_or(f64::NEG_INFINITY), l.warn_low.unwrap_or(f64::NEG_INFINITY));
         let (wh, ah) = (l.warn_high.unwrap_or(f64::INFINITY), l.alarm_high.unwrap_or(f64::INFINITY));
-        band(wl.max(al).max(lo), wh.min(ah).min(hi), p.good.gamma_multiply(0.7));
+        // In limits is the normal case: shown, but quiet.
+        band(wl.max(al).max(lo), wh.min(ah).min(hi), p.dim.gamma_multiply(0.75));
         band(al.max(lo), wl.min(hi), p.warn);
         band(wh.max(lo), ah.min(hi), p.warn);
         band(lo, al.min(hi), p.bad);
@@ -956,16 +1336,24 @@ fn gauge(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
     let gap = if unit.size().x > 0.0 { size * 0.25 } else { 0.0 };
     let x0 = at.x - (value.size().x + gap + unit.size().x) / 2.0;
     let unit_y = at.y + value.size().y - unit.size().y - size * 0.08;
+    let reading = Rect::from_min_size(Pos2::new(x0, at.y), Vec2::new(value.size().x + gap + unit.size().x, value.size().y)).expand(3.0);
     painter.galley(Pos2::new(x0, at.y), value.clone(), s.color);
     painter.galley(Pos2::new(x0 + value.size().x + gap, unit_y), unit, p.dim);
-    // The scale's ends, just outside the arc.
+    // The scale's ends, just outside the arc. In a small dial they would sit on the reading:
+    // then the reading wins and the ends are left out.
     let end = |a: f32| Pos2::new(c.x + (radius + 2.0) * a.cos(), c.y - (radius + 2.0) * a.sin() + 4.0);
     let ends = Some(end_decimals(s.decimals, hi - lo));
-    painter.text(end(start), Align2::CENTER_TOP, view::number(lo, ends), prop(10.0), p.dim);
-    painter.text(end(start + sweep), Align2::CENTER_TOP, view::number(hi, ends), prop(10.0), p.dim);
+    for (a, v) in [(start, lo), (start + sweep, hi)] {
+        let g = painter.layout_no_wrap(view::number(v, ends), prop(10.0), p.dim);
+        let at = Align2::CENTER_TOP.anchor_size(end(a), g.size());
+        if !at.intersects(reading) && r.contains_rect(at) {
+            painter.galley(at.min, g, p.dim);
+        }
+    }
 }
 
-fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
+fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) -> Vec<(Rect, String)> {
+    let mut hits = Vec::new();
     let p = pal();
     let names: Vec<String> = w
         .channels
@@ -985,13 +1373,13 @@ fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
     let base = 16.0 * ts;
     let fit_base = ((r.height() / base).floor() as usize).max(1);
     // Width one row needs at the base size: the longest name, a value and a unit. A monospace
-    // character is about 0.61 of the font size, 7.3 points at 12.
+    // digit is 0.65 of the font size in B612, 7.8 points at 12.
     let longest = names
         .iter()
         .map(|n| n.split_once('.').map_or(n.len(), |(_, f)| f.len()))
         .max()
         .unwrap_or(8) as f32;
-    let need = (longest + 16.0) * 7.3 * ts;
+    let need = (longest + 16.0) * 7.8 * ts;
     // The part of a column left for text once the range bar, if any, has its share.
     let text_part = |w: f32| if w > 240.0 { w - (w * 0.22).clamp(52.0, 120.0) } else { w };
     // Two columns of rows when there are more channels than fit in one, and both columns
@@ -1013,11 +1401,17 @@ fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
         let (col, row) = (k / fit, k % fit);
         let x0 = r.min.x + col as f32 * col_w;
         let y = r.min.y + row as f32 * row_h;
+        hits.push((Rect::from_min_size(Pos2::new(x0, y), Vec2::new(col_w, row_h)), name.clone()));
         // The channel's own precision, or three significant figures: enough to act on, and the
         // digits that only flicker are gone.
         let mut plain = Widget::new(Kind::Value);
         plain.decimals = w.decimals;
-        let s = shown(cx, &plain, name);
+        let mut s = shown(cx, &plain, name);
+        // A row whose channel has stopped: its value greyed, and how long, where the bar goes.
+        let quiet = cx.ch(name).and_then(|i| quiet_for(cx, i));
+        if quiet.is_some() {
+            s.color = p.dim;
+        }
         let short = cx.ch(name).map_or_else(
             || name.split_once('.').map_or(name.clone(), |(_, f)| f.to_string()),
             |i| view::label(&cx.hello.channels[i]),
@@ -1028,15 +1422,23 @@ fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
             None => s.text.chars().count(),
         } as f32;
         let bar_space = if col_w > 240.0 { (col_w * 0.22).clamp(52.0, 120.0) } else { 0.0 };
-        let value_left = x0 + col_w - bar_space - unit_w - 6.0 - text_len * 7.3 * grow * ts - 6.0;
-        let name_clip = Rect::from_min_max(Pos2::new(x0, y), Pos2::new(value_left.max(x0 + 8.0), y + row_h));
-        painter
-            .with_clip_rect(name_clip.intersect(painter.clip_rect()))
-            .text(Pos2::new(x0, y), Align2::LEFT_TOP, short, prop(name_size), p.dim);
+        let value_left = x0 + col_w - bar_space - unit_w - 6.0 - text_len * 7.8 * grow * ts - 6.0;
+        // Cut with "…" where the value starts, rather than chopped mid-letter.
+        let room = (value_left - x0 - 4.0).max(8.0);
+        let short = fit_text(&short, room, |t| text_w(painter, t, &prop(name_size)));
+        painter.text(Pos2::new(x0, y), Align2::LEFT_TOP, short, prop(name_size), p.dim);
         // Where the value sits against its limits, at a glance: a track, the normal band, the
         // warning bands, and a marker. Only for channels that have limits, and only with room.
         let bar_w = if col_w > 240.0 { (col_w * 0.22).clamp(52.0, 120.0) } else { 0.0 };
-        if let (true, Some(l), Some(v)) = (bar_w > 0.0, s.limit, s.value) {
+        if let (true, Some(age)) = (bar_w > 0.0, quiet) {
+            painter.text(
+                Pos2::new(x0 + col_w - bar_w + 4.0, y + 2.0 * grow),
+                Align2::LEFT_TOP,
+                format!("no data {}", age_text(age)),
+                prop(10.0 * grow.min(1.3)),
+                p.text.gamma_multiply(0.8),
+            );
+        } else if let (true, Some(l), Some(v)) = (bar_w > 0.0, s.limit, s.value) {
             let edges = [l.alarm_low, l.warn_low, l.warn_high, l.alarm_high];
             let lo = edges.iter().flatten().fold(f64::MAX, |a, b| a.min(*b));
             let hi = edges.iter().flatten().fold(f64::MIN, |a, b| a.max(*b));
@@ -1093,13 +1495,13 @@ fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
             p.dim,
         );
     }
+    hits
 }
 
 fn alarms(painter: &egui::Painter, cx: &Ctx<'_>, r: Rect) {
     let p = pal();
     let ts = STYLE.read().unwrap().text_scale;
     // Characters of 11.5-point monospace that fit across the box.
-    let fit = (r.width() / (11.5 * ts * 0.6)).max(8.0) as usize;
     let name = |ch: u16| cx.hello.channels.get(ch as usize).map_or("?".into(), view::label);
     let unit = |ch: u16| cx.hello.channels.get(ch as usize).map_or(String::new(), |c| view::unit(&c.unit));
     let num = |ch: u16, v: f64| view::number(v, cx.hello.channels.get(ch as usize).and_then(|c| c.decimals));
@@ -1115,11 +1517,11 @@ fn alarms(painter: &egui::Painter, cx: &Ctx<'_>, r: Rect) {
             Align2::LEFT_TOP,
             format!("All {limited} limited channels in range"),
             prop(13.0),
-            p.good,
+            p.text,
         );
         y += 20.0 * ts;
         // With nothing wrong, the useful question is what is nearest to going wrong.
-        let mut near: Vec<(f64, String)> = Vec::new();
+        let mut near: Vec<(f64, String, String)> = Vec::new();
         for c in cx.hello.channels.iter() {
             let (Some(l), Some((_, v, _))) = (c.limit, cx.at(c.id as usize)) else {
                 continue;
@@ -1142,65 +1544,71 @@ fn alarms(painter: &egui::Painter, cx: &Ctx<'_>, r: Rect) {
                 let short = view::label(c);
                 let gap = format!("{} {}", view::number((edge - v).abs(), c.decimals), view::unit(&c.unit));
                 let edge = short_num(edge);
-                let mut line = format!("{short:<14} {:>9} to {what} {edge}", gap.trim());
-                if line.chars().count() > fit {
-                    line = format!("{short} {} to {what} {edge}", gap.trim());
-                }
-                if line.chars().count() > fit {
-                    line = format!("{short} {} to {what}", gap.trim());
-                }
-                if line.chars().count() > fit {
-                    line = line.chars().take(fit.saturating_sub(1)).collect::<String>() + "…";
-                }
-                near.push((frac, line));
+                let rest = format!("{} to {what} {edge}", gap.trim());
+                near.push((frac, short, rest));
             }
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         if !near.is_empty() && y + 30.0 * ts < r.max.y {
             painter.text(Pos2::new(r.min.x, y), Align2::LEFT_TOP, "nearest to a limit", prop(10.5), p.dim);
             y += 14.0 * ts;
-            for (frac, line) in near.iter() {
+            let font = prop(11.5);
+            let name_w = near
+                .iter()
+                .map(|n| text_w(painter, &n.1, &font))
+                .fold(0.0, f32::max)
+                .min(r.width() * 0.45);
+            for (frac, short, rest) in near.iter() {
                 if y + 15.0 * ts > r.max.y {
                     break;
                 }
-                painter.text(
-                    Pos2::new(r.min.x, y),
-                    Align2::LEFT_TOP,
-                    line,
-                    mono(11.5),
-                    if *frac < 0.1 { p.warn } else { p.text },
+                let colour = if *frac < 0.1 { p.warn } else { p.text };
+                columns(
+                    painter,
+                    r,
+                    y,
+                    &[(short.clone(), name_w + 10.0, p.dim), (rest.clone(), 0.0, colour)],
+                    &font,
                 );
                 y += 15.0 * ts;
             }
         }
     }
-    // Names are padded to the longest one shown, so a narrow panel still fits the times.
-    let pad =
+    // Three columns, each as wide as its widest entry: level or time, channel, the rest.
+    let (font11, font12) = (prop(11.0), prop(12.0));
+    let names: Vec<String> =
         cx.m.alarms_active
             .iter()
             .map(|a| a.channel)
             .chain(cx.m.alarm_log.iter().rev().take(12).map(|r| r.channel))
-            .map(|ch| name(ch).chars().count())
-            .max()
-            .unwrap_or(0)
-            .min(20);
+            .map(name)
+            .collect();
+    let name_w = names.iter().map(|n| text_w(painter, n, &font12)).fold(0.0, f32::max).min(r.width() * 0.4) + 10.0;
+    let lvl_w = text_w(painter, "ALARM", &font12) + 10.0;
+    let when_w =
+        cx.m.alarm_log
+            .iter()
+            .rev()
+            .take(12)
+            .map(|rec| text_w(painter, &cx.when(rec.t_us), &font11))
+            .fold(lvl_w - 10.0, f32::max)
+            + 10.0;
+    let lvl_w = lvl_w.max(when_w);
     for a in &cx.m.alarms_active {
         if y + 16.0 * ts > r.max.y {
             break;
         }
         let live = cx.at(a.channel as usize).map_or(a.value, |l| l.1);
-        let text = clip_chars(
-            format!(
-                "{:<5} {:<pad$} {} {}  since {}",
-                limits::level_name(a.level).to_uppercase(),
-                name(a.channel),
-                num(a.channel, live),
-                unit(a.channel),
-                cx.when(a.since_t_us)
-            ),
-            (r.width() / (12.0 * ts * 0.6)) as usize,
+        let colour = level_color(a.level);
+        let rest = format!("{} {}  since {}", num(a.channel, live), unit(a.channel), cx.when(a.since_t_us));
+        let level = limits::level_name(a.level).to_uppercase();
+        columns(
+            painter,
+            r,
+            y,
+            &[(level, lvl_w, colour), (name(a.channel), name_w, colour), (rest, 0.0, colour)],
+            &font12,
         );
-        painter.text(Pos2::new(r.min.x, y), Align2::LEFT_TOP, text, mono(12.0), level_color(a.level));
         y += 16.0 * ts;
     }
     y += 6.0;
@@ -1211,24 +1619,24 @@ fn alarms(painter: &egui::Painter, cx: &Ctx<'_>, r: Rect) {
         if y + 14.0 > r.max.y {
             break;
         }
-        let text = clip_chars(
-            format!(
-                "{:>11}  {:<pad$} {} -> {}  at {} {}",
-                cx.when(rec.t_us),
-                name(rec.channel),
-                limits::level_name(rec.from),
-                limits::level_name(rec.to),
-                num(rec.channel, rec.value),
-                unit(rec.channel)
-            ),
-            (r.width() / (11.0 * 0.6)) as usize,
+        let colour = level_color(rec.to).gamma_multiply(0.85);
+        let rest = format!(
+            "{} -> {}  at {} {}",
+            limits::level_name(rec.from),
+            limits::level_name(rec.to),
+            num(rec.channel, rec.value),
+            unit(rec.channel)
         );
-        painter.text(
-            Pos2::new(r.min.x, y),
-            Align2::LEFT_TOP,
-            text,
-            mono(11.0),
-            level_color(rec.to).gamma_multiply(0.85),
+        columns(
+            painter,
+            r,
+            y,
+            &[
+                (cx.when(rec.t_us), when_w, colour),
+                (name(rec.channel), name_w, colour),
+                (rest, 0.0, colour),
+            ],
+            &font11,
         );
         y += 14.0;
     }
@@ -1543,18 +1951,25 @@ fn plot(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize
             painter.text(Pos2::new(col.max.x, y + row), Align2::RIGHT_TOP, value.trim(), mono(13.0), s.color);
         }
     }
+    // Small: no axes, but the reading along the top stays, since it's what a small plot is
+    // read for. Tiny: the trace alone.
     let small = r.width() < 200.0 || r.height() < 80.0;
+    let tiny = r.width() < 110.0 || r.height() < 40.0;
+    let head_h = if tiny {
+        0.0
+    } else if small {
+        16.0
+    } else {
+        20.0
+    } * STYLE.read().unwrap().text_scale;
     // A strip along the top for the unit and, with several channels, their names and values.
-    let head = Rect::from_min_size(
-        r.min,
-        Vec2::new(r.width(), if small { 0.0 } else { 20.0 * STYLE.read().unwrap().text_scale }),
-    );
+    let head = Rect::from_min_size(r.min, Vec2::new(r.width(), head_h));
     r.min.y = head.max.y;
     let logy = w.log;
     let tf = move |v: f64| if logy { v.max(1e-15).log10() } else { v };
     let (lo, hi) = y_range(cx, w, &names, &axis, key, state, &tf);
     let tall = r.height() >= 150.0;
-    let y_title = if small {
+    let y_title = if tiny {
         String::new()
     } else if mixed {
         units.join(", ")
@@ -1731,7 +2146,7 @@ fn plot(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize
         }
     });
     // The unit, over the value axis.
-    if !small {
+    if !tiny {
         let painter = ui.painter().with_clip_rect(head);
         painter.text(head.left_top(), Align2::LEFT_TOP, &y_title, prop(10.5), p.dim);
         // One channel: its reading at the right of the strip, in the trace's colour.
@@ -1742,7 +2157,7 @@ fn plot(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize
     }
     // Series names and their newest values along the top, when there is no column for them.
     // Names go first when they don't all fit; the values never do.
-    if !small && names.len() > 1 && !w.values {
+    if !tiny && names.len() > 1 && !w.values {
         let painter = ui.painter().with_clip_rect(head);
         // Just right of the unit, which sits over the value axis.
         let unit_w = painter.layout_no_wrap(y_title.clone(), prop(10.5), p.dim).size().x;
@@ -1954,6 +2369,50 @@ fn timeline(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, range_s:
     let header_h = 20.0 * ts;
     let axis_h = 16.0 * ts;
     let lanes = Rect::from_min_max(Pos2::new(r.min.x, r.min.y + header_h), Pos2::new(r.max.x, r.max.y - axis_h));
+    // The header: where the run is and what comes next. Drawn first, so a timeline too
+    // short for its lanes still says it.
+    let head = Pos2::new(r.min.x, r.min.y);
+    match plan {
+        Some(pl) => {
+            let met = pl.met(now).map(ops::fmt_met).unwrap_or_default();
+            let cur = pl
+                .current()
+                .map(|i| pl.steps[i].name.clone())
+                .unwrap_or_else(|| "before the first step".into());
+            let left = painter.text(head, Align2::LEFT_TOP, format!("{met}   {cur}"), mono(12.5), p.text);
+            // What comes next, shortened until it fits beside the left part, or left out.
+            let (long, short) = match pl.next() {
+                Some(i) => {
+                    let due = pl.planned_start_us(i, now).map(|t| (t - now) as f64 / 1e6).unwrap_or(0.0);
+                    let when = if due >= 0.0 {
+                        format!("in {}", ops::fmt_hms(due.ceil()))
+                    } else {
+                        format!("due {} ago", ops::fmt_hms((-due).floor()))
+                    };
+                    (format!("next  {}  {when}", pl.steps[i].name), format!("next {when}"))
+                }
+                None => ("sequence complete".into(), "complete".into()),
+            };
+            let late = pl.next().and_then(|i| pl.planned_start_us(i, now)).is_some_and(|t| t < now);
+            let ink = if late { p.warn } else { p.accent };
+            let room = r.max.x - left.max.x - 12.0;
+            if let Some(next) = [long, short]
+                .into_iter()
+                .find(|t| painter.layout_no_wrap(t.clone(), mono(12.5), ink).size().x <= room)
+            {
+                painter.text(Pos2::new(r.max.x, r.min.y), Align2::RIGHT_TOP, next, mono(12.5), ink);
+            }
+        }
+        None => {
+            painter.text(
+                head,
+                Align2::LEFT_TOP,
+                "as it happens (no planned sequence in this layout)",
+                prop(10.5),
+                p.dim,
+            );
+        }
+    }
     if lanes.height() < 10.0 {
         return;
     }
@@ -2101,49 +2560,6 @@ fn timeline(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, range_s:
         );
         painter.circle_filled(Pos2::new(x, lanes.min.y - 3.0), 3.5, p.text);
     }
-    // The header: where the run is and what comes next.
-    let head = Pos2::new(r.min.x, r.min.y);
-    match plan {
-        Some(pl) => {
-            let met = pl.met(now).map(ops::fmt_met).unwrap_or_default();
-            let cur = pl
-                .current()
-                .map(|i| pl.steps[i].name.clone())
-                .unwrap_or_else(|| "before the first step".into());
-            let left = painter.text(head, Align2::LEFT_TOP, format!("{met}   {cur}"), mono(12.5), p.text);
-            // What comes next, shortened until it fits beside the left part, or left out.
-            let (long, short) = match pl.next() {
-                Some(i) => {
-                    let due = pl.planned_start_us(i, now).map(|t| (t - now) as f64 / 1e6).unwrap_or(0.0);
-                    let when = if due >= 0.0 {
-                        format!("in {}", ops::fmt_hms(due.ceil()))
-                    } else {
-                        format!("due {} ago", ops::fmt_hms((-due).floor()))
-                    };
-                    (format!("next  {}  {when}", pl.steps[i].name), format!("next {when}"))
-                }
-                None => ("sequence complete".into(), "complete".into()),
-            };
-            let late = pl.next().and_then(|i| pl.planned_start_us(i, now)).is_some_and(|t| t < now);
-            let ink = if late { p.warn } else { p.accent };
-            let room = r.max.x - left.max.x - 12.0;
-            if let Some(next) = [long, short]
-                .into_iter()
-                .find(|t| painter.layout_no_wrap(t.clone(), mono(12.5), ink).size().x <= room)
-            {
-                painter.text(Pos2::new(r.max.x, r.min.y), Align2::RIGHT_TOP, next, mono(12.5), ink);
-            }
-        }
-        None => {
-            painter.text(
-                head,
-                Align2::LEFT_TOP,
-                "as it happens (no planned sequence in this layout)",
-                prop(10.5),
-                p.dim,
-            );
-        }
-    }
     // The time axis, with round steps labelled.
     let span_s = span_us as f64 / 1e6;
     let step = [
@@ -2288,7 +2704,15 @@ fn schematic(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
         };
         painter.add(egui::Shape::line(it.points.iter().map(|q| px(*q)).collect(), Stroke::new(width, colour)));
     }
-    for it in w.items.iter().filter(|i| i.kind != ItemKind::Pipe) {
+    // Words are placed after every symbol, most important first, each in the first of its
+    // places that is clear of symbols and words already down. One that fits nowhere is left
+    // out rather than drawn over another: in a small widget the tags go first, values last.
+    // Each symbol's own words may sit on it (a tank's level inside the tank); nobody else's.
+    let mut taken: Vec<(Rect, Option<usize>)> = Vec::new();
+    #[allow(clippy::type_complexity)]
+    let mut later: Vec<(u8, Option<usize>, Vec<(Pos2, Align2)>, String, FontId, Color32)> = Vec::new();
+    for (own, it) in w.items.iter().enumerate().filter(|(_, i)| i.kind != ItemKind::Pipe) {
+        let own = Some(own);
         let c = px(it.at);
         let label = it.label.as_deref().unwrap_or("");
         match it.kind {
@@ -2307,15 +2731,17 @@ fn schematic(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
                             .with_clip_rect(level.intersect(painter.clip_rect()))
                             .rect_filled(body, round, s.color.gamma_multiply(0.45));
                     }
-                    painter.text(
-                        body.center(),
-                        Align2::CENTER_CENTER,
-                        format!("{} {}", s.text, s.unit).trim(),
+                    later.push((
+                        0,
+                        own,
+                        vec![(body.center(), Align2::CENTER_CENTER)],
+                        format!("{} {}", s.text, s.unit).trim().to_string(),
                         mono(small),
                         s.color,
-                    );
+                    ));
                 }
                 painter.rect_stroke(body, round, Stroke::new(1.5, p.text), egui::StrokeKind::Inside);
+                taken.push((body, own));
                 // Inside the vessel, so a pipe entering the top does not run through the name.
                 let at = if it.channel.is_some() {
                     body.center_top() + Vec2::new(0.0, round.max(4.0))
@@ -2327,7 +2753,16 @@ fn schematic(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
                 } else {
                     Align2::CENTER_CENTER
                 };
-                painter.text(at, anchor, label, prop(small), p.text);
+                if !label.is_empty() {
+                    later.push((
+                        2,
+                        own,
+                        vec![(at, anchor), (body.center_bottom() + Vec2::new(0.0, 3.0), Align2::CENTER_TOP)],
+                        label.to_string(),
+                        prop(small),
+                        p.text,
+                    ));
+                }
             }
             ItemKind::Valve => {
                 let (colour, lit) = tone(on(it));
@@ -2356,7 +2791,13 @@ fn schematic(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
                     Some(s) => s,
                     None => label.to_string(),
                 };
-                painter.text(below, anchor, text, prop(small), if lit { colour } else { p.text });
+                taken.push((Rect::from_center_size(c, Vec2::new(2.0 * a, 2.0 * b)), own));
+                let above = if it.vertical {
+                    (c - Vec2::new(b + 4.0, 0.0), Align2::RIGHT_CENTER)
+                } else {
+                    (c - Vec2::new(0.0, b + 3.0), Align2::CENTER_BOTTOM)
+                };
+                later.push((1, own, vec![(below, anchor), above], text, prop(small), if lit { colour } else { p.text }));
             }
             ItemKind::Pump => {
                 let (colour, lit) = tone(on(it));
@@ -2376,7 +2817,18 @@ fn schematic(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
                     colour,
                     Stroke::NONE,
                 ));
-                painter.text(c + Vec2::new(0.0, rad + 3.0), Align2::CENTER_TOP, label, prop(small), p.text);
+                taken.push((Rect::from_center_size(c, Vec2::splat(2.0 * rad)), own));
+                later.push((
+                    2,
+                    own,
+                    vec![
+                        (c + Vec2::new(0.0, rad + 3.0), Align2::CENTER_TOP),
+                        (c - Vec2::new(0.0, rad + 3.0), Align2::CENTER_BOTTOM),
+                    ],
+                    label.to_string(),
+                    prop(small),
+                    p.text,
+                ));
             }
             ItemKind::Engine => {
                 let (_, lit) = tone(on(it));
@@ -2399,7 +2851,18 @@ fn schematic(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
                     ));
                 }
                 painter.add(egui::Shape::convex_polygon(bell, p.background, Stroke::new(1.5, p.text)));
-                painter.text(c + Vec2::new(bottom + 4.0, 0.0), Align2::LEFT_CENTER, label, prop(small), p.text);
+                taken.push((Rect::from_center_size(c, Vec2::new(2.0 * bottom, h)), own));
+                later.push((
+                    2,
+                    own,
+                    vec![
+                        (c + Vec2::new(bottom + 4.0, 0.0), Align2::LEFT_CENTER),
+                        (c - Vec2::new(bottom + 4.0, 0.0), Align2::RIGHT_CENTER),
+                    ],
+                    label.to_string(),
+                    prop(small),
+                    p.text,
+                ));
             }
             ItemKind::Sensor => {
                 let s = it.channel.as_deref().map(&reading);
@@ -2411,18 +2874,43 @@ fn schematic(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
                 let frame = Rect::from_center_size(c, galley.size() + Vec2::new(10.0, 6.0));
                 painter.rect(frame, 3.0, p.background, Stroke::new(1.0, colour), egui::StrokeKind::Inside);
                 painter.galley(frame.min + Vec2::new(5.0, 3.0), galley, colour);
-                painter.text(
-                    frame.center_top() - Vec2::new(0.0, 2.0),
-                    Align2::CENTER_BOTTOM,
-                    label,
-                    prop(small * 0.9),
-                    p.dim,
-                );
+                taken.push((frame, own));
+                if !label.is_empty() {
+                    later.push((
+                        3,
+                        own,
+                        vec![
+                            (frame.center_top() - Vec2::new(0.0, 2.0), Align2::CENTER_BOTTOM),
+                            (frame.center_bottom() + Vec2::new(0.0, 2.0), Align2::CENTER_TOP),
+                            (frame.left_center() - Vec2::new(3.0, 0.0), Align2::RIGHT_CENTER),
+                            (frame.right_center() + Vec2::new(3.0, 0.0), Align2::LEFT_CENTER),
+                        ],
+                        label.to_string(),
+                        prop(small * 0.9),
+                        p.dim,
+                    ));
+                }
             }
             ItemKind::Label => {
-                painter.text(c, Align2::CENTER_CENTER, label, prop(small * 1.15), p.text);
+                later.push((2, own, vec![(c, Align2::CENTER_CENTER)], label.to_string(), prop(small * 1.15), p.text));
             }
             ItemKind::Pipe => {}
+        }
+    }
+    later.sort_by_key(|l| l.0);
+    for (_, owner, spots, text, font, colour) in later {
+        if text.is_empty() {
+            continue;
+        }
+        let g = painter.layout_no_wrap(text, font, colour);
+        for (at, anchor) in spots {
+            let rect = anchor.anchor_size(at, g.size());
+            let clear = !taken.iter().any(|(t, o)| (o.is_none() || *o != owner) && t.shrink(1.0).intersects(rect));
+            if r.contains_rect(rect) && clear {
+                painter.galley(rect.min, g, colour);
+                taken.push((rect.expand(1.0), None));
+                break;
+            }
         }
     }
 }
@@ -2697,7 +3185,12 @@ fn recovery_text(cx: &Ctx<'_>, w: &Widget, pts: &[[f64; 3]], site: Option<[f64; 
 fn coast_map(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
     let p = pal();
     let pts = track(cx, w, 4000);
-    let view = MapView::fit(pts.iter().map(|q| (q[0], q[1])), (r.width() / r.height().max(1.0)) as f64);
+    // An orbit's ground track goes round the world: show all of it.
+    let view = if w.predict {
+        MapView::WORLD
+    } else {
+        MapView::fit(pts.iter().map(|q| (q[0], q[1])), (r.width() / r.height().max(1.0)) as f64)
+    };
     // Keep the world map's 2:1 shape inside the widget.
     let area = if view == MapView::WORLD {
         let h = r.height().min(r.width() / 2.0);
@@ -2746,15 +3239,37 @@ fn coast_map(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
         painter.text(area.center(), Align2::CENTER_CENTER, "no position data", prop(13.0), p.dim);
         return;
     }
+    let last = pts[pts.len() - 1];
+    // The ground that sees the spacecraft, and the next revolution, under the track flown.
+    let footprint = w.footprint_el.and_then(|el| orbit::footprint_deg(last[2] / 1000.0, el).map(|d| (el, d)));
+    if let Some((_, deg)) = footprint {
+        let ring = orbit::small_circle(last[0], last[1], deg, 120);
+        let pts: Vec<Pos2> = ring.iter().map(|q| px(q[0], q[1])).collect();
+        for (k, s) in ring.windows(2).enumerate() {
+            if (s[0][1] - s[1][1]).abs() < 180.0 {
+                painter.line_segment([pts[k], pts[k + 1]], Stroke::new(1.6, p.good));
+            }
+        }
+    }
+    let orbit = w.predict.then(|| orbit_now(cx, w));
+    if let Some(Ok(o)) = &orbit {
+        for (k, s) in o.ahead.windows(2).enumerate() {
+            if k % 2 == 0 && (s[0][1] - s[1][1]).abs() < 180.0 {
+                painter.line_segment(
+                    [px(s[0][0], s[0][1]), px(s[1][0], s[1][1])],
+                    Stroke::new(1.4, p.track.gamma_multiply(0.75)),
+                );
+            }
+        }
+    }
     for s in pts.windows(2) {
         // A track that crosses the date line would otherwise draw a line across the whole map.
         if (s[0][1] - s[1][1]).abs() > 180.0 {
             continue;
         }
-        painter.line_segment([px(s[0][0], s[0][1]), px(s[1][0], s[1][1])], Stroke::new(1.6, p.track));
+        painter.line_segment([px(s[0][0], s[0][1]), px(s[1][0], s[1][1])], Stroke::new(2.0, p.track));
     }
     let first = pts[0];
-    let last = pts[pts.len() - 1];
     painter.circle_stroke(px(first[0], first[1]), 4.0, Stroke::new(1.5, p.dim));
     painter.circle_filled(px(last[0], last[1]), 4.5, p.warn);
     if let Some(s) = w.station {
@@ -2762,7 +3277,16 @@ fn coast_map(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
         painter.circle_stroke(q, 5.0, Stroke::new(2.0, p.text));
         painter.line_segment([q, px(last[0], last[1])], Stroke::new(1.0, p.text.gamma_multiply(0.6)));
     }
-    if let Some((text, colour)) = recovery_text(cx, w, &pts, w.centre) {
+    if let Some(o) = &orbit {
+        label_on(
+            &painter,
+            area.left_bottom() + Vec2::new(4.0, -4.0),
+            Align2::LEFT_BOTTOM,
+            orbit_words(o, footprint, true),
+            mono(11.0),
+            Color32::WHITE,
+        );
+    } else if let Some((text, colour)) = recovery_text(cx, w, &pts, w.centre) {
         painter.text(
             area.left_bottom() + Vec2::new(4.0, -4.0),
             Align2::LEFT_BOTTOM,
@@ -2788,6 +3312,69 @@ fn coast_map(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
     }
 }
 
+/// The orbit through the newest fixes and where it goes over the next revolution.
+pub(crate) struct OrbitNow {
+    pub el: orbit::Elements,
+    /// Latitude, longitude in degrees and height in km, from now to one period ahead.
+    pub ahead: Vec<[f64; 3]>,
+}
+
+/// The orbit for a widget with `predict`, from its lat, lon and alt channels. Uses what the
+/// display shows, so a held or played-back display predicts from that moment.
+pub(crate) fn orbit_now(cx: &Ctx<'_>, w: &Widget) -> Result<OrbitNow, orbit::Why> {
+    let fx = mapview::fixes(cx, w, 4000);
+    let f3 = mapview::fixes3(cx, w, &fx);
+    let st = orbit::state(&f3)?;
+    let el = orbit::elements(&st)?;
+    let step = (el.period_s / 240.0).max(5.0);
+    let ahead = orbit::predict(&st, el.period_s, step).iter().map(|(_, q)| orbit::lla(*q)).collect();
+    Ok(OrbitNow { el, ahead })
+}
+
+/// The orbit in words: the lines under a globe or a ground track with `predict`.
+/// `short`: two lines, for a small widget or a second view of the same orbit.
+pub(crate) fn orbit_words(o: &Result<OrbitNow, orbit::Why>, footprint: Option<(f64, f64)>, short: bool) -> String {
+    if short {
+        return match o {
+            Ok(o) => format!(
+                "period {:.1} min, {:.0} to {:.0} km up\ndashed: next revolution (two-body)",
+                o.el.period_s / 60.0,
+                o.el.perigee_km,
+                o.el.apogee_km
+            ),
+            Err(why) => why.words(),
+        };
+    }
+    let mut t = match o {
+        Ok(o) => {
+            let e = &o.el;
+            // Osculating: the two-body orbit through this one state. Perturbations make it
+            // swing by kilometres round the orbit, so a circular orbit reads a little elliptic.
+            let height = if (e.apogee_km - e.perigee_km).abs() < 2.0 {
+                format!("height {:.0} km", (e.apogee_km + e.perigee_km) / 2.0)
+            } else {
+                format!("perigee {:.0} km, apogee {:.0} km", e.perigee_km, e.apogee_km)
+            };
+            format!(
+                "{height}, inclination {:.1}\u{b0}\nperiod {:.1} min, {:.2} revolutions a day\ninertial speed {:.2} km/s",
+                e.incl_deg,
+                e.period_s / 60.0,
+                86_400.0 / e.period_s,
+                e.speed_kms
+            )
+        }
+        Err(why) => why.words(),
+    };
+    if let Some((el, deg)) = footprint {
+        let across = 2.0 * deg.to_radians() * geo::EARTH_RADIUS_KM;
+        t.push_str(&format!("\nseen above {el:.0}\u{b0} from {across:.0} km of ground across"));
+    }
+    if o.is_ok() {
+        t.push_str("\nosculating, two-body. Dashed: the next revolution, no drag or J2");
+    }
+    t
+}
+
 fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera) {
     let p = pal();
     let re = geo::EARTH_RADIUS_KM;
@@ -2802,6 +3389,16 @@ fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera
         }
     };
     let unit = |lat: f64, lon: f64, rad: f64| geo::scale(geo::lla_to_ecef_km(lat, lon, 0.0), rad / re);
+    // The Earth's disc first, so the far side of the track reads as behind it. Seen from
+    // `dist` the unit sphere's outline subtends asin(1 / dist).
+    if let Some((c, _)) = to_px(r, &cam, [0.0, 0.0, 0.0]) {
+        let f = 1.0 / 40f64.to_radians().tan();
+        let rad = (1.0 / cam.dist).clamp(-1.0, 1.0).asin().tan() * f;
+        let px = rad as f32 * r.width().min(r.height()) * 0.5 * 1.9;
+        let sea = lerp_colour(p.panel, p.accent, 0.10);
+        painter.circle_filled(c, px, sea);
+        painter.circle_stroke(c, px, Stroke::new(1.2, lerp_colour(p.panel, p.accent, 0.35)));
+    }
     // Graticule every 30 degrees.
     for k in 0..12 {
         let lon = k as f64 * 30.0 - 180.0;
@@ -2823,7 +3420,7 @@ fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera
             seg(
                 unit(s[0].1 as f64, s[0].0 as f64, 1.0),
                 unit(s[1].1 as f64, s[1].0 as f64, 1.0),
-                Stroke::new(1.0, p.land),
+                Stroke::new(1.2, p.land),
             );
         }
     }
@@ -2836,10 +3433,33 @@ fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera
         .iter()
         .map(|q| geo::scale(geo::lla_to_ecef_km(q[0], q[1], q[2] / 1000.0), 1.0 / re))
         .collect();
+    let ll = pts[pts.len() - 1];
+    // The ground that sees the spacecraft: a ring on the surface round the point below it.
+    let footprint = w.footprint_el.and_then(|el| orbit::footprint_deg(ll[2] / 1000.0, el).map(|d| (el, d)));
+    if let Some((_, deg)) = footprint {
+        let ring = orbit::small_circle(ll[0], ll[1], deg, 96);
+        for s in ring.windows(2) {
+            seg(unit(s[0][0], s[0][1], 1.0), unit(s[1][0], s[1][1], 1.0), Stroke::new(1.6, p.good));
+        }
+    }
+    let orbit = w.predict.then(|| orbit_now(cx, w));
+    if let Some(Ok(o)) = &orbit {
+        let ahead: Vec<V3> = o
+            .ahead
+            .iter()
+            .map(|q| geo::scale(geo::lla_to_ecef_km(q[0], q[1], q[2]), 1.0 / re))
+            .collect();
+        // Dashed: every other short piece.
+        for (k, s) in ahead.windows(2).enumerate() {
+            if k % 2 == 0 {
+                seg(s[0], s[1], Stroke::new(1.4, p.track.gamma_multiply(0.75)));
+            }
+        }
+    }
     for s in ecef.windows(2) {
         // Skip joins across a gap in the data.
         if geo::norm(geo::sub(s[0], s[1])) < 0.3 {
-            seg(s[0], s[1], Stroke::new(1.8, p.track));
+            seg(s[0], s[1], Stroke::new(2.0, p.track));
         }
     }
     let last = ecef[ecef.len() - 1];
@@ -2847,13 +3467,13 @@ fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera
     seg(last, ground, Stroke::new(1.0, p.dim));
     if !hidden(last) {
         if let Some((px, _)) = to_px(r, &cam, last) {
-            painter.circle_filled(px, 4.5, p.warn);
+            painter.circle_filled(px, 5.0, p.warn);
+            painter.circle_stroke(px, 5.0, Stroke::new(1.2, Color32::BLACK));
         }
         if let Some(q) = quat_of(cx, w) {
             body_axes(painter, r, &cam, last, q, 0.22);
         }
     }
-    let ll = pts[pts.len() - 1];
     painter.text(
         r.left_bottom(),
         Align2::LEFT_BOTTOM,
@@ -2867,13 +3487,35 @@ fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera
         mono(11.0),
         p.text,
     );
-    painter.text(
-        r.left_top(),
+    let mut words = String::from("Earth-fixed frame: the ground track is what moves");
+    if let Some(o) = &orbit {
+        // A small globe gets the short form, so the words don't cover the Earth.
+        let short = r.width() < 640.0 || r.height() < 420.0;
+        words = if short {
+            orbit_words(o, footprint, true)
+        } else {
+            format!("{}\n{words}", orbit_words(o, footprint, false))
+        };
+    } else if let Some((el, deg)) = footprint {
+        words.push_str(&format!(
+            "\ngreen: seen above {el:.0}\u{b0}, {:.0} km across",
+            2.0 * deg.to_radians() * re
+        ));
+    }
+    label_on(
+        painter,
+        r.left_top() + Vec2::new(4.0, 4.0),
         Align2::LEFT_TOP,
-        "Earth-fixed frame: the ground track is what moves",
-        prop(10.0),
-        p.dim,
+        words,
+        mono(11.0),
+        Color32::WHITE,
     );
+}
+
+/// A colour `t` of the way from `a` to `b`.
+fn lerp_colour(a: Color32, b: Color32, t: f32) -> Color32 {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
 /// Seconds since the newest sample of any channel, for a "data is old" note. Unused channels count.
@@ -2885,12 +3527,41 @@ pub fn is_stale(cx: &Ctx<'_>) -> bool {
         .is_some_and(|t| cx.now_us - t > STALE_US)
 }
 
-/// `text` cut to `max` characters, with "…" in place of what was cut.
-fn clip_chars(text: String, max: usize) -> String {
-    if text.chars().count() <= max.max(2) {
-        return text;
+/// Width of a line of text in a font, in points.
+fn text_w(painter: &egui::Painter, text: &str, font: &FontId) -> f32 {
+    painter.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x
+}
+
+/// `text`, or as much of it as fits in `room` with "…" in place of the rest, by a measure of
+/// width.
+fn fit_text(text: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
+    if width(text) <= room {
+        return text.to_string();
     }
-    text.chars().take(max.max(2) - 1).collect::<String>() + "…"
+    let chars: Vec<char> = text.chars().collect();
+    for keep in (1..chars.len()).rev() {
+        let t = chars[..keep].iter().collect::<String>() + "…";
+        if width(&t) <= room {
+            return t;
+        }
+    }
+    "…".into()
+}
+
+/// One line of text in columns: each cell starts where the one before it ends (its width),
+/// and the last runs to the edge of `r`, cut with "…" if it doesn't fit.
+fn columns(painter: &egui::Painter, r: Rect, y: f32, cells: &[(String, f32, Color32)], font: &FontId) {
+    let mut x = r.min.x;
+    for (k, (text, w, colour)) in cells.iter().enumerate() {
+        let last = k + 1 == cells.len();
+        let room = if last { r.max.x - x } else { *w };
+        let t = fit_text(text, room, |t| text_w(painter, t, font));
+        painter.text(Pos2::new(x, y), Align2::LEFT_TOP, t, font.clone(), *colour);
+        x += w;
+        if x >= r.max.x {
+            break;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3086,10 +3757,22 @@ pub fn clock_strip(painter: &egui::Painter, cx: &Ctx<'_>, specs: &[ops::ClockSpe
     let ts = STYLE.read().unwrap().text_scale;
     let cell_w = (big * 6.4 * ts).max(110.0);
     let per_row = ((r.width() / cell_w).floor() as usize).clamp(1, specs.len());
+    // More rows only when each still has room for a label over a reading. Otherwise one row
+    // of the clocks that matter most, in their own order, and the rest left out.
+    let wanted = specs.len().div_ceil(per_row);
+    let specs: Vec<&ops::ClockSpec> = if wanted > 1 && r.height() / (wanted as f32) < 40.0 * ts {
+        let mut pick: Vec<usize> = (0..specs.len()).collect();
+        pick.sort_by_key(|&k| (clock_rank(specs[k].kind), k));
+        pick.truncate(per_row);
+        pick.sort_unstable();
+        pick.into_iter().map(|k| &specs[k]).collect()
+    } else {
+        specs.iter().collect()
+    };
     let rows = specs.len().div_ceil(per_row);
     let cell_h = r.height() / rows as f32;
-    let w = r.width() / per_row as f32;
-    for (k, spec) in specs.iter().enumerate() {
+    let w = r.width() / per_row.min(specs.len()) as f32;
+    for (k, spec) in specs.iter().copied().enumerate() {
         let (row, col) = (k / per_row, k % per_row);
         let cell = Rect::from_min_size(Pos2::new(r.min.x + col as f32 * w, r.min.y + row as f32 * cell_h), Vec2::new(w, cell_h));
         let (label, value, sub, colour) = clock_reading(cx, spec);
@@ -3109,6 +3792,17 @@ pub fn clock_strip(painter: &egui::Painter, cx: &Ctx<'_>, specs: &[ops::ClockSpe
         if cell_h > (size * 1.3 + 26.0) * ts {
             painter.text(Pos2::new(x, top + (12.0 + size * 1.3) * ts), Align2::LEFT_TOP, sub, prop(9.5), p.dim);
         }
+    }
+}
+
+/// Which clocks stay when there is room for only some: mission time first, the wall clocks last.
+fn clock_rank(kind: ops::ClockKind) -> u8 {
+    use ops::ClockKind::*;
+    match kind {
+        Met | TTime | LTime => 0,
+        Next | Dwell | Since | Run | DataAge => 1,
+        Vehicle => 2,
+        Utc | Site | Local => 3,
     }
 }
 
@@ -3318,27 +4012,98 @@ fn sky(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
             p.dim,
         );
     }
-    let az = cx.series(&az_n, w.window_s, 2000);
-    let el = cx.series(&el_n, w.window_s, 2000);
-    let n = az.len().min(el.len());
+    let az = cx.series(&az_n, w.window_s, 4000);
+    let el = cx.series(&el_n, w.window_s, 4000);
+    // Azimuth and elevation of one packet share a time: pair them by it.
+    let mut pts: Vec<(i64, f64, f64)> = Vec::with_capacity(az.len());
+    let mut j = 0;
+    for &(t, a) in &az {
+        while j < el.len() && el[j].0 < t {
+            j += 1;
+        }
+        if j < el.len() && el[j].0 == t {
+            pts.push((t, a, el[j].1));
+        }
+    }
+    let pass = orbit::newest_pass(&pts);
+    let this_pass_from = pass.aos.map(|a| a.0).or(pass.top.map(|_| i64::MIN)).unwrap_or(i64::MAX);
     let mut last: Option<Pos2> = None;
-    for k in 0..n {
-        let (a, e) = (az[k].1, el[k].1);
-        if !a.is_finite() || !e.is_finite() || e < 0.0 {
+    for &(t, a, e) in &pts {
+        if !a.is_finite() || !e.is_finite() || e <= 0.0 {
             last = None;
             continue;
         }
         let q = at(a, e);
         if let Some(l) = last {
-            painter.line_segment([l, q], Stroke::new(2.0, p.track));
+            // Earlier passes faint, this one bright.
+            let colour = if t >= this_pass_from { p.track } else { p.track.gamma_multiply(0.3) };
+            painter.line_segment([l, q], Stroke::new(2.0, colour));
         }
         last = Some(q);
     }
-    let now = cx.latest(&az_n).zip(cx.latest(&el_n)).map(|(a, e)| (a.1, e.1));
+    // Marks for rise, top and set. A label goes outward from the centre, off the track; if
+    // that spot is taken (the compass letters, another label) it tries the other sides, and is
+    // left out if none is clear. The dot always stays.
+    let mut taken: Vec<Rect> = ["N", "E", "S", "W"]
+        .iter()
+        .zip([0.0f32, 90.0, 180.0, 270.0])
+        .map(|(_, az)| {
+            let a = az.to_radians();
+            Rect::from_center_size(c + Vec2::new(a.sin(), -a.cos()) * (rad + 9.0), Vec2::splat(14.0))
+        })
+        .collect();
+    for el in [30.0f32, 60.0] {
+        let d = (90.0 - el) / 90.0 * rad;
+        taken.push(Align2::LEFT_BOTTOM.anchor_size(c + Vec2::new(3.0, -d), Vec2::new(26.0, 12.0)));
+    }
+    // The spacecraft's marker is drawn after; keep labels off it too.
+    if let Some(&(_, a, e)) = pts.last().filter(|s| s.1.is_finite() && s.2.is_finite()) {
+        taken.push(Rect::from_center_size(at(a, e.max(0.0)), Vec2::splat(22.0)));
+    }
+    let mut mark = |az: f64, el: f64, name: String| {
+        let q = at(az, el);
+        painter.circle_filled(q, 3.5, p.text);
+        let out = (q - c).normalized();
+        let out = if out.is_finite() { out } else { Vec2::new(0.0, -1.0) };
+        let side = |v: Vec2| {
+            let ax = |x: f32| {
+                if x > 0.3 {
+                    egui::Align::Min
+                } else if x < -0.3 {
+                    egui::Align::Max
+                } else {
+                    egui::Align::Center
+                }
+            };
+            (q + v * 9.0, Align2([ax(v.x), ax(v.y)]))
+        };
+        let g = painter.layout_no_wrap(name.clone(), prop(10.0), Color32::WHITE);
+        for v in [out, Vec2::new(out.y, -out.x), Vec2::new(-out.y, out.x), -out] {
+            let (pos, align) = side(v);
+            let rect = align.anchor_size(pos, g.size()).expand(3.0);
+            if r.contains_rect(rect) && !taken.iter().any(|t| t.intersects(rect)) {
+                label_on(painter, pos, align, name, prop(10.0), Color32::WHITE);
+                taken.push(rect);
+                break;
+            }
+        }
+    };
+    if let Some((_, a)) = pass.aos {
+        mark(a, 0.0, "AOS".into());
+    }
+    if let Some((_, a)) = pass.los {
+        mark(a, 0.0, "LOS".into());
+    }
+    if let Some((_, a, e)) = pass.top {
+        if e > 1.0 {
+            mark(a, e, format!("max {e:.0}\u{b0}"));
+        }
+    }
+    let now = pts.last().map(|s| (s.1, s.2)).filter(|s| s.0.is_finite() && s.1.is_finite());
     let text_x = c.x + rad + 22.0;
     match now {
         Some((a, e)) => {
-            let up = e >= 0.0;
+            let up = e > 0.0;
             let q = at(a, e.max(0.0));
             if up {
                 painter.circle_filled(q, 6.0, p.warn);
@@ -3346,32 +4111,47 @@ fn sky(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
             } else {
                 painter.circle_stroke(q, 5.0, Stroke::new(1.5, p.dim));
             }
-            if text_x + 90.0 < r.max.x {
-                painter.text(Pos2::new(text_x, r.min.y + 4.0), Align2::LEFT_TOP, "azimuth", prop(10.0), p.dim);
+            if text_x + 120.0 < r.max.x {
+                let mut y = r.min.y + 4.0;
+                let row = |y: &mut f32, label: &str, value: String, colour: Color32, size: f32| {
+                    painter.text(Pos2::new(text_x, *y), Align2::LEFT_TOP, label, prop(10.0), p.dim);
+                    painter.text(Pos2::new(text_x, *y + 12.0), Align2::LEFT_TOP, value, mono(size), colour);
+                    *y += 16.0 + size * 1.25;
+                };
+                row(&mut y, "azimuth", format!("{a:.1}\u{b0}"), p.text, 18.0);
+                row(&mut y, "elevation", format!("{e:.1}\u{b0}"), if up { p.text } else { p.dim }, 18.0);
+                let state = if up { "in view" } else { "below the horizon" };
                 painter.text(
-                    Pos2::new(text_x, r.min.y + 16.0),
+                    Pos2::new(text_x, y - 4.0),
                     Align2::LEFT_TOP,
-                    format!("{a:.1}°"),
-                    mono(18.0),
-                    p.text,
-                );
-                painter.text(Pos2::new(text_x, r.min.y + 46.0), Align2::LEFT_TOP, "elevation", prop(10.0), p.dim);
-                painter.text(
-                    Pos2::new(text_x, r.min.y + 58.0),
-                    Align2::LEFT_TOP,
-                    format!("{e:.1}°"),
-                    mono(18.0),
-                    if up { p.text } else { p.dim },
-                );
-                painter.text(
-                    Pos2::new(text_x, r.min.y + 88.0),
-                    Align2::LEFT_TOP,
-                    if up { "in view" } else { "below the horizon" },
+                    state,
                     prop(11.0),
                     if up { p.good } else { p.dim },
                 );
+                y += 22.0;
+                if let Some((t, a)) = pass.aos {
+                    row(&mut y, "rose (AOS)", format!("{}  az {a:.0}\u{b0}", cx.when(t)), p.text, 12.0);
+                }
+                if let Some((t, a, e)) = pass.top {
+                    let label = if pass.los.is_some() { "highest" } else { "highest so far" };
+                    row(&mut y, label, format!("{e:.1}\u{b0} at {}  az {a:.0}\u{b0}", cx.when(t)), p.text, 12.0);
+                }
+                if let Some((t, a)) = pass.los {
+                    row(&mut y, "set (LOS)", format!("{}  az {a:.0}\u{b0}", cx.when(t)), p.text, 12.0);
+                }
+                if let (Some((t0, _)), end) = (pass.aos, pass.los.map(|l| l.0)) {
+                    let secs = (end.unwrap_or(cx.now_us) - t0).max(0) / 1_000_000;
+                    let what = if end.is_some() { "in view for" } else { "in view so far" };
+                    row(&mut y, what, format!("{}:{:02}", secs / 60, secs % 60), p.text, 12.0);
+                }
             } else {
-                painter.text(r.right_top(), Align2::RIGHT_TOP, format!("az {a:.0}°  el {e:.0}°"), mono(11.0), p.text);
+                painter.text(
+                    r.right_top(),
+                    Align2::RIGHT_TOP,
+                    format!("az {a:.0}\u{b0}  el {e:.0}\u{b0}"),
+                    mono(11.0),
+                    p.text,
+                );
             }
         }
         None => {
@@ -3448,7 +4228,16 @@ mod recovery_tests {
 
 #[cfg(test)]
 mod scale_tests {
-    use super::{clip_chars, end_decimals};
+    use super::{end_decimals, fit_text, quiet_after};
+
+    #[test]
+    fn a_channel_is_quiet_after_three_of_its_gaps_and_never_before_two_seconds() {
+        assert_eq!(quiet_after(None), 2.0);
+        assert_eq!(quiet_after(Some(0.1)), 2.0);
+        assert_eq!(quiet_after(Some(1.0)), 3.0);
+        assert_eq!(quiet_after(Some(5.0)), 15.0);
+        assert_eq!(quiet_after(Some(f64::NAN)), 2.0);
+    }
 
     #[test]
     fn scale_ends_use_no_more_places_than_the_span_or_the_channel() {
@@ -3462,7 +4251,135 @@ mod scale_tests {
 
     #[test]
     fn long_lines_are_cut_with_an_ellipsis() {
-        assert_eq!(clip_chars("WARN TC4 68.8 °C".into(), 40), "WARN TC4 68.8 °C");
-        assert_eq!(clip_chars("WARN TC4 68.8 °C".into(), 9), "WARN TC4…");
+        let chars = |t: &str| t.chars().count() as f32;
+        assert_eq!(fit_text("WARN TC4 68.8 °C", 40.0, chars), "WARN TC4 68.8 °C");
+        assert_eq!(fit_text("WARN TC4 68.8 °C", 9.0, chars), "WARN TC4…");
+        assert_eq!(fit_text("WARN", 0.5, chars), "…");
+    }
+}
+
+/// A channel in detail, for the window a click on a value opens: what it reads, its limits,
+/// how it has moved over the last ten minutes kept, and its recent limit changes. ISA-101's
+/// level 4; Open MCT's "view historical data".
+pub fn detail(ui: &mut egui::Ui, cx: &Ctx<'_>, name: &str) {
+    let p = pal();
+    let Some(i) = cx.ch(name) else {
+        ui.label(format!("{name} is not in this mission."));
+        return;
+    };
+    let info = &cx.hello.channels[i];
+    let plain = Widget::new(Kind::Value);
+    let s = shown(cx, &plain, name);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(view::label(info)).font(bold(16.0)).color(p.text));
+        ui.label(egui::RichText::new(name).font(prop(11.0)).color(p.dim));
+    });
+    ui.horizontal(|ui| {
+        let text = s.state.clone().unwrap_or_else(|| s.text.clone());
+        ui.label(egui::RichText::new(text).font(mono(28.0)).color(s.color));
+        ui.label(egui::RichText::new(&s.unit).font(prop(14.0)).color(p.dim));
+        let level = cx.level(i);
+        if level > 0 {
+            ui.label(
+                egui::RichText::new(limits::level_name(level).to_uppercase())
+                    .font(bold(13.0))
+                    .color(level_color(level)),
+            );
+        }
+    });
+    match cx.at(i) {
+        Some((t, _, _)) => {
+            let age = (cx.now_us - t).max(0) as f64 / 1e6;
+            ui.label(
+                egui::RichText::new(format!("last sample {} ({} ago)", cx.when(t), age_text(age)))
+                    .font(prop(11.0))
+                    .color(p.dim),
+            );
+        }
+        None => {
+            ui.label(egui::RichText::new("no samples yet").font(prop(11.0)).color(p.dim));
+        }
+    }
+    let num = |v: f64| view::number(v, info.decimals);
+    let unit = view::unit(&info.unit);
+    if let Some(l) = info.limit {
+        let mut parts = Vec::new();
+        for (v, what) in [
+            (l.alarm_low, "alarm below"),
+            (l.warn_low, "warn below"),
+            (l.warn_high, "warn above"),
+            (l.alarm_high, "alarm above"),
+        ] {
+            if let Some(v) = v {
+                parts.push(format!("{what} {} {unit}", num(v)));
+            }
+        }
+        let mut text = parts.join(",  ");
+        if l.persist > 1 {
+            text.push_str(&format!(".  Changes after {} samples agree", l.persist));
+        }
+        ui.label(egui::RichText::new(text).font(prop(12.0)).color(p.text));
+    } else {
+        ui.label(egui::RichText::new("no limits set").font(prop(12.0)).color(p.dim));
+    }
+    let samples = cx.series(name, Some(600.0), 4000);
+    let finite: Vec<f64> = samples.iter().map(|s| s.1).filter(|v| v.is_finite()).collect();
+    if !finite.is_empty() {
+        let (lo, hi) = finite.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
+        let mean = finite.iter().sum::<f64>() / finite.len() as f64;
+        ui.label(
+            egui::RichText::new(format!(
+                "last 10 min kept: low {} , high {} , mean {} {unit}",
+                num(lo),
+                num(hi),
+                num(mean)
+            ))
+            .font(prop(12.0))
+            .color(p.text),
+        );
+    }
+    let now = cx.now_us;
+    let pts: Vec<[f64; 2]> = samples
+        .iter()
+        .filter(|s| s.1.is_finite())
+        .map(|s| [(s.0 - now) as f64 / 1e6, s.1])
+        .collect();
+    egui_plot::Plot::new(("detail", name))
+        .height(200.0)
+        .allow_scroll(false)
+        .allow_zoom(false)
+        .allow_drag(false)
+        .x_axis_label("seconds before now")
+        .show(ui, |pui| {
+            if let Some(l) = info.limit {
+                for (v, c) in [(l.alarm_low, p.bad), (l.warn_low, p.warn), (l.warn_high, p.warn), (l.alarm_high, p.bad)] {
+                    if let Some(v) = v {
+                        pui.hline(egui_plot::HLine::new("", v).color(c.gamma_multiply(0.8)).width(1.0));
+                    }
+                }
+            }
+            pui.line(
+                egui_plot::Line::new(view::label(info), egui_plot::PlotPoints::from(pts))
+                    .color(series_color(0))
+                    .width(line_width()),
+            );
+        });
+    let changes: Vec<&limits::AlarmRec> = cx.m.alarm_log.iter().rev().filter(|r| r.channel as usize == i).take(6).collect();
+    if !changes.is_empty() {
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new("Limit changes, newest first").font(bold(12.0)).color(p.text));
+        for r in changes {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{}   {} to {}   at {} {unit}",
+                    cx.when(r.t_us),
+                    limits::level_name(r.from),
+                    limits::level_name(r.to),
+                    num(r.value)
+                ))
+                .font(prop(11.5))
+                .color(level_color(r.to)),
+            );
+        }
     }
 }

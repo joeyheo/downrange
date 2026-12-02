@@ -67,6 +67,12 @@ pub struct Limit {
     pub warn_high: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alarm_high: Option<f64>,
+    /// Samples in a row that must agree before the level changes. None: the default, 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persist: Option<u32>,
+    /// How far back inside a band before the level drops. None: the default, 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hysteresis: Option<f64>,
 }
 
 impl Limit {
@@ -728,6 +734,7 @@ fn propose_definition(t: &Table, name: &str) -> Proposal {
             warn_low: number(&cell(r, lim[1]), t.decimal_comma),
             warn_high: number(&cell(r, lim[2]), t.decimal_comma),
             alarm_high: number(&cell(r, lim[3]), t.decimal_comma),
+            ..Default::default()
         };
         if !l.is_empty() {
             c.limit = Some(l);
@@ -1011,13 +1018,20 @@ pub fn propose(t: &Table, name: &str) -> Proposal {
                 }
                 let span = max - min;
                 if span > 0.0 && nums.len() >= 50 && c.role != Role::State {
+                    // Rounded outwards on a step a twentieth of the span, so a suggestion is a
+                    // round number and still outside everything in the file: rounding to
+                    // significant figures put 12.44 V at 12.4, inside a battery's own range.
+                    let step = 10f64.powf((span / 20.0).log10().floor());
+                    let up = |v: f64| (v / step).ceil() * step;
+                    let down = |v: f64| (v / step).floor() * step;
                     // A low limit under zero for a quantity that never went negative says nothing.
-                    let low = |v: f64| (min < 0.0 || v > 0.0).then(|| round_sig(v, 3));
+                    let low = |v: f64| (min < 0.0 || v > 0.0).then(|| down(v));
                     c.suggested_limit = Some(Limit {
                         alarm_low: low(min - 0.25 * span),
                         warn_low: low(min - 0.10 * span),
-                        warn_high: Some(round_sig(max + 0.10 * span, 3)),
-                        alarm_high: Some(round_sig(max + 0.25 * span, 3)),
+                        warn_high: Some(up(max + 0.10 * span)),
+                        alarm_high: Some(up(max + 0.25 * span)),
+                        ..Default::default()
                     });
                 }
             }
@@ -1268,5 +1282,32 @@ mod tests {
         assert!(p.notes.iter().any(|n| n.contains("min and max")));
         // A data log with a column called "type" is still a data log.
         assert!(!looks_like_definition(&parse("name,type\n1,2\n3,4\n").unwrap()));
+    }
+}
+
+#[cfg(test)]
+mod suggested_limit_tests {
+    use super::*;
+    use crate::csv::parse;
+
+    #[test]
+    fn a_suggested_limit_never_trips_on_the_file_it_came_from() {
+        // A battery that only moves a fifth of a volt: suggestions must still sit outside it.
+        let mut text = String::from("time_ms,vbat_V,pc_psi\n");
+        for i in 0..200 {
+            let v = 12.249 + 0.177 * ((i * 37 % 200) as f64 / 199.0);
+            text.push_str(&format!("{},{v:.3},{}\n", i * 10, 10.0 + 320.0 * (i as f64 / 199.0)));
+        }
+        let p = propose(&parse(&text).unwrap(), "fire");
+        for c in p.columns.iter().filter(|c| c.used && c.suggested_limit.is_some()) {
+            let l = c.suggested_limit.unwrap();
+            let st = c.stats.as_ref().unwrap();
+            assert!(l.warn_high.unwrap() > st.max, "{}: {:?} vs max {}", c.name, l, st.max);
+            if let Some(w) = l.warn_low {
+                assert!(w < st.min, "{}: {:?} vs min {}", c.name, l, st.min);
+            }
+        }
+        let vbat = p.columns.iter().find(|c| c.name == "vbat").unwrap();
+        assert_eq!(vbat.suggested_limit.unwrap().warn_high, Some(12.444));
     }
 }

@@ -50,6 +50,20 @@ impl AsRun {
         self.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned())
     }
 
+    /// Where the next snapshot goes: beside the record, named after it and numbered. None
+    /// without a workspace folder, or before the record has a file.
+    pub fn snapshot_path(&self) -> Option<std::path::PathBuf> {
+        let dir = self.dir.as_ref()?;
+        let stem = self
+            .file
+            .as_ref()
+            .and_then(|f| f.file_stem())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "run".into());
+        let n = self.events.iter().filter(|e| e.kind == "snapshot").count() + 1;
+        Some(dir.join(format!("{stem}-snapshot-{n}.png")))
+    }
+
     /// The whole record, as the file holds it.
     pub fn jsonl(&self) -> String {
         self.events.iter().map(|e| serde_json::to_string(e).unwrap_or_default() + "\n").collect()

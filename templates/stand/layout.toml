@@ -260,8 +260,9 @@ row_height = 48.0
   max = 2000.0
 
   [[page.widget]]
-  kind = "alarms"
-  span = [3, 2]
+  kind = "log"
+  title = "Run log"
+  span = [3, 6]
 
   [[page.widget]]
   kind = "plot"
@@ -271,13 +272,6 @@ row_height = 48.0
   x_range = [-25.0, 35.0]
   min = -200.0
   max = 900.0
-
-  [[page.widget]]
-  kind = "plot"
-  title = "Chamber pressure rate"
-  channels = ["prop.chamber_rate"]
-  span = [3, 4]
-  x_range = [-25.0, 35.0]
 
 [[page]]
 name = "Trends"

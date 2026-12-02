@@ -157,12 +157,17 @@ pub(super) fn session(cx: &Ctx<'_>, w: &Widget, fx: &[(i64, f64, f64)]) -> Optio
 
 /// Blue for low, through yellow, to red for high: `f` from 0 to 1.
 pub(super) fn ramp(f: f64) -> Color32 {
-    const STOPS: [(f64, [u8; 3]); 3] = [(0.0, [52, 120, 246]), (0.5, [246, 208, 60]), (1.0, [235, 64, 52])];
-    let f = if f.is_finite() { f.clamp(0.0, 1.0) } else { 0.0 };
-    let k = if f < 0.5 { 0 } else { 1 };
-    let (a, b) = (STOPS[k], STOPS[k + 1]);
-    let u = (f - a.0) / (b.0 - a.0);
-    let mix = |i: usize| (a.1[i] as f64 + (b.1[i] as f64 - a.1[i] as f64) * u).round() as u8;
+    // A sequential ramp that rises in lightness, violet to blue to near white on dark ground
+    // (the reverse on light), so low and high read without a legend. It keeps clear of red,
+    // amber and green: on this console those mean a limit, and a fast corner is not an alarm.
+    const DARK: [[u8; 3]; 4] = [[88, 62, 168], [52, 120, 220], [64, 196, 226], [226, 246, 255]];
+    const LIGHT: [[u8; 3]; 4] = [[150, 170, 230], [52, 110, 210], [40, 60, 170], [26, 18, 92]];
+    let stops = if is_light() { LIGHT } else { DARK };
+    let f = if f.is_finite() { f.clamp(0.0, 1.0) } else { 0.0 } * 3.0;
+    let k = (f.floor() as usize).min(2);
+    let u = f - k as f64;
+    let (a, b) = (stops[k], stops[k + 1]);
+    let mix = |i: usize| (a[i] as f64 + (b[i] as f64 - a[i] as f64) * u).round() as u8;
     Color32::from_rgb(mix(0), mix(1), mix(2))
 }
 
@@ -195,7 +200,7 @@ pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &
         let wide = fx
             .first()
             .is_some_and(|a| fx.iter().any(|b| laps::metres([a.1, a.2], [b.1, b.2]) > 40_000.0));
-        if (fx.is_empty() && w.centre.is_none()) || wide {
+        if (fx.is_empty() && w.centre.is_none()) || wide || w.predict {
             coast_map(painter, cx, w, r);
             if w.tiles.is_some() && !cfg!(target_arch = "wasm32") {
                 painter.text(
@@ -494,6 +499,21 @@ pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &
                     Color32::WHITE,
                 );
             }
+        }
+    }
+    // Corners, numbered as the lap chart numbers them, from the channel the path is painted by.
+    if let (Some(s), Some(cb)) = (&sess, w.color_by.as_deref()) {
+        let samples = cx.series(cb, w.window_s, 200_000);
+        for (n, (_, at)) in laps::corners(s, &samples).iter().enumerate() {
+            let q = to(at[0], at[1]);
+            label_on(
+                &painter,
+                q + Vec2::new(0.0, -8.0),
+                Align2::CENTER_BOTTOM,
+                format!("T{}", n + 1),
+                prop(10.0),
+                Color32::WHITE,
+            );
         }
     }
     if let Some(st) = w.station {
@@ -810,11 +830,21 @@ mod tests {
     }
 
     #[test]
-    fn the_colour_ramp_runs_blue_yellow_red() {
-        assert_eq!(ramp(0.0), Color32::from_rgb(52, 120, 246));
-        assert_eq!(ramp(0.5), Color32::from_rgb(246, 208, 60));
-        assert_eq!(ramp(1.0), Color32::from_rgb(235, 64, 52));
+    fn the_colour_ramp_rises_in_lightness_and_keeps_clear_of_status_colours() {
+        assert_eq!(ramp(0.0), Color32::from_rgb(88, 62, 168));
+        assert_eq!(ramp(1.0), Color32::from_rgb(226, 246, 255));
         assert_eq!(ramp(f64::NAN), ramp(0.0));
+        let light = |c: Color32| 0.2126 * c.r() as f32 + 0.7152 * c.g() as f32 + 0.0722 * c.b() as f32;
+        let mut last = -1.0;
+        for k in 0..=40 {
+            let c = ramp(k as f64 / 40.0);
+            assert!(light(c) > last, "lightness falls at {k}/40");
+            last = light(c);
+            // Red, amber and green mean a limit on this console: no step of the ramp is one.
+            let (r, g, b) = (c.r() as i32, c.g() as i32, c.b() as i32);
+            assert!(!(r > g + 60 && r > b + 60), "{c:?} reads as red or amber");
+            assert!(!(g > r + 60 && g > b + 60), "{c:?} reads as green");
+        }
         assert_eq!(round_m(37.0), 50.0);
         assert_eq!(round_m(120.0), 200.0);
     }

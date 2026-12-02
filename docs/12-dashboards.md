@@ -13,7 +13,7 @@ With no layout file, the workstation builds pages from the channel list the daem
 - **Overview**: the alarm list, a tile for every channel with a limit or state names, one table per packet, and a table of derived channels.
 - **Map & 3-D**: appears when the mission has channels that look like latitude and longitude (and altitude, and a quaternion).
 
-Press "save layout" in the top bar to write that generated layout to `<mission>.layout.toml`. Edit the file and load it:
+Choose Layout, Save layout in the tab row to write that generated layout to `<mission>.layout.toml`. Edit the file and load it:
 
 ```
 downrange-ui --layout my-vehicle.layout.toml [--page "Power"] [--theme light]
@@ -23,7 +23,7 @@ A widget that names a channel the mission doesn't have shows that, in place, and
 
 ## Editing in the window
 
-Press "edit" in the tab row, or E. Every widget gets a grey bar:
+Choose Layout, Edit this page in the tab row, or press E. Every widget gets a grey bar:
 
 ![Edit mode: each widget has controls to move, resize, edit or remove it](img/edit-mode.png)
 
@@ -33,13 +33,13 @@ Press "edit" in the tab row, or E. Every widget gets a grey bar:
 - `x` deletes it. "add widget" at the bottom of the page adds one.
 - The line under the tabs renames the page, sets its columns and row height, and adds or deletes pages.
 
-Edits last until you quit. "save layout" writes them, the open windows and the view settings to a file. Escape leaves edit mode.
+Edits last until you quit. Layout, Save layout writes them, the open windows and the view settings to a file. Escape leaves edit mode.
 
 Editing was checked by screenshots of edit mode. Dragging and the buttons have not been exercised by an automated test, because the test machines have no way to click.
 
 ## More than one window
 
-"pop out" opens the current page in its own window. Open up to eight, put them on other monitors, close them when you like. Each keeps updating from the same connection. A layout file can open windows at start:
+Layout, Pop out this page opens the current page in its own window. Open up to eight, put them on other monitors, close them when you like. Each keeps updating from the same connection. A layout file can open windows at start:
 
 ```toml
 [[window]]
@@ -90,7 +90,14 @@ row_height = 150            # points
   channels = ["eps.vbat", "eps.i_solar"]
   span = [3, 2]             # columns wide, rows tall
   window_s = 600
+  priority = 2              # 1 stays longest when the window is small, 3 goes first
 ```
+
+A page can go in a drop-down on the tab row instead of having a tab of its own:
+`menu = "Channels"` on each page that should share it. Use it for detail pages an operator opens
+now and then, so the tabs that matter during a test stay few. The templates put each
+subsystem's page and "All channels" under "Channels"; imported projects do the same with
+Fluids, Power, Alarms and All channels when there are two or more of them.
 
 Widgets fill the grid left to right, top to bottom, each in the first free space it fits.
 
@@ -107,14 +114,16 @@ Widgets fill the grid left to right, top to bottom, each in the first free space
 | `timeline` | The planned sequence on a fixed axis, every step named with its planned time before it happens, and a line at now moving along it. Underneath, what the state channel really did. Without a sequence, the state channel alone. See [operations time](20-operations-time.md). | `channel`, `x_range`, `window_s` |
 | `plot` | Line plot against time from T-0 (or vehicle time). Axes are labelled with what they measure and the channel's unit. The scale is fixed: `min`/`max`, or else it grows to fit the run and never shrinks back. One channel: its limit lines are drawn with their values. The sequence's steps are dotted lines. `values = true` lists the channels and their newest values beside the plot. | `channels`, `x_range`, `window_s`, `min`, `max`, `log`, `values` |
 | `alarms` | Channels outside limits now, then the log of changes. | |
+| `status` | The overview: one tile per page with the worst limit state on it and the channels out of limits, out-of-limits pages first. In limits, a tile is grey and says so. Click a tile to open its page. Pages with a `status` widget of their own don't get a tile. | `channels` (page names, to show only those) |
+| `log` | The run log, as a terminal shows it: every alarm and return to limits (from the daemon's own log, so a replay gives the same lines), each sequence step as it started, procedure ticks and notes from the as-run record, and link trouble (frames that failed CRC or decoding, never arrived, or were dropped, and silences of 2 s or more), timestamped to the hundredth, newest at the bottom. Filters for alarms, steps, procedure and link; "copy" puts the lines shown on the clipboard as tab-separated text. Link trouble is what this console has seen since it connected. | |
 | `attitude` | A 3-D body turned by a quaternion, with roll, pitch and yaw. Drag to orbit, scroll to zoom. | `quat = [w, x, y, z]`, `model = "rocket"`, `"satellite"`, `"axes"`, or a path to your own `.stl` or `.obj` file |
-| `map` | Ground track. With `tiles`, over satellite imagery kept in the workspace. Without, a plain grid in metres that says it is only a grid; a track spread over more than about 40 km goes on a world map with coastlines instead. The view is `centre` and `radius_m`, or fitted to the data. It shows north, a scale bar, the vehicle as an arrow along `heading` (or along its last stretch), and the last fix's distance and bearing from `station` (else `centre`, else the first fix) with its age, in the warning colour from 30 s. `color_by` paints a channel along the path, blue for low to red for high, with a legend in its unit. `lap` and `lap_timer` mark the start/finish line and sector starts and fade laps before this one. `impact = true` adds the impact point (below). Analysing: scroll zooms, drag pans, double-click resets, and the pointer shows coordinates, the nearest fix's time and painted value, and marks that moment in every plot. | `lat`, `lon`, `alt`, `station`, `tiles`, `centre`, `radius_m`, `window_s`, `color_by`, `heading`, `lap`, `lap_timer`, `sectors`, `impact` |
-| `laps` | Laps compared by distance round the lap. A list of laps with lap and sector times, the fastest in purple. Lap A (the lap being driven, or the last) against lap B (the fastest other lap): the time gained or lost at every point, then each channel for both laps, the lowest point through each corner marked with both laps' values. Analysing: click a lap for A, right-click for B; the pointer reads both laps at that point and marks it on the map and in the plots. | `lat`, `lon`, `lap`, `lap_timer`, `channels` (the first is the one corners are found on, usually speed), `sectors`, `window_s` |
+| `map` | Ground track. With `tiles`, over satellite imagery kept in the workspace. Without, a plain grid in metres that says it is only a grid; a track spread over more than about 40 km goes on a world map with coastlines instead. The view is `centre` and `radius_m`, or fitted to the data. It shows north, a scale bar, the vehicle as an arrow along `heading` (or along its last stretch), and the last fix's distance and bearing from `station` (else `centre`, else the first fix) with its age, in the warning colour from 30 s. `color_by` paints a channel along the path, blue for low to red for high, with a legend in its unit. `lap` and `lap_timer` mark the start/finish line and sector starts and fade laps before this one. `impact = true` adds the impact point (below). `predict` and `footprint_el` show an orbit on a world map (below). Corners are numbered T1, T2 and so on where `color_by` is lowest on the reference lap, the same numbers the lap chart uses. Analysing: scroll zooms, drag pans, double-click resets, and the pointer shows coordinates, the nearest fix's time and painted value, and marks that moment in every plot. | `lat`, `lon`, `alt`, `station`, `tiles`, `centre`, `radius_m`, `window_s`, `color_by`, `heading`, `lap`, `lap_timer`, `sectors`, `impact`, `predict`, `footprint_el` |
+| `laps` | Laps compared by distance round the lap. A list of laps with lap and sector times and, with room, each lap's gap to the best, the fastest in purple. Lap A (the lap being driven, or the last) against lap B (the fastest other lap): the time gained or lost at every point, then each channel for both laps, the lowest point through each corner marked T1, T2 (as on the map) with both laps' values. Each strip's name and range sit in a line above its trace. Analysing: click a lap for A, right-click for B; the pointer reads both laps at that point and marks it on the map and in the plots. | `lat`, `lon`, `lap`, `lap_timer`, `channels` (the first is the one corners are found on, usually speed), `sectors`, `window_s` |
 | `horizon` | An attitude indicator: sky over ground, pitch ladder, bank scale, heading tape. | `quat`, or `angles = [roll, pitch, heading]` |
-| `sky` | A sky plot from a ground station: north up, zenith in the middle, the pass drawn so far. | `angles = [azimuth, elevation]` |
+| `sky` | A sky plot from a ground station: north up, zenith in the middle, the pass drawn so far with earlier passes faint. Marks where the newest pass rose (AOS), its highest point and where it set (LOS), and lists their times, azimuths and how long it has been in view. An antenna parked at 0 degrees counts as below the horizon. | `angles = [azimuth, elevation]` |
 | `clock` | Clocks from the console's list, or the ones named. | `clocks = ["dwell", "next"]` |
 | `trajectory` | The flight in 3-D, east, north and up from the pad (the `station`, else the first fix), one scale on all three axes, with a ground shadow; or from the side, height against distance from the pad along the flight (`side = true`, or switch while analysing). Marks the pad, apogee, each change of the state `channel`, and the vehicle, with its axes when `quat` is set. `impact = true` adds the impact point. | `lat`, `lon`, `alt`, `channel`, `station`, `quat`, `side`, `impact` |
-| `globe` | The Earth with coastlines, the orbit path, the ground track, and the vehicle. | `lat`, `lon`, `alt`, `quat` |
+| `globe` | The Earth with coastlines, the orbit path, the ground track, and the vehicle. Operating, it turns to keep the vehicle facing you; analysing, drag turns it. `predict` and `footprint_el` as on `map` (below). | `lat`, `lon`, `alt`, `quat`, `predict`, `footprint_el` |
 | `camera` | The newest frame from a camera. Says FROZEN, with how long, when frames stop. | `source`, `fps` |
 | `schematic` | A P&ID: tanks, valves, pumps, pipes and sensors bound to channels. Read-only. | `grid`, `[[page.widget.item]]` |
 | `text` | A fixed note. | `text` |
@@ -123,7 +132,7 @@ Widgets fill the grid left to right, top to bottom, each in the first free space
 
 ### Laps
 
-![The Formula SAE template's Laps page: the list of laps with sector times, the lap being driven against the fastest lap, and speed painted round the track](img/laps.png)
+![The Formula SAE template's Laps page: the list of laps with sector times and gaps to the best, the lap being driven against the fastest lap, and speed painted round the track with its corners numbered](img/laps.png)
 
 A lap runs from where the `lap` counter goes up to where it goes up again. The data before the first crossing (the out lap from the pits) isn't a lap. When the car also sends its own time into the lap (`lap_timer`), the crossing is timed from it: the timer in the packet that shows the new lap number says how long ago the line was. Without it the crossing is the time of that packet, so a counter sent twice a second times laps to half a second. Distance round a lap is the sum of the straight lines between fixes, and two laps are compared by share of the lap, so laps of slightly different length line up. A complete lap with a gap of more than 1.5 s in its fixes says "gap in the fixes" and isn't used as the fastest lap. Sectors split each lap at `sectors`, shares of its length, `[0.333, 0.667]` by default. Values are always samples; nothing is smoothed or filled in between them.
 
@@ -138,6 +147,18 @@ A lap runs from where the `lap` counter goes up to where it goes up again. The d
 
 Velocity comes from two fixes at least 0.5 s apart, so a 1 Hz GPS gives one new impact point a second. With fewer fixes, on the ground, or across a gap in the data, there's no impact point and the widget says why. There's no uncertainty footprint yet: that needs the receiver's own velocity accuracy, which most flight computers don't send.
 
+### Orbit prediction and footprint
+
+![The orbit template: the globe turned to the spacecraft, with the ground that sees it and the next revolution dashed; the ground track on a world map](img/template-satellite.png)
+
+`predict = true` on a `globe` or `map` works out the orbit from the last fixes and draws the next revolution, dashed. It needs `alt`. Velocity is the slope at the newest fix of the parabola through it and two fixes about 10 s and 20 s back, in the Earth-fixed frame; adding the Earth's turning gives the inertial velocity. From that state come the numbers printed with it: perigee and apogee (or one height when they are within 2 km), inclination, period, revolutions a day and inertial speed. The path ahead is a two-body propagation: no drag, no J2, no Sun or Moon. Over one revolution in low orbit, J2 alone moves the real track a few tens of kilometres from the dashed one.
+
+These are osculating values: the two-body orbit through one state. Perturbations swing them round the orbit, so a circular orbit can read a perigee 10 to 15 km under its apogee. A perigee under 100 km is not called an orbit: the widget says "not in orbit" and draws no path.
+
+`footprint_el = 10` outlines the ground that sees the spacecraft at least 10 degrees above the horizon, in green, round the point under it, and prints how many kilometres across that is. It's the textbook circle for a sphere: no terrain, no antenna pattern.
+
+There are no TLEs, no Sun and no terminator: the vehicle clock is not tied to UTC, and the prediction needs neither.
+
 Every widget takes `vehicle` (above).
 
 ### Operate and analyze
@@ -147,7 +168,32 @@ The console has two modes, switched in the tab row.
 - **operate** (the default): nothing on a page moves except the data. Plots don't pan, zoom or scroll, 3-D views don't turn, and the page fills the window exactly, so nothing scrolls either. A plot's time axis is fixed by the layout (`x_range`) or fills from the left and then moves on, like a strip chart. Every axis says what it measures.
 - **analyze**: the time under the pointer in one plot is marked in all of them, and on maps, lap charts and side views; pointing at a map, a lap chart or a side view marks that time in the plots too. 3-D views turn and zoom, maps pan and zoom, lap charts take a pick of laps, and "Time range" in the tab row sets one range for every plot and timeline. For looking back at data, not for running a test.
 
-**hold (Space)** stops the whole display at that moment: plots, values, the sequence and the mission clocks all show that instant, and stay there. Telemetry keeps arriving and being recorded. The limit band across the top stays live, so an alarm can't hide behind a hold. Press Space again to follow live data.
+### Status, detail and alarms
+
+**Every tab shows its page's state.** A dot in amber or red before a page's name means a channel on that page is past warn or alarm. A drop-down shows the worst of its pages. The `status` widget shows the same for every page, as tiles.
+
+**Click a value for its detail.** A click on a value, gauge, lamp, stat or bar, or on a row of a table, opens a window for that channel. It shows its reading and limit level, when the last sample came, its limits (and how many samples must agree), the low, high and mean over the last ten minutes kept, a plot of those ten minutes with the limit lines, and its last limit changes. It follows the playback bar like everything else. Not in edit mode, where a click picks the widget up.
+
+**Alarms stay until acknowledged.** The band across the top lists each alarm until someone presses Acknowledge, even after its channel is back in limits ("back in limits"), so a limit crossed for a second while nobody was looking is still there to see. An alarm that gets worse (warn to alarm) has to be acknowledged again. Shelve 15 min hides one from the band for 15 minutes; it is still recorded, and the band says how many are shelved. Acknowledging and shelving go into the as-run record and the run log. This is how ISA-18.2 and the COSMOS Limits Monitor treat alarms. The daemon still decides what is out of limits; acknowledging changes only what this console shows.
+
+**Stale data is marked.** When every channel a widget reads has stopped while the rest of the stream carries on (a sensor unplugged, a packet no longer sent), the widget gets a dashed edge and says how long: "no data for 16 s". In a table, a stopped row is greyed and says the same where its bar goes. A channel counts as stopped after three of its usual gaps between samples, and never before 2 s, so a 1 Hz GPS isn't flagged between fixes. When nothing arrives at all, the line at the top of the page says so instead.
+
+**Go/no-go poll.** "poll" in the tab row opens the flight director's round of the room: every page is a station, with what this console sees on it (in limits, or how many channels are past warn or alarm) beside GO and NO GO. The answer is the station's, not the console's. The window adds them up ("3 of 4 go", "ALL GO", or "NO GO:" and who), and every answer goes into the as-run record. "New poll" clears them for the next step.
+
+**Wall display.** More, Wall display (or W) shows the page alone, a third larger, with the clocks and the alarm band but without the tabs, the procedure, the playback bar or the health bar: for a screen the room reads from across it. W or Esc leaves.
+
+**Snapshots.** "snapshot", beside the note box in the procedure panel, saves a picture of the window as a PNG beside the as-run record (`<record>-snapshot-1.png` and on) and adds a line to the record naming the page and the file, like a notebook entry in Open MCT. It needs a workspace folder; the browser version doesn't have the button.
+
+### Playback
+
+The bar along the bottom moves the whole display through the data kept in memory. Every page follows: plots, values, maps, lap charts, the sky plot, the sequence and the mission clocks all show the moment the bar is at.
+
+- The pause button, or Space, holds the display at this moment. Play then plays it back at the speed picked (0.25x to 16x). Reaching the newest data goes back to live.
+- Click or drag on the bar to go to any moment. Ticks mark T-0 (accent colour), each step of the sequence (grey) and each limit crossed (amber for a warning, red for an alarm). Pointing at a tick names it; clicking on one goes to it exactly.
+- Held, the left and right arrow keys step back and forward a second, ten with Shift.
+- LIVE follows live data again.
+
+Telemetry keeps arriving and being recorded the whole time. The limit band across the top stays live, so an alarm can't hide behind a hold, and a band says the display is held or playing back. The bar moves the display only. A replay file's own reading speed, pause and skip are in the "File" menu in the tab row.
 
 When no telemetry has arrived for 2 s, the page says so in a line at the top. Widgets keep showing the last value.
 
@@ -172,7 +218,7 @@ If the pair isn't known, the widget shows the value in the channel's own unit, l
 - Without `tiles`, the map data is one coastline set built into the binary: Natural Earth 1:110m, public domain, 5,127 points. There are no borders, cities, terrain or imagery, and at 1:110m a launch site is a dot near a rough coast.
 - With `tiles`, the map draws imagery from a folder in the workspace: `z/x/y.jpg` tiles in the usual web-map layout and a `source.toml` saying where they came from. Downrange never downloads tiles while it runs. `scripts/fetch-tiles.py` gets them once, from USGS (US only, public domain) or EOX Sentinel-2 cloudless (worldwide, CC BY 4.0), and the credit is drawn on the map. `scripts/fetch-template-tiles.sh` gets the ones the built-in templates use.
 - The 3-D views are line drawings projected in plain code. No GPU scene, no lighting, no vehicle CAD models. The "rocket" and "satellite" bodies are simple wireframes.
-- The globe treats the Earth as a sphere and draws what the telemetry says: latitude, longitude, altitude. It does not propagate orbits, read TLEs, show ground-station visibility, or draw the Sun and the terminator.
+- The globe treats the Earth as a sphere and draws what the telemetry says: latitude, longitude, altitude. With `predict` it propagates two-body from the fixes, and with `footprint_el` it outlines the ground that can see the spacecraft. It does not read TLEs, predict passes over a station, or draw the Sun and the terminator.
 - The trajectory view uses a flat local frame. Past a few tens of kilometres from the first point it is wrong.
 
 ## The orbit demo
@@ -196,7 +242,7 @@ accent = "#ff8a3d"          # selected tabs, sliders, flowing pipes
 
 The same three settings are at the top of the "view" window. Nothing in the window says Downrange once a name is set. `downrange-ui --version` still does.
 
-File paths in a layout (logo, fonts, 3-D model, camera file) are relative to the layout file. A console is then a folder you can copy: layout, logo, model. "save layout" writes them back as absolute paths.
+File paths in a layout (logo, fonts, 3-D model, camera file) are relative to the layout file. A console is then a folder you can copy: layout, logo, model. Save layout writes them back as absolute paths.
 
 ## Schematics (P&ID)
 
@@ -281,7 +327,7 @@ In the page's edit mode (E) the diagram becomes an editor, labelled EDITING:
 - With one component selected: rename it, and bind a channel to a role.
 - Delete, Ctrl+D to duplicate (bindings are not copied), Ctrl+Z and Ctrl+Y, 200 steps.
 - "find" dims everything that does not match by id, name, type or channel.
-- "save system file" writes the definition. "save layout" writes the positions.
+- "save system file" writes the definition. Layout, Save layout writes the positions.
 
 Every edit is validated before it is applied. Deleting a component that a check or a requirement names is refused.
 
@@ -352,13 +398,13 @@ It is drawn as lines, not as a shaded solid: outline edges, edges where the surf
 
 ## How it looks: the `[ui]` table and the view window
 
-"view" in the tab row (or V) opens a window with every setting below. They apply at once and "save layout" writes them out.
+More, View settings in the tab row (or V) opens a window with every setting below. They apply at once and Layout, Save layout writes them out.
 
 ```toml
 [ui]
 top_bar = true              # mission name, connection, phase
 health_bar = true           # link, recorder and memory counters
-tabs = true                 # page tabs. Hidden: PageUp/PageDown change page, V opens "view"
+tabs = true                 # page tabs. Hidden: PageUp/PageDown change page, V opens the view settings
 banners = true              # notes above a page
 titles = true               # widget titles
 hints = true                # "drag to turn" and the like
@@ -373,6 +419,7 @@ rounding = 6.0              # widget corners, points
 gap = 8.0                   # space between widgets
 min_column_width = 170.0    # see "Window size" below
 max_column_width = 900.0
+scroll = false              # true: a page too big for the window scrolls instead of leaving widgets out
 series = ["#64aaff", "#f09646"]   # plot line colours
 
 [ui.colors]                 # any of: text dim good warn bad panel grid track land background
@@ -395,7 +442,12 @@ Korean text needs a font with Hangul. The built-in fonts have none, so the works
 ## Window size
 
 - The window cannot be made smaller than 640 x 420 points or larger than 7680 x 4320. `--size` and `[[window]] size` are pulled into the same range.
-- A page drops columns until each is at least `min_column_width` wide. Six columns at 1600 points become three at 640. A dense page with 12 columns needs a smaller `min_column_width` (the stand console uses 100), or it will show 8 on a 1600-point window. Widgets that were side by side stack, and the page scrolls.
+- A page drops columns until each is at least `min_column_width` wide. Six columns at 1600 points become three at 640. A dense page with 12 columns needs a smaller `min_column_width` (the stand console uses 100), or it will show 8 on a 1600-point window. Widgets that were side by side stack.
+- A page never scrolls and never shrinks a widget below the height it can be read at. Each kind has one: 52 points for a value, 100 for a plot, 120 for a map, 140 for a schematic, more with a bigger `text_scale`. When the window can't give every widget its height, widgets are left out until the rest fit: `priority = 3` first, then 2, never the last one. Within a priority, a widget that is already too short goes before one that isn't, and later widgets before earlier ones. The widgets left grow into the room. A line under the page names what was left out, and clicking a name opens that widget in its own window. Widening the window brings them back.
+- Defaults: priority 1 for value, gauge, light, stat, bar, clock, horizon, alarms and status; 3 for text and log; 2 for the rest.
+- In edit mode the page says which widgets would be left out at the current window size and outlines them, and "add widget" is off until something is removed or made smaller.
+- `scroll = true` under `[ui]` (Settings, "Let pages scroll") turns this off: nothing is left out and a page taller than the window scrolls, with no row shorter than three quarters of `row_height`.
+- The built-in templates fit whole in a 1440 x 900 window and keep every priority 1 widget at 1024 x 640. A test checks this.
 - Columns stop growing at `max_column_width`, and the page is centred, so a very wide monitor does not stretch every widget.
 - Small widgets drop their padding, title, axes and legend before their content.
 - On the Plots page the analysis panel hides below 1250 points and the channel list below 820, unless set to "always". The top bar wraps and the health bar scrolls sideways.

@@ -53,7 +53,7 @@ times a second. A state that lasts less than that can be missed.
 ## Clocks
 
 The clock strip under the top bar is the same on every page. "clocks" in the tab row adds,
-removes, renames and reorders them; "save layout" keeps them.
+removes, renames and reorders them; Layout, Save layout keeps them.
 
 | Kind | Reads | Where it matters |
 |---|---|---|
@@ -152,6 +152,21 @@ when = "prop.lox_tank_p >= 2300"    # or when this is first true
 A step that ticked itself says so, with the mission time. A step ticked by hand says when.
 If a later step has happened and an earlier hand step was never ticked, the earlier one is
 marked. When the run repeats, the list starts over.
+
+### Where the procedure shows
+
+The full list opens beside the page on its own while steps are left and the window is at least
+1400 points wide. Below that it would take 320 points from the page, so the next step goes on
+one line under the page instead: its number, its text, the value of its channel, and "done" to
+tick it. "all steps" opens the full list. Once every step is ticked the panel closes to that line.
+The "procedure" button in the tab row overrides this either way for the rest of the session.
+
+This follows how flight control rooms work. ISS flight controllers read procedures in a viewer of
+their own (the International Procedure Viewer), separate from their telemetry displays, and NASA's work
+on integrated procedure displays puts the step's telemetry next to the step so the controller
+doesn't switch windows to check a value. A test with a written sequence (a hot fire, a
+thermal-vacuum run, a countdown) needs the current step in view. Watching an endurance run
+doesn't, so the procedure there is a checklist for before the run and then gets out of the way.
 
 ## Why plots don't move
 

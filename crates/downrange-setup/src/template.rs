@@ -88,6 +88,9 @@ const IDS: &[(&str, &str, &str)] = &[
     ("alarms", "Alarms", "What is out of limits now and the log of changes."),
 ];
 
+/// Pages that go in the "Channels" drop-down: the ones an operator opens now and then.
+const MENU_IDS: &[&str] = &["channels", "fluids", "power", "alarms"];
+
 fn of<'a>(p: &'a Proposal, roles: &[Role]) -> Vec<&'a Column> {
     p.used().filter(|c| roles.contains(&c.role)).collect()
 }
@@ -395,7 +398,13 @@ fn build(p: &Proposal, id: &str) -> Built {
             let limited: Vec<&Column> = p.used().filter(|c| c.limit.is_some_and(|l| !l.is_empty())).collect();
             w.push(W {
                 kind: "alarms",
-                span: [12, 4],
+                span: [4, 4],
+                ..Default::default()
+            });
+            w.push(W {
+                kind: "log",
+                title: Some("Run log".into()),
+                span: [8, 4],
                 ..Default::default()
             });
             if !limited.is_empty() {
@@ -446,6 +455,14 @@ pub fn offers(p: &Proposal) -> Vec<Offer> {
 /// templates with nothing to show are skipped. Loads with the workstation's layout parser.
 pub fn layout_toml(p: &Proposal, ids: &[&str]) -> String {
     let mut out = String::from("# Dashboard pages proposed by `downrange import`. An ordinary layout file: edit it freely,\n# or change it in the workstation's edit mode and save. See docs/12-dashboards.md.\n\ndownrange_layout = 1\ntheme = \"dark\"\n\n# Keep all 12 columns on an ordinary laptop or monitor, as the built-in templates do.\n# Without this a window narrower than about 2000 pixels drops columns and leaves gaps.\n[ui]\nmin_column_width = 84.0\n");
+    // Detail pages share one drop-down on the tab row when there are two or more of them, so
+    // the tabs stay short: Overview, Trends, Flight, then "Channels" with the rest.
+    let shown: Vec<&str> = ids
+        .iter()
+        .copied()
+        .filter(|id| IDS.iter().any(|x| x.0 == *id) && !build(p, id).widgets.is_empty())
+        .collect();
+    let detail = shown.iter().filter(|id| MENU_IDS.contains(id)).count() >= 2;
     for id in ids {
         let Some((_, title, _)) = IDS.iter().find(|x| x.0 == *id) else {
             continue;
@@ -454,7 +471,11 @@ pub fn layout_toml(p: &Proposal, ids: &[&str]) -> String {
         if b.widgets.is_empty() {
             continue;
         }
-        out.push_str(&format!("\n[[page]]\nname = {}\ncolumns = 12\nrow_height = 96.0\n", q(title)));
+        out.push_str(&format!("\n[[page]]\nname = {}\n", q(title)));
+        if detail && MENU_IDS.contains(id) {
+            out.push_str("menu = \"Channels\"\n");
+        }
+        out.push_str("columns = 12\nrow_height = 96.0\n");
         for w in &b.widgets {
             w.toml(&mut out);
         }
@@ -489,6 +510,10 @@ mod tests {
         assert!(!offer(&o, "alarms").default, "no limits are set, so the alarms page is not pre-ticked");
         let layout = layout_toml(&p, &["overview", "fluids", "flight", "nonsense"]);
         assert_eq!(layout.matches("[[page]]").count(), 2);
+        // One detail page alone keeps its own tab; two or more share the drop-down.
+        assert!(!layout.contains("menu ="));
+        let more = layout_toml(&p, &["overview", "channels", "fluids", "power"]);
+        assert_eq!(more.matches("menu = \"Channels\"").count(), 3, "{more}");
         let v: toml::Value = toml::from_str(&layout).unwrap();
         // Every channel a widget names exists.
         let names: Vec<String> = p.used().map(|c| c.channel()).collect();

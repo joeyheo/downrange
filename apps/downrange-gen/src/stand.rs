@@ -12,6 +12,15 @@
 //! The numbers are shaped to look like a small pressure-fed engine. They come from no engine
 //! model and should not be used for anything but exercising displays.
 //!
+//! Every hot-fire after the first has one thing go wrong, in turn, so a new user sees the
+//! limits in `missions/demo-stand.toml` trip and come back. A training run, not a fault model:
+//!
+//!   1st, 5th, ...  nominal. The LOX level ends below its warn line, as it does every run.
+//!   2nd, 6th, ...  hard start: chamber pressure overshoots for under a second at ignition,
+//!                  past warn and alarm, then settles.
+//!   3rd, 7th, ...  hot nozzle: the nozzle runs about 100 degC hotter and ends past warn.
+//!   4th, 8th, ...  regulator creep: tank pressures settle high, past warn, until the vent.
+//!
 //! Packets match `missions/demo-stand.toml`:
 //!   1 prop   20 Hz  tank pressures and levels, chamber pressure, thrust, valve and state bits
 //!   2 temps   5 Hz  nozzle and LOX line temperatures
@@ -32,6 +41,24 @@ pub struct TestStand {
     nozzle_c: f64,
     line_c: f64,
     queue: std::collections::VecDeque<Packet>,
+}
+
+/// What goes wrong in a hot-fire, by its number from 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Training {
+    Nominal,
+    HardStart,
+    HotNozzle,
+    RegulatorCreep,
+}
+
+pub fn training(cycle: u64) -> Training {
+    match cycle % 4 {
+        0 => Training::Nominal,
+        1 => Training::HardStart,
+        2 => Training::HotNozzle,
+        _ => Training::RegulatorCreep,
+    }
 }
 
 /// Sequence step at `t` seconds into the 60 s cycle: (state number, press, lox mv, fuel mv, purge, vent, igniter).
@@ -72,6 +99,7 @@ impl TestStand {
             let dt = 0.05;
             let t = (self.tick as f64 * dt) % 60.0;
             let t_us = self.tick * 50_000;
+            let what = training((self.tick as f64 * dt / 60.0).floor() as u64);
             let (state, press, lox_mv, fuel_mv, purge, vent, igniter) = step(t);
             if t < dt {
                 // New cycle: the tanks were refilled.
@@ -81,7 +109,11 @@ impl TestStand {
             // First-order approaches to where each quantity is heading.
             let toward = |x: &mut f64, target: f64, tau: f64| *x += (target - *x) * (dt / tau).min(1.0);
             let tank_target = if press {
-                2400.0
+                if what == Training::RegulatorCreep {
+                    2780.0
+                } else {
+                    2400.0
+                }
             } else if vent {
                 101.0
             } else {
@@ -89,14 +121,21 @@ impl TestStand {
             };
             toward(&mut self.tank_kpa, tank_target, if vent { 1.2 } else { 2.5 });
             let firing = lox_mv && fuel_mv;
-            toward(&mut self.chamber_kpa, if firing { 1500.0 } else { 101.0 }, 0.25);
+            // A hard start overshoots for the first 0.8 s of the burn.
+            let chamber_target = match (firing, what) {
+                (true, Training::HardStart) if t < 25.8 => 1950.0,
+                (true, _) => 1500.0,
+                (false, _) => 101.0,
+            };
+            toward(&mut self.chamber_kpa, chamber_target, 0.25);
             if firing {
                 self.lox_pct = (self.lox_pct - 5.2 * dt).max(0.0);
                 self.fuel_pct = (self.fuel_pct - 4.6 * dt).max(0.0);
             } else if lox_mv {
                 self.lox_pct = (self.lox_pct - 0.8 * dt).max(0.0);
             }
-            toward(&mut self.nozzle_c, if firing { 780.0 } else { 20.0 }, if firing { 4.0 } else { 9.0 });
+            let hot = if what == Training::HotNozzle { 880.0 } else { 780.0 };
+            toward(&mut self.nozzle_c, if firing { hot } else { 20.0 }, if firing { 4.0 } else { 9.0 });
             toward(&mut self.line_c, if lox_mv { -178.0 } else { 20.0 }, if lox_mv { 2.0 } else { 25.0 });
             let thrust = ((self.chamber_kpa - 101.0).max(0.0) * 1.62) * (1.0 + 0.004 * self.noise.normal());
 
@@ -162,5 +201,35 @@ mod tests {
         for _ in 0..500 {
             assert_eq!(a.next_packet().payload, b.next_packet().payload);
         }
+    }
+
+    #[test]
+    fn each_training_run_trips_the_limit_it_is_meant_to() {
+        let m = Mission::from_toml(DEMO_STAND_MISSION_TOML).unwrap();
+        let limit = |name: &str| m.channels.iter().find(|c| c.name == name).and_then(|c| c.limit).unwrap();
+        let (chamber, nozzle, tank) = (limit("prop.chamber_p"), limit("temps.nozzle"), limit("prop.lox_tank_p"));
+        let mut s = TestStand::new(3);
+        // Peaks per hot-fire: chamber pressure, nozzle temperature, LOX tank pressure.
+        let mut peaks = [[0.0f64; 3]; 4];
+        while s.tick < 4 * 1200 {
+            let p = s.next_packet();
+            let cycle = (s.tick / 1200).min(3) as usize;
+            if p.packet_id == 1 {
+                let f = |i: usize| f32::from_le_bytes(p.payload[i * 4..i * 4 + 4].try_into().unwrap()) as f64;
+                peaks[cycle][0] = peaks[cycle][0].max(f(4));
+                peaks[cycle][2] = peaks[cycle][2].max(f(0));
+            } else {
+                peaks[cycle][1] = peaks[cycle][1].max(i16::from_le_bytes([p.payload[0], p.payload[1]]) as f64 * 0.1);
+            }
+        }
+        let (c_warn, c_alarm) = (chamber.warn_high.unwrap(), chamber.alarm_high.unwrap());
+        let (n_warn, n_alarm) = (nozzle.warn_high.unwrap(), nozzle.alarm_high.unwrap());
+        let (t_warn, t_alarm) = (tank.warn_high.unwrap(), tank.alarm_high.unwrap());
+        // Nominal: nothing over its line.
+        assert!(peaks[0][0] < c_warn && peaks[0][1] < n_warn && peaks[0][2] < t_warn, "{:?}", peaks[0]);
+        // Hard start: chamber past alarm. Hot nozzle: past warn, short of alarm. Creep: tank the same.
+        assert!(peaks[1][0] > c_alarm, "{:?}", peaks[1]);
+        assert!(peaks[2][1] > n_warn && peaks[2][1] < n_alarm, "{:?}", peaks[2]);
+        assert!(peaks[3][2] > t_warn && peaks[3][2] < t_alarm, "{:?}", peaks[3]);
     }
 }

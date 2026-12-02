@@ -117,10 +117,7 @@ pub fn clock(h: &Health) -> Option<Status> {
     } else if drift >= 1_000_000_000 {
         // Ten times, sixty times: a simulator or a replay sped up, not a clock going wrong.
         let speed = 1.0 + drift as f64 / 1e9;
-        Some(st(
-            format!("vehicle clock runs {speed:.0} times faster than this computer, as a sped-up simulator or replay does"),
-            Level::Dim,
-        ))
+        Some(st(format!("{speed:.0}x real time (a sped-up simulator or replay)"), Level::Dim))
     } else if drift.abs() > 1_000_000 {
         Some(st(
             format!("vehicle clock runs {:+.2}% against this computer", drift as f64 / 1e7),
@@ -205,8 +202,8 @@ pub fn state(name: &str) -> String {
 
 /// Short names written in capitals when a channel name is tidied for display.
 const ACRONYMS: &[&str] = &[
-    "ac", "adc", "ams", "apps", "bms", "bspd", "can", "cvt", "dc", "ecu", "fl", "fr", "gnss", "gps", "hv", "id", "imd", "imu", "lv", "met", "mppt",
-    "pwm", "rl", "rpm", "rr", "rssi", "rx", "snr", "soc", "tps", "tx", "utc",
+    "ac", "adc", "ams", "apps", "bms", "bspd", "can", "cvt", "dc", "ecu", "fl", "fr", "gnss", "gps", "hv", "id", "imd", "imu", "lox", "lv", "met",
+    "mppt", "pwm", "rl", "rpm", "rr", "rssi", "rx", "snr", "soc", "tps", "tx", "utc",
 ];
 
 /// The name a person reads: the mission file's `label`, or the field name tidied, so

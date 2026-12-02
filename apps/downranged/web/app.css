@@ -14,6 +14,9 @@ button, input, select { font: inherit; color: inherit; }
 #tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 11px 12px; color: var(--dim); cursor: pointer; white-space: nowrap; }
 #tabs button:hover { color: var(--text); }
 #tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+#tabs select.tabmenu { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 8px; color: var(--dim); cursor: pointer; }
+#tabs select.tabmenu.on { color: var(--text); border-bottom-color: var(--accent); }
+#tabs select.tabmenu option { background: var(--panel); color: var(--text); }
 #spacer { flex: 1; }
 #actions { display: flex; gap: 8px; }
 .btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
@@ -89,3 +92,16 @@ td.v { text-align: right; }
 .row { display: flex; gap: 10px; align-items: center; margin: 16px 0; flex-wrap: wrap; }
 code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px; border-radius: 4px; }
 pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow: auto; font: 13px var(--mono); }
+
+/* Run log: a terminal. Time and tag in their own columns; the message wraps beside them. */
+.termbar { display: flex; align-items: center; gap: 8px; flex: none; margin-bottom: 4px; font: 12px var(--mono); }
+.termbar .counts { flex: 1; color: var(--ok); }
+.termbar .counts.lv1 { color: var(--warn); } .termbar .counts.lv2 { color: var(--alarm); }
+.btn.small { padding: 1px 8px; font-size: 12px; }
+.term { flex: 1; min-height: 0; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; font: 12px/1.45 var(--mono); }
+.term .tl { display: grid; grid-template-columns: 10ch 6ch 1fr; gap: 0 10px; }
+.term .t { color: var(--dim); text-align: right; }
+.term .g.alarm, .term .g.lost { color: var(--alarm); } .term .g.warn { color: var(--warn); } .term .g.ok { color: var(--ok); }
+.term .g.event { color: var(--accent); } .term .g.link { color: var(--dim); }
+.term .m { white-space: pre-wrap; overflow-wrap: anywhere; }
+.trainnote { background: #13243a; border-left: 3px solid var(--accent); padding: 8px 12px; }

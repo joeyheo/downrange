@@ -33,7 +33,7 @@ It opens on a start screen. From there:
   `downranged as-run`. The start screen lists the newest 20 with download and forget.
 - **Recording.** "record" starts; pressing it again stops and downloads the `.mcap`. A recording
   made in a tab passes `downranged verify`. Held in memory, up to 256 MB.
-- **Saving.** "save layout" and "save limits" keep them in this browser's storage, with the
+- **Saving.** Layout, Save layout and "save limits" keep them in this browser's storage, with the
   workspace. "download" gives `layout.toml`, `limits.toml`, `mission.toml` and `system.toml`,
   so the desktop app can open the same workspace. An imported CSV of up to 2 MB is kept too, so
   it replays after a reload. Nothing is uploaded; clearing the site's data removes it all.
@@ -100,7 +100,11 @@ This page is about the hosted one. The local one is in [16-first-run.md](16-firs
 
 ## What a visitor can do
 
-1. Open the page. Drop a CSV, or press the button for the built-in made-up hot-fire log.
+1. Open the page. Drop a CSV, or press the button for the built-in made-up hot-fire log. The
+   sample is a training run: its suggested limits come ticked, and three are set so they trip
+   during the burn (oxidiser tank pressure while pressurising, chamber temperature to warn and
+   then alarm, the valve bus current while the valves are open), with `persist` and
+   `hysteresis` so noise near a line doesn't flicker them. On your own file nothing is ticked.
 2. Check the proposal: names, units, types, what was left out and why.
 3. Pick pages and open the dashboard.
 4. Play, pause, change speed (0.25, 1, 4, 16 times), drag the slider to any time.
@@ -172,6 +176,6 @@ Whichever you pick, the page works under any path. It uses relative addresses on
 python3 scripts/site-smoke.py http://127.0.0.1:8080 out-dir
 ```
 
-Needs Playwright. It loads the sample, switches a limit on, plays at 16 times, pauses, seeks
+Needs Playwright. It loads the sample (its training limits come ticked), plays at 16 times, pauses, seeks
 both ways, checks the three downloads are offered, and checks no request left the host. It is
 not in CI.

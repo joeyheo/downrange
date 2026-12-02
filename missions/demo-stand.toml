@@ -1,6 +1,17 @@
 # Mission schema for the Downrange demo engine test stand: `downrange-gen --scenario stand`.
 # One simulated hot-fire sequence every 60 s. See examples/layouts/stand-console.layout.toml
 # for the schematic (P&ID) page that goes with it.
+#
+# A training run. The limits below are all on, and every hot-fire after the first trips one
+# of them on purpose, in turn, so you can watch the console show it and log it:
+#
+#   1st  nominal. The LOX level ends under its warn line (30 %), as it does every run.
+#   2nd  hard start. Chamber pressure overshoots past warn and alarm for under a second.
+#   3rd  hot nozzle. The nozzle ends past its warn line, short of alarm.
+#   4th  regulator creep. Both tank pressures settle past warn until the vent.
+#
+# Then it starts over. Try changing a line in the limits window and watch the next run.
+# Every limit key is used somewhere here: the four bands, `persist` and `hysteresis`.
 
 downrange_schema = 2
 
@@ -24,16 +35,20 @@ name = "prop"
 rate_hz = 20
   [[packet.field]]
   name = "lox_tank_p"
+  label = "LOX tank pressure"
   type = "f32"
   unit = "kPa"
-  limit = { warn_high = 2600.0, alarm_high = 2900.0 }
+  # Back under 2,580 before it reads OK again, so noise on the line doesn't flicker it.
+  limit = { warn_high = 2600.0, alarm_high = 2900.0, hysteresis = 20.0 }
   [[packet.field]]
   name = "fuel_tank_p"
+  label = "Fuel tank pressure"
   type = "f32"
   unit = "kPa"
-  limit = { warn_high = 2600.0, alarm_high = 2900.0 }
+  limit = { warn_high = 2600.0, alarm_high = 2900.0, hysteresis = 20.0 }
   [[packet.field]]
   name = "lox_level"
+  label = "LOX level"
   type = "f32"
   unit = "%"
   limit = { alarm_low = 5.0, warn_low = 30.0 }
@@ -44,27 +59,34 @@ rate_hz = 20
   limit = { alarm_low = 5.0, warn_low = 30.0 }
   [[packet.field]]
   name = "chamber_p"
+  label = "Chamber pressure"
   type = "f32"
   unit = "kPa"
+  # Three samples in a row (0.15 s at 20 Hz) before the level changes: one noisy sample
+  # never raises an alarm, a real overshoot does.
   limit = { warn_high = 1650.0, alarm_high = 1800.0, persist = 3 }
   [[packet.field]]
   name = "thrust"
   type = "f32"
   unit = "N"
+  decimals = 1
   # One status byte, six valves.
   [[packet.field]]
   name = "press_valve"
+  label = "Pressurant valve"
   type = "u8"
   bits = [0, 1]
   states = { "0" = "CLOSED", "1" = "OPEN" }
   [[packet.field]]
   name = "lox_mv"
+  label = "LOX main valve"
   type = "u8"
   at = 24
   bits = [1, 1]
   states = { "0" = "CLOSED", "1" = "OPEN" }
   [[packet.field]]
   name = "fuel_mv"
+  label = "Fuel main valve"
   type = "u8"
   at = 24
   bits = [2, 1]
@@ -101,9 +123,10 @@ rate_hz = 5
   type = "i16"
   scale = 0.1
   unit = "degC"
-  limit = { warn_high = 820.0, alarm_high = 900.0 }
+  limit = { warn_high = 820.0, alarm_high = 900.0, hysteresis = 10.0 }
   [[packet.field]]
   name = "lox_line"
+  label = "LOX line"
   type = "i16"
   scale = 0.1
   unit = "degC"

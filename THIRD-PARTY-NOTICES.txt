@@ -5,8 +5,9 @@ licence. This list is generated from the build's lock file (scripts: `cargo meta
 It names each licence. It does not yet reproduce every licence text, which several of these
 licences ask for; until it does, the texts are at each package's repository.
 
-The bundled fonts are Inter, IBM Plex Mono and Funnel Display, under the SIL Open Font License 1.1.
-Their licence texts are in apps/downrange-ui/assets/fonts.
+The app bundles B612, Inter and Funnel Display; the website bundles Inter, IBM Plex Mono
+and Funnel Display. All are under the SIL Open Font License 1.1.
+Their licence texts are beside them, in apps/downrange-ui/assets/fonts and website/assets/fonts.
 
 accesskit 0.25.2
     MIT OR Apache-2.0

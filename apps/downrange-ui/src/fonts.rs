@@ -1,13 +1,17 @@
-//! The app's fonts: Inter for text, IBM Plex Mono for numbers, Funnel Display for the name on
-//! the start screen. The same ones the website uses. Inter stands behind the other two for any
-//! character they don't have. egui's own fonts (Ubuntu Light and Hack) aren't built in: Inter
-//! covers more than either, and leaving them out takes 670 KB off every build and the browser
-//! download. Characters none of these have, such as Hangul, come from the computer's own fonts.
+//! The app's fonts. B612 for text and numbers: the family Airbus had designed and tested for
+//! cockpit screens, for reading data at a glance in poor conditions. Its digits all have the
+//! same width, so figures line up in columns without the wide gaps a monospaced "." or ":"
+//! leaves; the "monospace" family is B612 for that reason, and lists line up by measured
+//! columns, not by padding with spaces. B612 Bold carries titles and large readouts. Funnel Display sets the name on the start screen.
+//! Inter stands behind all of them for any character they don't have. egui's own fonts
+//! (Ubuntu Light and Hack) aren't built in. Characters none of these have, such as Hangul,
+//! come from the computer's own fonts.
 
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
 
+const B612: &[u8] = include_bytes!("../assets/fonts/B612-Regular.ttf");
+const B612_BOLD: &[u8] = include_bytes!("../assets/fonts/B612-Bold.ttf");
 const INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
-const PLEX_MONO: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf");
 const FUNNEL: &[u8] = include_bytes!("../assets/fonts/FunnelDisplay-Medium.ttf");
 
 /// The family for display type: the name on the start screen.
@@ -15,13 +19,24 @@ pub fn display() -> FontFamily {
     FontFamily::Name("display".into())
 }
 
+/// Bold text: widget titles and headings.
+pub fn bold() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
+/// Bold figures: large readouts.
+pub fn mono_bold() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
 pub fn definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
-    fonts.font_data.insert("inter".into(), FontData::from_static(INTER).into());
-    fonts.font_data.insert("plex-mono".into(), FontData::from_static(PLEX_MONO).into());
-    fonts.font_data.insert("funnel".into(), FontData::from_static(FUNNEL).into());
-    fonts.families.insert(FontFamily::Proportional, vec!["inter".into()]);
-    fonts.families.insert(FontFamily::Monospace, vec!["plex-mono".into(), "inter".into()]);
+    for (name, bytes) in [("b612", B612), ("b612-bold", B612_BOLD), ("inter", INTER), ("funnel", FUNNEL)] {
+        fonts.font_data.insert(name.into(), FontData::from_static(bytes).into());
+    }
+    fonts.families.insert(FontFamily::Proportional, vec!["b612".into(), "inter".into()]);
+    fonts.families.insert(FontFamily::Monospace, vec!["b612".into(), "inter".into()]);
+    fonts.families.insert(bold(), vec!["b612-bold".into(), "inter".into()]);
     fonts.families.insert(display(), vec!["funnel".into(), "inter".into()]);
     fonts
 }
@@ -34,13 +49,13 @@ pub fn install(ctx: &egui::Context) {
 mod tests {
     #[test]
     fn the_built_in_fonts_parse() {
-        for bytes in [super::INTER, super::PLEX_MONO, super::FUNNEL] {
+        for bytes in [super::B612, super::B612_BOLD, super::INTER, super::FUNNEL] {
             assert!(skrifa::FontRef::from_index(bytes, 0).is_ok());
         }
     }
 
     /// Every character the app writes itself has a glyph in the fonts it ships, except Hangul,
-    /// which the computer's fonts supply. Inter is the fallback for all three families.
+    /// which the computer's fonts supply. Inter is the fallback for every family.
     #[test]
     fn the_app_s_own_text_needs_no_other_font() {
         use skrifa::MetadataProvider;

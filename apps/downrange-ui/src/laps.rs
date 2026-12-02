@@ -302,6 +302,20 @@ pub fn along(lap: &Lap, samples: &[(i64, f64)]) -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// The corners of the track, numbered T1, T2 ... in the order they come round the lap: the
+/// low points of a channel (speed, usually) on the reference lap, the best or else the last
+/// complete one. Each is a share of the lap and where on the ground it is. Every view numbers
+/// corners from this one list, so T4 on the map is T4 on the lap chart.
+pub fn corners(s: &Session, samples: &[(i64, f64)]) -> Vec<(f64, [f64; 2])> {
+    let Some(lap) = s.best().or(s.last_complete()).map(|k| &s.laps[k]) else {
+        return Vec::new();
+    };
+    low_points(&along(lap, samples), 0.15, 0.04)
+        .into_iter()
+        .filter_map(|(f, _)| Some((f, lap.pos_at(lap.time_at(f * lap.length_m())?)?)))
+        .collect()
+}
+
 /// Corners: low points of a channel (speed) round a lap, each lower than the highs either
 /// side by at least `drop` of the lap's range, and at least `apart` of the lap from the next.
 /// (share of the lap, value).
@@ -476,5 +490,30 @@ mod tests {
         assert_eq!(lows.len(), 2, "{lows:?}");
         assert!((lows[0].0 - 0.3).abs() < 0.02 && (lows[0].1 - 10.0).abs() < 0.1);
         assert!((lows[1].0 - 0.7).abs() < 0.02 && (lows[1].1 - 14.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn corners_are_numbered_round_the_reference_lap() {
+        let (r, v) = (100.0, 20.0);
+        let period = 2.0 * std::f64::consts::PI * r / v;
+        let fixes = circle(r, v, 2.5);
+        let counter: Vec<(i64, f64)> = (0..(2.5 * period * 2.0) as i64)
+            .map(|k| ((k as f64 / 2.0 * 1e6) as i64, (k as f64 / 2.0 / period).floor()))
+            .collect();
+        let s = analyse(&fixes, &counter, &[]);
+        // Speed dips a quarter and three quarters of the way round.
+        let speed: Vec<(i64, f64)> = fixes
+            .iter()
+            .map(|f| {
+                let ph = (f.0 as f64 / 1e6 / period).fract();
+                let dip = |c: f64| 8.0 * (-((ph - c) / 0.03).powi(2)).exp();
+                (f.0, 20.0 - dip(0.25) - dip(0.75))
+            })
+            .collect();
+        let c = corners(&s, &speed);
+        assert_eq!(c.len(), 2, "{c:?}");
+        assert!((c[0].0 - 0.25).abs() < 0.03 && (c[1].0 - 0.75).abs() < 0.03, "{c:?}");
+        // A quarter of the way round a circle that starts at angle 0 is at angle 90 degrees.
+        assert!((c[0].1[1] - -84.0) > 0.0009, "{c:?}");
     }
 }

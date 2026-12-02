@@ -94,11 +94,18 @@ pub(super) fn laps_widget(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'
         let row_h = 18.0;
         let col_lap = r.min.x + 22.0;
         let col_time = r.min.x + 56.0;
-        let col_sec0 = r.min.x + 118.0;
-        let sec_w = ((list_w - 118.0) / nsec as f32).max(36.0);
+        // With room, how far each lap is off the best, as timing screens show it.
+        let show_gap = list_w >= 280.0;
+        let col_gap = r.min.x + 160.0;
+        let sec0 = if show_gap { 166.0 } else { 118.0 };
+        let col_sec0 = r.min.x + sec0;
+        let sec_w = ((list_w - sec0) / nsec as f32).max(36.0);
         let head_y = r.min.y;
         painter.text(Pos2::new(col_lap, head_y), Align2::LEFT_TOP, "Lap", prop(10.5), p.dim);
         painter.text(Pos2::new(col_time, head_y), Align2::LEFT_TOP, "Time", prop(10.5), p.dim);
+        if show_gap {
+            painter.text(Pos2::new(col_gap, head_y), Align2::RIGHT_TOP, "Gap", prop(10.5), p.dim);
+        }
         for s in 0..nsec {
             painter.text(
                 Pos2::new(col_sec0 + sec_w * (s as f32 + 1.0) - 6.0, head_y),
@@ -137,6 +144,15 @@ pub(super) fn laps_widget(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'
                 Some(t) => {
                     let colour = if Some(k) == best_lap { PURPLE } else { p.text };
                     painter.text(Pos2::new(col_time, y), Align2::LEFT_TOP, lap_time_text(t), font.clone(), colour);
+                    let best_t = best_lap.and_then(|b| sess.laps[b].time_s());
+                    if let (true, Some(bt), true) = (show_gap, best_t, lap.usable()) {
+                        let (text, colour) = if Some(k) == best_lap {
+                            ("best".to_string(), PURPLE)
+                        } else {
+                            (format!("+{:.2}", t - bt), p.text)
+                        };
+                        painter.text(Pos2::new(col_gap, y), Align2::RIGHT_TOP, text, font.clone(), colour);
+                    }
                 }
                 None => {
                     let so_far = (cx.now_us - lap.start_us).max(0) as f64 / 1e6;
@@ -292,9 +308,18 @@ pub(super) fn laps_widget(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'
         }
     };
     // Delta strip.
-    let ds = strips[0];
+    // Every strip has its name in a band above the trace, so the two never overlap.
+    const BAND: f32 = 14.0;
+    let band = |st: Rect| Rect::from_min_max(st.min + Vec2::new(0.0, BAND), st.max);
+    let ds = band(strips[0]);
     painter.rect_stroke(ds, 0.0, Stroke::new(1.0, p.grid), egui::StrokeKind::Inside);
-    painter.text(ds.left_top() + Vec2::new(4.0, 2.0), Align2::LEFT_TOP, "Time delta (s)", prop(10.0), p.dim);
+    painter.text(
+        strips[0].left_top() + Vec2::new(1.0, 0.0),
+        Align2::LEFT_TOP,
+        "Time delta (s)",
+        prop(10.0),
+        p.dim,
+    );
     match lb {
         Some(lb) => {
             let d = laps::delta(la, lb, (plot.width() as usize / 2).clamp(50, 600));
@@ -322,23 +347,17 @@ pub(super) fn laps_widget(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'
             }
             let top = view::number(m / 1.15, Some(2));
             painter.text(
-                ds.right_top() + Vec2::new(-4.0, 2.0),
+                strips[0].right_top() + Vec2::new(-1.0, 0.0),
                 Align2::RIGHT_TOP,
-                format!("+{top}  A behind"),
-                mono(9.5),
-                p.dim,
-            );
-            painter.text(
-                ds.right_bottom() + Vec2::new(-4.0, -2.0),
-                Align2::RIGHT_BOTTOM,
-                format!("-{top}  A ahead"),
-                mono(9.5),
+                format!("up: A behind, to +{top} s. Down: A ahead"),
+                prop(10.0),
                 p.dim,
             );
             if let Some(f) = cursor {
                 if let Some(v) = d.iter().min_by(|x, y| (x.0 - f).abs().total_cmp(&(y.0 - f).abs())).map(|q| q.1) {
-                    painter.text(
-                        Pos2::new(ds.max.x - 52.0, ds.min.y + 2.0),
+                    label_on(
+                        &painter,
+                        Pos2::new(ds.max.x - 4.0, ds.min.y + 3.0),
                         Align2::RIGHT_TOP,
                         format!("{v:+.2} s"),
                         mono(10.5),
@@ -359,11 +378,12 @@ pub(super) fn laps_widget(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'
     }
     // A strip per channel: A in the first series colour, B in grey under it.
     for (k, name) in names.iter().enumerate() {
-        let st = strips[k + 1];
+        let whole = strips[k + 1];
+        let st = band(whole);
         painter.rect_stroke(st, 0.0, Stroke::new(1.0, p.grid), egui::StrokeKind::Inside);
         let Some(i) = cx.ch(name) else {
             painter.text(
-                st.left_top() + Vec2::new(4.0, 2.0),
+                whole.left_top() + Vec2::new(1.0, 0.0),
                 Align2::LEFT_TOP,
                 format!("{name}: not in this mission"),
                 prop(10.0),
@@ -385,7 +405,7 @@ pub(super) fn laps_widget(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'
         } else {
             format!("{} ({unit})", view::label(info))
         };
-        painter.text(st.left_top() + Vec2::new(4.0, 2.0), Align2::LEFT_TOP, label, prop(10.0), p.dim);
+        let title = painter.text(whole.left_top() + Vec2::new(1.0, 0.0), Align2::LEFT_TOP, label, prop(10.0), p.dim);
         if !(lo.is_finite() && hi.is_finite()) {
             painter.text(st.center(), Align2::CENTER_CENTER, "no samples on this lap", prop(10.0), p.dim);
             continue;
@@ -395,18 +415,11 @@ pub(super) fn laps_widget(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'
         let y_of = |v: f64| st.max.y - 2.0 - ((v - lo) / (hi - lo)) as f32 * (st.height() - 4.0);
         let d = end_decimals(info.decimals, hi - lo);
         painter.text(
-            st.left_bottom() + Vec2::new(4.0, -2.0),
-            Align2::LEFT_BOTTOM,
-            view::number(lo + pad, Some(d)),
-            mono(9.5),
-            p.dim,
-        );
-        painter.text(
-            st.left_top() + Vec2::new(4.0, 14.0),
+            Pos2::new(title.max.x + 10.0, whole.min.y + 1.0),
             Align2::LEFT_TOP,
-            view::number(hi - pad, Some(d)),
+            format!("{} to {}", view::number(lo + pad, Some(d)), view::number(hi - pad, Some(d))),
             mono(9.5),
-            p.dim,
+            p.dim.gamma_multiply(0.8),
         );
         let pa: Vec<Pos2> = ta.iter().map(|s| Pos2::new(fx_of(s.0), y_of(s.1))).collect();
         let pb: Vec<Pos2> = tb.iter().map(|s| Pos2::new(fx_of(s.0), y_of(s.1))).collect();
@@ -415,6 +428,7 @@ pub(super) fn laps_widget(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'
         // Corners on the first channel (speed, usually): the lowest value through each, for
         // both laps.
         if k == 0 && st.height() > 50.0 {
+            let numbered = laps::corners(&sess, &samples);
             let mut last_x = f32::MIN;
             for (f, v) in laps::low_points(&ta, 0.15, 0.04) {
                 let x = fx_of(f);
@@ -429,6 +443,9 @@ pub(super) fn laps_widget(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'
                     .find(|o| (o.0 - f).abs() < 0.03)
                     .map(|o| o.1);
                 let mut text = view::number(v, info.decimals);
+                if let Some(n) = numbered.iter().position(|c| (c.0 - f).abs() < 0.03) {
+                    text = format!("T{} {text}", n + 1);
+                }
                 if let Some(o) = other {
                     text.push_str(&format!(" / {}", view::number(o, info.decimals)));
                 }
@@ -448,7 +465,13 @@ pub(super) fn laps_widget(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'
                 text.push_str(&format!("  B {}", view::number(v, info.decimals)));
             }
             if !text.is_empty() {
-                painter.text(st.right_top() + Vec2::new(-4.0, 2.0), Align2::RIGHT_TOP, text.trim(), mono(10.5), p.text);
+                painter.text(
+                    whole.right_top() + Vec2::new(-1.0, 0.0),
+                    Align2::RIGHT_TOP,
+                    text.trim(),
+                    mono(10.0),
+                    p.text,
+                );
             }
         }
     }

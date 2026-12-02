@@ -151,6 +151,8 @@ pub fn proposal_from_mission(mission: &Mission) -> Proposal {
                     warn_low: l.warn_low,
                     warn_high: l.warn_high,
                     alarm_high: l.alarm_high,
+                    persist: (l.persist > 1).then_some(l.persist),
+                    hysteresis: (l.hysteresis > 0.0).then_some(l.hysteresis),
                 }),
             }
         })

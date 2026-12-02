@@ -181,6 +181,7 @@ name = "lap"
 rate_hz = 2
   [[packet.field]]
   name = "lap"
+  label = "Laps completed"
   type = "u16"
   [[packet.field]]
   name = "lap_time"

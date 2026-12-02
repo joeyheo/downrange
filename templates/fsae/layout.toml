@@ -209,7 +209,29 @@ row_height = 48.0
   at = [8, 9]
 
 [[page]]
+name = "Overview"
+columns = 12
+row_height = 48.0
+
+  # One tile per page with the worst limit state on it, out-of-limits pages first. Click a
+  # tile to open the page.
+  [[page.widget]]
+  kind = "status"
+  title = "Every page"
+  span = [12, 3]
+
+  [[page.widget]]
+  kind = "alarms"
+  span = [6, 9]
+
+  [[page.widget]]
+  kind = "log"
+  title = "Run log"
+  span = [6, 9]
+
+[[page]]
 name = "Chassis"
+menu = "Channels"
 columns = 12
 row_height = 96.0
 
@@ -263,6 +285,7 @@ row_height = 96.0
 
 [[page]]
 name = "All channels"
+menu = "Channels"
 columns = 12
 row_height = 96.0
 

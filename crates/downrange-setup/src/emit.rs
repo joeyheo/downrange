@@ -42,6 +42,12 @@ fn limit_inline(l: &Limit) -> String {
             parts.push(format!("{k} = {}", num(v)));
         }
     }
+    if let Some(n) = l.persist.filter(|n| *n > 1) {
+        parts.push(format!("persist = {n}"));
+    }
+    if let Some(h) = l.hysteresis.filter(|h| *h > 0.0) {
+        parts.push(format!("hysteresis = {}", num(h)));
+    }
     format!("{{ {} }}", parts.join(", "))
 }
 
@@ -108,4 +114,34 @@ pub fn mission_toml(p: &Proposal, source_file: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+
+    #[test]
+    fn persist_and_hysteresis_are_written_only_when_set() {
+        let plain = Limit {
+            warn_high: Some(740.0),
+            ..Default::default()
+        };
+        assert_eq!(limit_inline(&plain), "{ warn_high = 740.0 }");
+        let held = Limit {
+            warn_high: Some(740.0),
+            alarm_high: Some(800.0),
+            persist: Some(5),
+            hysteresis: Some(15.0),
+            ..Default::default()
+        };
+        let text = limit_inline(&held);
+        assert_eq!(text, "{ warn_high = 740.0, alarm_high = 800.0, persist = 5, hysteresis = 15.0 }");
+        // And the mission parser reads them back.
+        #[derive(serde::Deserialize)]
+        struct W {
+            v: downrange_core::limits::LimitSpec,
+        }
+        let spec = toml::from_str::<W>(&format!("v = {text}")).unwrap().v;
+        assert_eq!((spec.persist, spec.hysteresis), (5, 15.0));
+    }
 }

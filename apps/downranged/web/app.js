@@ -25,6 +25,28 @@ let byName = new Map();
 let active = new Map(); // channel id -> {level, value, since_t_us}
 let alarmLog = [];
 let events = [];
+// Link trouble for the run log, worked out from the health counters while this page watches.
+let linkLog = [];
+let linkPrev = null, linkPending = {}, linkSince = 0;
+const LINK_WATCH = [
+  ['crc_errors', 'failed CRC'],
+  ['decode_errors', 'could not be decoded (unknown packet id or wrong length)'],
+  ['wire_errors', 'rejected for a bad header'],
+  ['seq_lost', 'never arrived (sequence gap)'],
+  ['dec_dropped', 'dropped: the decoder fell behind'],
+  ['rec_dropped', 'missing from the recording: the recorder fell behind'],
+];
+// The built-in sample is a training run. Its suggested limits come ticked, and these three
+// are set so they trip during the burn: the oxidiser tank overshoots while pressurising, the
+// chamber thermocouple climbs past warn and then alarm late in the burn, and the valve bus
+// draws over its warn line while the valves are open. `persist` and `hysteresis` keep sensor
+// noise near a line from flickering the alarm on and off, which is half of what they teach.
+const SAMPLE_LIMITS = {
+  'PT-OX [psi]': { warn_high: 740, alarm_high: 800, persist: 5, hysteresis: 15 },
+  'TC chamber (degC)': { warn_high: 850, alarm_high: 900, persist: 3, hysteresis: 5 },
+  'I_bus [A]': { warn_high: 3.0, alarm_high: 3.5, persist: 3, hysteresis: 0.05 },
+};
+let trainingSample = false;
 let widgets = [];
 let pageIndex = 0;
 let source = null;
@@ -443,6 +465,65 @@ function alarmsWidget(w) {
   };
 }
 
+// The run as a terminal shows it: alarm changes, detector events and link trouble, oldest at
+// the top, newest at the bottom, following new lines unless you have scrolled up.
+function logLines() {
+  const names = ['OK', 'WARN', 'ALARM'];
+  const out = [];
+  for (const r of alarmLog) {
+    const ch = chans[r.channel];
+    const label = ch ? (ch.info.label || ch.info.name) : '#' + r.channel;
+    const unit = ch && ch.info.unit ? ' ' + ch.info.unit : '';
+    const value = fmt(r.value, ch ? ch.info.decimals : undefined) + unit;
+    let text;
+    if (r.to && (r.value === null || r.value === undefined || Number.isNaN(r.value))) text = label + ': no valid reading (an empty cell or not a number)';
+    else if (!r.to) text = label + ' back in limits, ' + value;
+    else if (r.limit !== null && r.limit !== undefined) text = label + ' ' + value + ', ' + (r.value >= r.limit ? 'above ' : 'below ') + names[r.to].toLowerCase() + ' ' + fmt(r.limit);
+    else text = label + ' ' + value;
+    out.push({ t_us: r.t_us, tag: names[r.to] || 'OK', text });
+  }
+  for (const e of events) out.push({ t_us: e.t_detect_us, tag: 'EVENT', text: (e.detector ? e.detector + ': ' : '') + (e.summary || e.claim || '') });
+  out.push(...linkLog);
+  out.sort((a, b) => a.t_us - b.t_us);
+  return out;
+}
+function logWidget(w) {
+  const box = frame(w, w.title || 'Run log');
+  const bar = el('div', 'termbar');
+  const copy = el('button', 'btn small', 'copy');
+  const counts = el('span', 'counts');
+  bar.append(counts, copy);
+  const term = el('div', 'term');
+  box.append(bar, term);
+  let stamp = '';
+  let lines = [];
+  copy.addEventListener('click', () => {
+    const text = lines.map((l) => fmtTime(l.t_us) + '\t' + l.tag + '\t' + l.text).join('\n') + '\n';
+    navigator.clipboard && navigator.clipboard.writeText(text).catch(() => {});
+  });
+  return {
+    el: box,
+    update() {
+      const s = alarmLog.length + ':' + events.length + ':' + linkLog.length;
+      if (s === stamp) return;
+      stamp = s;
+      lines = logLines();
+      const follow = term.scrollTop + term.clientHeight >= term.scrollHeight - 4;
+      term.textContent = '';
+      if (!lines.length) term.append(el('div', 'empty', chans.some((c) => c.info.limit) ? 'Nothing yet.' : 'No limits are set in this mission, so only link trouble and events will show here.'));
+      for (const l of lines.slice(-500)) {
+        const row = el('div', 'tl');
+        row.append(el('span', 't', fmtTime(l.t_us)), el('span', 'g ' + l.tag.toLowerCase(), l.tag), el('span', 'm', l.text));
+        term.append(row);
+      }
+      const n = (tag) => lines.filter((l) => l.tag === tag).length;
+      counts.textContent = [n('ALARM') && n('ALARM') + ' alarm', n('WARN') && n('WARN') + ' warn', n('LOST') && n('LOST') + ' link'].filter(Boolean).join(', ') || 'nothing out of limits';
+      counts.className = 'counts' + (n('ALARM') || n('LOST') ? ' lv2' : n('WARN') ? ' lv1' : '');
+      if (follow) term.scrollTop = term.scrollHeight;
+    },
+  };
+}
+
 function textWidget(w) {
   const box = frame(w, w.title);
   box.append(el('div', 'textw', w.text || ''));
@@ -455,7 +536,7 @@ function placeholder(w) {
 }
 const KINDS = {
   value: (w) => numberWidget(w, false), stat: (w) => numberWidget(w, false), bar: (w) => numberWidget(w, true),
-  gauge: gaugeWidget, light: lightWidget, table: tableWidget, plot: plotWidget, alarms: alarmsWidget, text: textWidget,
+  gauge: gaugeWidget, light: lightWidget, table: tableWidget, plot: plotWidget, alarms: alarmsWidget, log: logWidget, text: textWidget,
 };
 
 // ---------- dashboard ----------
@@ -492,7 +573,15 @@ function renderPage() {
     widgets.push(made);
   }
   main.append(grid);
-  [...$('#tabs').children].forEach((b, i) => b.classList.toggle('on', i === pageIndex));
+  for (const b of $('#tabs').children) {
+    if (b.tagName === 'SELECT') {
+      const mine = [...b.options].some((o) => o.value === String(pageIndex));
+      b.value = mine ? String(pageIndex) : '';
+      b.classList.toggle('on', mine);
+    } else {
+      b.classList.toggle('on', Number(b.dataset.page) === pageIndex);
+    }
+  }
   tick();
 }
 function tick() {
@@ -563,7 +652,31 @@ function onData(msg) {
     if (alarmLog.length > 2000) alarmLog.splice(0, alarmLog.length - 1000);
   }
   if (msg.ev) events = msg.ev;
-  if (msg.h) showHealth(msg.h);
+  if (msg.h) { watchLink(msg.h); showHealth(msg.h); }
+}
+
+// Rises in the error counters, gathered for two seconds into one line each, and silences.
+function watchLink(h) {
+  const nowMs = performance.now();
+  if (linkPrev) {
+    for (const [k] of LINK_WATCH) {
+      const d = (h[k] || 0) - (linkPrev[k] || 0);
+      if (d > 0) { linkPending[k] = (linkPending[k] || 0) + d; if (!linkSince) linkSince = nowMs; }
+    }
+    const quiet = h.rx_frames > 0 && h.rx_age_ms >= 2000 && h.rx_age_ms < 1e15;
+    if (quiet && !linkPrev._quiet) linkLog.push({ t_us: h.t_vehicle_us, tag: 'LINK', text: 'no frames for ' + Math.round(h.rx_age_ms / 1000) + ' s' });
+    if (!quiet && linkPrev._quiet) linkLog.push({ t_us: h.t_vehicle_us, tag: 'LINK', text: 'frames again' });
+    h._quiet = quiet;
+  }
+  if (linkSince && nowMs - linkSince >= 2000) {
+    for (const [k, what] of LINK_WATCH) {
+      const n = linkPending[k];
+      if (n) linkLog.push({ t_us: h.t_vehicle_us, tag: 'LOST', text: n + (n === 1 ? ' frame ' : ' frames ') + what });
+    }
+    linkPending = {}; linkSince = 0;
+  }
+  if (linkLog.length > 2000) linkLog.splice(0, linkLog.length - 1000);
+  linkPrev = h;
 }
 
 function clearData() {
@@ -661,6 +774,7 @@ function dashboard() {
   const s = info.session;
   $('#mission').textContent = s.mission;
   active = new Map(); alarmLog = []; events = []; ended = false; firstBatch = true; pageIndex = 0;
+  linkLog = []; linkPrev = null; linkPending = {}; linkSince = 0;
   chans = s.channels.map((c) => ({ info: c, t: [], v: [], rx: 0, old: 0 }));
   byName = new Map(chans.map((c) => [c.info.name, c]));
   const brand = s.layout && s.layout.brand && s.layout.brand.name;
@@ -668,11 +782,32 @@ function dashboard() {
   const tabs = $('#tabs');
   tabs.textContent = '';
   const wanted = decodeURIComponent(location.hash.slice(1));
+  // Pages with the same `menu` share one drop-down, where the first of them would be.
+  const go = (i) => { pageIndex = i; history.replaceState(null, '', '#' + encodeURIComponent(pages()[i].name || '')); renderPage(); };
+  const menus = new Map();
   pages().forEach((p, i) => {
-    const b = el('button', null, p.name || 'Page ' + (i + 1));
-    b.addEventListener('click', () => { pageIndex = i; history.replaceState(null, '', '#' + encodeURIComponent(p.name || '')); renderPage(); });
-    tabs.append(b);
     if (p.name === wanted) pageIndex = i;
+    if (p.menu) {
+      let sel = menus.get(p.menu);
+      if (!sel) {
+        sel = el('select', 'tabmenu');
+        sel.dataset.menu = p.menu;
+        const head = el('option', null, p.menu + ' ▾');
+        head.value = '';
+        sel.append(head);
+        sel.addEventListener('change', () => { if (sel.value !== '') go(Number(sel.value)); });
+        menus.set(p.menu, sel);
+        tabs.append(sel);
+      }
+      const o = el('option', null, p.name || 'Page ' + (i + 1));
+      o.value = String(i);
+      sel.append(o);
+      return;
+    }
+    const b = el('button', null, p.name || 'Page ' + (i + 1));
+    b.dataset.page = String(i);
+    b.addEventListener('click', () => go(i));
+    tabs.append(b);
   });
   let extra = '';
   try { extra = sessionStorage.getItem('downrange.note') || ''; sessionStorage.removeItem('downrange.note'); } catch (_) { /* storage can be off */ }
@@ -721,7 +856,7 @@ function setup(message) {
     sample.addEventListener('click', async () => {
       try {
         const text = await (await fetch('sample.csv')).text();
-        take(new File([text], 'sample-hotfire.csv'));
+        take(new File([text], 'sample-hotfire.csv'), true);
       } catch (e) { err.textContent = 'Could not load the sample: ' + e.message; }
     });
     row.append(sample);
@@ -731,8 +866,9 @@ function setup(message) {
     page.append(el('p', null, 'It does the import, the dashboards, limits and replay with pause and seek. It does not take live data, record, run derived channels, analysis or model checks, or draw maps, 3-D, cameras and diagrams. Those need desktop Downrange, which reads the project files this page gives you.'));
   }
   main.append(page);
-  const take = async (file) => {
+  const take = async (file, sample) => {
     if (!file) return;
+    trainingSample = !!sample;
     err.textContent = 'Reading ' + file.name + ' …';
     try {
       const text = await file.text();
@@ -752,6 +888,14 @@ function setup(message) {
 
 function review(a) {
   const p = a.proposal;
+  if (trainingSample && !p._trained) {
+    p._trained = true;
+    for (const c of p.columns) {
+      if (!c.used) continue;
+      if (SAMPLE_LIMITS[c.header]) c.suggested_limit = SAMPLE_LIMITS[c.header];
+      if (c.suggested_limit && !c.limit) { c.limit = c.suggested_limit; c._ticked = true; }
+    }
+  }
   const main = $('#main');
   main.textContent = '';
   const page = el('div', 'setup');
@@ -783,6 +927,7 @@ function review(a) {
 
   page.append(el('h2', null, isLog ? 'Columns' : 'Fields'));
   page.append(el('p', null, 'Untick anything you don’t want. Fix names and units here, or later in mission.toml. Limits are only suggestions from this one file: tick one to switch it on, and set real values before you rely on it.'));
+  if (trainingSample) page.append(el('p', 'trainnote', 'This is the made-up sample, set up as a training run: every suggested limit is already ticked, and three are set so they trip during the burn. PT-OX overshoots its warn line while pressurising, the chamber thermocouple passes warn and then alarm late in the burn, and the valve bus current sits over its warn line while the valves are open. Each also has persist and hysteresis set, so noise near a line doesn’t flicker the alarm. Watch the Alarms page and its run log as it plays. On your own file nothing is ticked until you tick it.'));
   const wrap = el('div', 'scroll');
   const table = el('table', 'cols');
   const head = el('tr');
@@ -800,17 +945,23 @@ function review(a) {
     unit.addEventListener('change', () => { c.unit = unit.value.trim(); });
     const conf = el('span', 'conf ' + c.confidence, c.confidence);
     const lim = el('td');
-    if (c.limit) {
+    if (c.limit && !c._ticked) {
       lim.textContent = 'from the table';
     } else if (c.suggested_limit) {
       const s = c.suggested_limit;
       const box = el('input'); box.type = 'checkbox';
+      box.checked = !!c.limit;
       box.addEventListener('change', () => { c.limit = box.checked ? s : null; refreshTemplates(); });
       const lab = el('label');
       const parts = [];
       if (s.alarm_low != null) parts.push('below ' + fmt(s.alarm_low));
       if (s.alarm_high != null) parts.push('above ' + fmt(s.alarm_high));
-      lab.append(box, ' alarm ' + parts.join(' or '));
+      let text = ' alarm ' + parts.join(' or ');
+      if (trainingSample && SAMPLE_LIMITS[c.header]) {
+        const warn = s.warn_high != null ? 'above ' + fmt(s.warn_high) : 'below ' + fmt(s.warn_low);
+        text = ' warn ' + warn + ', alarm' + text.slice(6) + '. Training: set to trip';
+      }
+      lab.append(box, text);
       lim.append(lab);
     }
     const cells = [el('td'), el('td', null, c.header), el('td'), el('td'), el('td', null, usable ? c.ty : ''), el('td', null, usable ? c.role.replace('_', ' ') : 'left out'), el('td'), el('td', 'why', c.reason), lim];
