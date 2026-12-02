@@ -38,6 +38,112 @@ pub fn analyze(text: &str, file_name: &str) -> Result<Analysis, String> {
     Ok(Analysis { table, proposal, offers })
 }
 
+/// Several logs of one flight or test as one project: each file is its own packet, named after
+/// the file, and every row goes into one recording on a shared clock. Files line up by their own
+/// time columns, so this is for logs whose clocks share a zero, as flight computers that count
+/// from liftoff do. `files` are (file name, text).
+pub fn analyze_many(files: &[(String, String)], name: &str) -> Result<Analysis, String> {
+    if files.len() == 1 {
+        return analyze(&files[0].1, &files[0].0);
+    }
+    let mut parts = Vec::new();
+    let mut packets: Vec<String> = Vec::new();
+    for (file, text) in files {
+        let a = analyze(text, file)?;
+        let p = &a.proposal;
+        if p.source != Source::DataLog {
+            return Err(format!("{file} isn't a data log, so it can't be lined up with the others"));
+        }
+        if p.time.index.is_none() || matches!(p.time.unit.as_str(), "clock" | "datetime") {
+            return Err(format!(
+                "{file} has no time column counted in seconds from a zero, so it can't be lined up with the others. Import it on its own."
+            ));
+        }
+        if p.decimal_comma {
+            return Err(format!("{file} uses decimal commas. Import it on its own."));
+        }
+        let stem = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("log");
+        let mut packet = infer::sanitize(stem);
+        if packet.is_empty() || packet.starts_with(|c: char| c.is_ascii_digit()) {
+            packet = format!("log_{packet}");
+        }
+        while packets.contains(&packet) {
+            packet.push('_');
+        }
+        packets.push(packet.clone());
+        parts.push((file.clone(), packet, a));
+    }
+    // One table: a time column in seconds, then each file's columns side by side. A row
+    // carries one file's values and leaves the others' cells empty.
+    let mut headers = vec!["time [s]".to_string()];
+    let mut rows: Vec<(f64, usize, Vec<String>)> = Vec::new();
+    let mut columns = Vec::new();
+    let mut notes = Vec::new();
+    let mut rate_hz: f64 = 0.0;
+    let width: usize = 1 + parts.iter().map(|(_, _, a)| a.table.headers.len()).sum::<usize>();
+    let mut offset = 1;
+    for (k, (file, packet, a)) in parts.iter().enumerate() {
+        let (t, p) = (&a.table, &a.proposal);
+        let ti = p.time.index.unwrap_or(0);
+        headers.extend(t.headers.iter().map(|h| format!("{packet}/{h}")));
+        for c in &p.columns {
+            let mut c = c.clone();
+            c.index += offset;
+            c.packet = packet.clone();
+            if c.index == offset + ti {
+                c.used = false;
+            }
+            columns.push(c);
+        }
+        for r in &t.rows {
+            let Some(secs) = infer::time_seconds(&r[ti], &p.time, false) else {
+                continue;
+            };
+            let mut row = vec![String::new(); width];
+            row[0] = format!("{secs}");
+            for (j, cell) in r.iter().enumerate() {
+                if j != ti {
+                    row[offset + j] = cell.clone();
+                }
+            }
+            rows.push((secs, k, row));
+        }
+        notes.push(format!("{file}: packet {packet}, {} rows.", t.rows.len()));
+        notes.extend(p.notes.iter().map(|n| format!("{file}: {n}")));
+        rate_hz = rate_hz.max(p.rate_hz);
+        offset += t.headers.len();
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    notes.insert(0, format!("{} files on one clock, lined up by their own time columns.", parts.len()));
+    let table = Table {
+        delimiter: ',',
+        headers,
+        headers_invented: false,
+        units_row: None,
+        rows: rows.into_iter().map(|(_, _, r)| r).collect(),
+        comments: 0,
+        ragged: 0,
+        decimal_comma: false,
+    };
+    let proposal = Proposal {
+        source: Source::DataLog,
+        name: infer::sanitize(name).replace('_', "-"),
+        rows: table.rows.len(),
+        time: infer::TimeCol {
+            index: Some(0),
+            unit: "s".into(),
+            reason: "each file's own time column, in seconds".into(),
+            confidence: infer::Confidence::High,
+        },
+        rate_hz,
+        decimal_comma: false,
+        columns,
+        notes,
+    };
+    let offers = template::offers(&proposal);
+    Ok(Analysis { table, proposal, offers })
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Written {
     pub dir: PathBuf,
@@ -104,7 +210,7 @@ pub fn write_project(table: &Table, proposal: &Proposal, pages: &[String], dir: 
     };
     let put = |path: &Path, text: &str| std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()));
     put(&out.mission, &built.mission_toml)?;
-    put(&out.layout, &built.layout_toml)?;
+    put(&out.layout, &project::import_layout(&built, table, proposal))?;
     if proposal.source == Source::DataLog {
         let path = dir.join("data.mcap");
         write_recording(table, proposal, &built.mission_toml, &mission, &path, &mut out)
@@ -179,4 +285,62 @@ pub fn default_layout(mission: &Mission) -> String {
     let p = proposal_from_mission(mission);
     let ids: Vec<&str> = template::offers(&p).iter().filter(|o| o.default).map(|o| o.id).collect();
     template::layout_toml(&p, &ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Blue Raven low-rate file and an AltOS export of the same made-up flight, both
+    /// counting from liftoff.
+    const RAVEN: &str = "Year,Month,Day,Time,Flight_Time_(s),Sync,Temperature_(F),Baro_Press_(atm),Baro_Altitude_ASL_(feet),Baro_Altitude_AGL_(feet),Batt_Volts,Apo_Volts,Main_Volts,Velocity_Up,Liftoff,Apogee,Apo_fired,Main_fired\n\
+2025,4,1,10:00:00.000,-1.00,1,70.0,0.95,1000.0,0.0,4.1,4.0,4.0,0.0,0,0,0,0\n\
+2025,4,1,10:00:11.000,10.00,2,69.0,0.80,6000.0,5000.0,4.1,4.0,4.0,200.0,1,0,0,0\n\
+2025,4,1,10:00:21.000,20.00,3,68.0,0.75,8000.0,7000.0,4.1,0.0,4.0,0.0,1,1,1,0\n";
+    const ALTOS: &str = "#version,serial,flight,call,time,state,state_name,acceleration,pressure,altitude,height,speed,temperature,drogue_voltage,main_voltage,battery_voltage\n\
+6,17000,2,N0CALL,-0.50,2,pad,0.0,100000,300,0.0,0.0,20.0,4.1,4.1,4.1\n\
+6,17000,2,N0CALL,5.00,3,boost,90.0,90000,1200,900.0,150.0,20.0,4.1,4.1,4.1\n\
+6,17000,2,N0CALL,20.00,6,drogue,-9.8,80000,2400,2100.0,0.0,19.0,0.0,4.1,4.1\n";
+
+    #[test]
+    fn two_flight_computers_go_into_one_project_on_one_clock() {
+        let files = vec![
+            ("raven_lr.csv".to_string(), RAVEN.to_string()),
+            ("telemetrum.csv".to_string(), ALTOS.to_string()),
+        ];
+        let a = analyze_many(&files, "test flight").unwrap();
+        assert_eq!(a.proposal.packets(), ["raven_lr", "telemetrum"]);
+        assert_eq!(a.table.rows.len(), 6);
+        // Rows in time order, each carrying one file's values.
+        let times: Vec<f64> = a.table.rows.iter().map(|r| r[0].parse().unwrap()).collect();
+        assert_eq!(times, [-1.0, -0.5, 5.0, 10.0, 20.0, 20.0]);
+        let agl = a.proposal.columns.iter().find(|c| c.channel() == "raven_lr.baro_alt_agl").unwrap();
+        assert_eq!((agl.unit.as_str(), a.table.rows[3][agl.index].as_str()), ("ft", "5000.0"));
+        assert_eq!(a.table.rows[2][agl.index], "", "an AltOS row leaves the Raven's cells empty");
+
+        let dir = std::env::temp_dir().join(format!("downrange-import-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let w = write_project(&a.table, &a.proposal, &[], &dir, "raven_lr.csv, telemetrum.csv").unwrap();
+        let layout = std::fs::read_to_string(&w.layout).unwrap();
+        // T-0 is the files' own zero: the recording starts a second before it.
+        assert!(layout.contains("[time]\nt0 = 1.0"), "{layout}");
+        assert!(layout.contains("name = \"Flight review\""), "{layout}");
+        assert!(
+            layout.find("Flight review").unwrap() < layout.find("name = \"Overview\"").unwrap(),
+            "the review page comes first"
+        );
+        assert!(layout.contains("x_range = [-1.0, 20.0]"), "{layout}");
+        assert_eq!(w.frames, 6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_without_a_time_from_zero_is_refused_with_the_reason() {
+        let files = vec![
+            ("raven_lr.csv".to_string(), RAVEN.to_string()),
+            ("clock.csv".to_string(), "Time,pc\n10:00:00,1\n10:00:01,2\n".to_string()),
+        ];
+        let e = analyze_many(&files, "x").err().unwrap();
+        assert!(e.contains("clock.csv") && e.contains("on its own"), "{e}");
+    }
 }

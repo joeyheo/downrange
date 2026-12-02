@@ -221,6 +221,9 @@ pub struct UiSettings {
     /// Let a page scroll when the window is too small for it. Off: the page always fits the
     /// window, and the widgets that matter least are hidden until there is room for them.
     pub scroll: bool,
+    /// Units every reading is shown in: "metric", "imperial", or "" for each channel's own.
+    /// A widget's own `unit` comes first. The data and the recording never change.
+    pub units: String,
     /// Plot line colours, "#rrggbb". Empty: the built-in six.
     pub series: Vec<String>,
     /// Colour overrides, "#rrggbb", by name: text dim good warn bad panel grid track land background.
@@ -250,6 +253,7 @@ impl Default for UiSettings {
             min_column_width: 170.0,
             max_column_width: 900.0,
             scroll: false,
+            units: String::new(),
             series: Vec::new(),
             colors: Default::default(),
         }
@@ -1259,7 +1263,7 @@ pub fn convert(v: f64, from: &str, to: &str) -> Option<f64> {
         };
     }
     // (unit, dimension, size in the dimension's base unit)
-    const TABLE: [(&str, u8, f64); 31] = [
+    const TABLE: [(&str, u8, f64); 37] = [
         ("m", 0, 1.0),
         ("km", 0, 1000.0),
         ("cm", 0, 0.01),
@@ -1291,10 +1295,44 @@ pub fn convert(v: f64, from: &str, to: &str) -> Option<f64> {
         ("lbf", 6, 4.448_221_615_260_5),
         ("kg", 7, 1.0),
         ("lb", 7, 0.453_592_37),
+        ("hPa", 3, 100.0),
+        ("V", 8, 1.0),
+        ("mV", 8, 1e-3),
+        ("A", 9, 1.0),
+        ("mA", 9, 1e-3),
+        ("in", 0, 0.0254),
     ];
     let a = TABLE.iter().find(|t| t.0 == from)?;
     let b = TABLE.iter().find(|t| t.0 == to)?;
     (a.1 == b.1).then(|| v * a.2 / b.2)
+}
+
+/// The unit a channel in `own` is shown in under a units system: "metric" or "imperial". None:
+/// keep its own. Millivolts and milliamps read as volts and amps in both, and g stays g, as
+/// rocketry reads it either way.
+pub fn system_unit(own: &str, system: &str) -> Option<&'static str> {
+    let to = match (system, own) {
+        ("metric" | "imperial", "mV") => "V",
+        ("metric" | "imperial", "mA") => "A",
+        ("metric", "ft" | "in") => "m",
+        ("metric", "mi") => "km",
+        ("metric", "ft/s") => "m/s",
+        ("metric", "mph") => "km/h",
+        ("metric", "degF") => "degC",
+        ("metric", "psi" | "atm") => "kPa",
+        ("metric", "lbf") => "N",
+        ("metric", "lb") => "kg",
+        ("imperial", "m" | "cm" | "mm") => "ft",
+        ("imperial", "km") => "mi",
+        ("imperial", "m/s") => "ft/s",
+        ("imperial", "km/h") => "mph",
+        ("imperial", "degC" | "K") => "degF",
+        ("imperial", "Pa" | "hPa" | "kPa" | "MPa" | "bar" | "atm") => "psi",
+        ("imperial", "N" | "kN") => "lbf",
+        ("imperial", "kg") => "lb",
+        _ => return None,
+    };
+    (to != own).then_some(to)
 }
 
 /// A page's status rolled up, as an overview shows it: the worst limit level of any channel on
@@ -1651,6 +1689,14 @@ columns = 3
     fn display_unit_conversion() {
         let c = |v, a, b| convert(v, a, b).unwrap();
         assert!((c(1000.0, "m", "ft") - 3_280.839_895).abs() < 1e-6);
+        assert!((c(3712.0, "mV", "V") - 3.712).abs() < 1e-9);
+        assert_eq!(system_unit("m", "imperial"), Some("ft"));
+        assert_eq!(system_unit("ft", "metric"), Some("m"));
+        assert_eq!(system_unit("mV", "metric"), Some("V"));
+        assert_eq!(
+            (system_unit("g", "imperial"), system_unit("m", "metric"), system_unit("m", "")),
+            (None, None, None)
+        );
         assert!((c(101_325.0, "Pa", "psi") - 14.695_95).abs() < 1e-5);
         assert!((c(1.0, "g", "m/s^2") - 9.80665).abs() < 1e-12);
         assert!((c(180.0, "deg", "rad") - std::f64::consts::PI).abs() < 1e-12);

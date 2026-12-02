@@ -43,7 +43,9 @@ verify  decode and analyse a recording offline; print counters and digests (--ev
       Where the recording's time came from, and how far this computer's clock was from GPS.
   Any command takes --plugin <name>=<command>: the program to run for a mission whose [analysis]
   section names the external module and a plug-in. See docs/13-plugins.md.
-  downranged import <file.csv> [--out <dir>] [--name <n>] [--pages a,b,c] [--rate <hz>] [--dry-run]
+  downranged import <file.csv>... [--out <dir>] [--name <n>] [--pages a,b,c] [--rate <hz>] [--dry-run]
+      Several files of one flight (a Blue Raven's two logs and a TeleMetrum's, say) go into one
+      project, each as its own packet, lined up by their own time columns.
   downranged web [--addr <addr>] [--projects <dir>] [--open <project dir>] [--live]
   downranged --version
 
@@ -82,6 +84,10 @@ impl Args {
     }
     fn positional(&self) -> Option<String> {
         self.0.get(1).filter(|a| !a.starts_with("--")).cloned()
+    }
+    /// Every argument after the command up to the first flag.
+    fn positionals(&self) -> Vec<String> {
+        self.0.iter().skip(1).take_while(|a| !a.starts_with("--")).cloned().collect()
     }
 }
 
@@ -757,11 +763,23 @@ fn real_main() -> Result<(), String> {
             Ok(())
         }
         Some("import") => {
-            let path = PathBuf::from(args.positional().ok_or(USAGE)?);
-            let text = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-            let text = String::from_utf8_lossy(&text);
-            let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("import.csv").to_string();
-            let mut a = downranged::import::analyze(&text, &file)?;
+            let paths: Vec<PathBuf> = args.positionals().into_iter().map(PathBuf::from).collect();
+            if paths.is_empty() {
+                return Err(USAGE.into());
+            }
+            let mut files = Vec::new();
+            for path in &paths {
+                let text = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+                let name = path.file_name().and_then(|f| f.to_str()).unwrap_or("import.csv").to_string();
+                files.push((name, String::from_utf8_lossy(&text).into_owned()));
+            }
+            let file = files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(", ");
+            // Several files: named after the folder they're in, unless --name says otherwise.
+            let folder = std::fs::canonicalize(&paths[0])
+                .ok()
+                .and_then(|p| p.parent().and_then(|d| d.file_name()).and_then(|n| n.to_str()).map(String::from))
+                .unwrap_or_else(|| "flight".into());
+            let mut a = downranged::import::analyze_many(&files, &folder)?;
             if let Some(n) = args.value("--name") {
                 a.proposal.name = n;
             }

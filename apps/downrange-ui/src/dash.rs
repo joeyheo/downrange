@@ -71,6 +71,8 @@ struct Style {
     min_column: f32,
     max_column: f32,
     scroll: bool,
+    /// "metric", "imperial" or "": the units readings are shown in.
+    units: String,
 }
 
 static STYLE: RwLock<Style> = RwLock::new(Style {
@@ -87,6 +89,7 @@ static STYLE: RwLock<Style> = RwLock::new(Style {
     min_column: 170.0,
     max_column: 900.0,
     scroll: false,
+    units: String::new(),
 });
 
 /// Take the look from the layout's settings. Call after loading or changing them.
@@ -109,6 +112,17 @@ pub fn restyle(ui: &UiSettings, brand: &layout::Brand) {
     st.min_column = ui.min_column_width;
     st.max_column = ui.max_column_width;
     st.scroll = ui.scroll;
+    st.units = ui.units.clone();
+}
+
+/// The unit a reading in `own` is shown in: the widget's `unit` when it has one, otherwise the
+/// console's units system, otherwise its own.
+fn display_unit(w: &Widget, own: &str) -> String {
+    if let Some(u) = w.unit.as_deref().filter(|u| !u.contains(',')) {
+        return u.to_string();
+    }
+    let sys = STYLE.read().unwrap().units.clone();
+    layout::system_unit(own, &sys).map_or_else(|| own.to_string(), String::from)
 }
 
 /// Thickness for plotted data lines, from the layout's settings.
@@ -225,6 +239,9 @@ pub struct DashState {
     /// Vehicle time under the pointer in some plot, seconds. Every plot draws a line there.
     hover: Option<f64>,
     hover_next: Option<f64>,
+    /// A moment clicked on a plot in analysis mode, seconds on the plots' axis. Readings stay
+    /// there when the pointer leaves the plots. Clicking again moves it.
+    pin: Option<f64>,
     /// Time range for every plot and timeline, seconds. None: each widget's own.
     pub range_s: Option<f64>,
     /// Loaded 3-D models by path. A failed load is kept so the file is not re-read every frame.
@@ -283,6 +300,16 @@ impl DashState {
         self.cameras_used.clear();
     }
 
+    /// The shared plot pointer, seconds on the plots' axis, while it is over a plot.
+    pub fn cursor_s(&self) -> Option<f64> {
+        self.hover.or(self.pin)
+    }
+
+    /// Let go of the pinned moment, so readings follow the newest data again.
+    pub fn unpin(&mut self) {
+        self.pin = None;
+    }
+
     /// Forget a loaded model so the file is read again.
     pub fn reload_model(&mut self, path: &str) {
         self.meshes.remove(path);
@@ -321,6 +348,9 @@ pub struct Ctx<'a> {
     /// The display is held at `now_us`: every widget shows the data as it was then, even
     /// though newer data keeps arriving and being recorded.
     pub held: bool,
+    /// Analysis mode, pointer over a plot: the moment under it, microseconds. Values, gauges
+    /// and plot readings show the data at that moment, so a value can be read anywhere.
+    pub cursor_us: Option<i64>,
 }
 
 impl<'a> Ctx<'a> {
@@ -334,12 +364,41 @@ impl<'a> Ctx<'a> {
             number,
             ops: None,
             held: false,
+            cursor_us: None,
         }
+    }
+
+    /// Point the readings at the moment under the pointer, in analysis mode. `cursor_s` is
+    /// the shared plot pointer, seconds on the plots' axis.
+    pub fn with_cursor(mut self, cursor_s: Option<f64>) -> Self {
+        if self.analyze() {
+            self.cursor_us = cursor_s.map(|s| self.plot_origin_us() + (s * 1e6).round() as i64);
+        }
+        self
     }
 
     /// Newest sample of channel `i` that is on screen: the newest of all, or when the display
     /// is held, the newest at or before the moment it was held.
     fn at(&self, i: usize) -> Option<(i64, f64, u8)> {
+        if self.cursor_us.is_none() {
+            return self.newest_shown(i);
+        }
+        let ring = self.m.rings.get(i)?;
+        let k = ring.lower_bound(self.reading_us().saturating_add(1));
+        if k <= ring.first() {
+            return None;
+        }
+        ring.get(k - 1)
+    }
+
+    /// The moment readings are taken at: the analysis pointer when there is one, otherwise
+    /// the newest data on screen. Ages and staleness are measured from here.
+    pub fn reading_us(&self) -> i64 {
+        self.cursor_us.map_or(self.now_us, |c| c.min(self.now_us))
+    }
+
+    /// Newest sample of channel `i` on screen, ignoring the analysis pointer.
+    fn newest_shown(&self, i: usize) -> Option<(i64, f64, u8)> {
         let ring = self.m.rings.get(i)?;
         if !self.held {
             return ring.latest();
@@ -372,7 +431,8 @@ impl<'a> Ctx<'a> {
     pub fn when(&self, t_us: i64) -> String {
         match self.plan().and_then(|pl| pl.t0_us(self.now_us)) {
             Some(t0) => ops::fmt_met((t_us - t0) as f64 / 1e6),
-            None => format!("{:.0} s", t_us as f64 / 1e6),
+            // Rounded first, so a moment just before zero reads "0 s", not "-0 s".
+            None => format!("{:.0} s", (t_us as f64 / 1e6).round() + 0.0),
         }
     }
 
@@ -441,7 +501,7 @@ impl<'a> Ctx<'a> {
             i += step;
         }
         // Always end on the newest sample shown, so the marker is where the vehicle is.
-        if let Some((t, v, _)) = self.ch(name).and_then(|i| self.at(i)) {
+        if let Some((t, v, _)) = self.ch(name).and_then(|i| self.newest_shown(i)) {
             if out.last().is_none_or(|l| l.0 != t) {
                 out.push((t, v));
             }
@@ -811,7 +871,7 @@ fn edit_bar(ui: &mut egui::Ui, w: &Widget, k: usize, columns: usize, rect: Rect,
     if child.small_button(tr("edit")).on_hover_text("Change what this widget shows").clicked() {
         actions.push(Action::Edit(k));
     }
-    if child.small_button("h+").on_hover_text("Taller").clicked() && rows < 12 {
+    if child.small_button("h+").on_hover_text("Taller").clicked() && rows < layout::MAX_ROWS {
         actions.push(Action::Span(k, [cols, rows + 1]));
     }
     if child.small_button("h-").on_hover_text("Shorter").clicked() && rows > 1 {
@@ -1047,7 +1107,7 @@ fn quiet_for(cx: &Ctx<'_>, i: usize) -> Option<f64> {
             .then(|| r.get(h - 1).zip(r.get(h - 2)).map(|(a, b)| (a.0 - b.0) as f64 / 1e6))
             .flatten()
     });
-    let age = (cx.now_us - t).max(0) as f64 / 1e6;
+    let age = (cx.reading_us() - t).max(0) as f64 / 1e6;
     (age > quiet_after(gap)).then_some(age)
 }
 
@@ -1169,17 +1229,17 @@ fn shown(cx: &Ctx<'_>, w: &Widget, name: &str) -> Shown {
     };
     // Display unit: only if the conversion is known. Otherwise the channel's own unit, unchanged.
     // A converted value loses the channel's own precision: its decimals belong to the old unit.
-    let (shown_v, unit, own) = match w
-        .unit
-        .as_deref()
-        .and_then(|to| layout::convert(v, &info.unit, to).map(|c| (c, to.to_string())))
+    let to = display_unit(w, &info.unit);
+    let (shown_v, unit, own) = match (to != info.unit)
+        .then(|| layout::convert(v, &info.unit, &to).map(|c| (c, to.clone())))
+        .flatten()
     {
         Some((c, u)) => (c, u, None),
         None => (v, info.unit.clone(), info.decimals),
     };
     let decimals = w.decimals.or(own);
     let level = cx.level(i);
-    let color = match view::value_level(v, q, cx.now_us - t) {
+    let color = match view::value_level(v, q, cx.reading_us() - t) {
         view::Level::Bad => p.bad,
         view::Level::Dim => p.dim,
         // In range and quiet: plain text. Colour is kept for what needs attention.
@@ -1188,13 +1248,31 @@ fn shown(cx: &Ctx<'_>, w: &Widget, name: &str) -> Shown {
         view::Level::Warn => p.warn,
         _ => p.text,
     };
+    // Converted, the value and its limits are both in the unit shown, so a dial's bands and
+    // its needle agree.
+    let converted = unit != info.unit;
+    let conv = |x: f64| {
+        if converted {
+            layout::convert(x, &info.unit, &unit).unwrap_or(x)
+        } else {
+            x
+        }
+    };
+    let limit = info.limit.map(|l| downrange_core::limits::LimitSpec {
+        alarm_low: l.alarm_low.map(conv),
+        warn_low: l.warn_low.map(conv),
+        warn_high: l.warn_high.map(conv),
+        alarm_high: l.alarm_high.map(conv),
+        hysteresis: (conv(l.hysteresis) - conv(0.0)).abs(),
+        ..l
+    });
     Shown {
         text: view::number(shown_v, decimals),
         unit: view::unit(&unit),
         color,
-        value: Some(v),
+        value: Some(shown_v),
         state: info.state_name(v).map(view::state),
-        limit: info.limit,
+        limit,
         decimals,
     }
 }
@@ -1375,11 +1453,7 @@ fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) -> Vec<(Rec
     let fit_base = ((r.height() / base).floor() as usize).max(1);
     // Width one row needs at the base size: the longest name, a value and a unit. A monospace
     // digit is 0.65 of the font size in B612, 7.8 points at 12.
-    let longest = names
-        .iter()
-        .map(|n| n.split_once('.').map_or(n.len(), |(_, f)| f.len()))
-        .max()
-        .unwrap_or(8) as f32;
+    let longest = series_labels(cx, &names).iter().map(|l| l.chars().count()).max().unwrap_or(8) as f32;
     let need = (longest + 16.0) * 7.8 * ts;
     // The part of a column left for text once the range bar, if any, has its share.
     let text_part = |w: f32| if w > 240.0 { w - (w * 0.22).clamp(52.0, 120.0) } else { w };
@@ -1398,6 +1472,7 @@ fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) -> Vec<(Rec
     let row_h = (r.height() / per_col as f32).clamp(base * grow, base * grow * 1.6);
     let fit = ((r.height() / row_h).floor() as usize).max(1);
     let (name_size, unit_size, unit_w) = (12.0 * grow, 11.0 * grow, 48.0 * grow * ts);
+    let labels = series_labels(cx, &names);
     for (k, name) in names.iter().enumerate().take(fit * cols) {
         let (col, row) = (k / fit, k % fit);
         let x0 = r.min.x + col as f32 * col_w;
@@ -1407,6 +1482,16 @@ fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) -> Vec<(Rec
         // digits that only flicker are gone.
         let mut plain = Widget::new(Kind::Value);
         plain.decimals = w.decimals;
+        // `unit` on a table is a list, "ft, ft/s, g": each row in the first that its own unit
+        // converts to, so two devices' readings line up. A row with none keeps its own.
+        if let (Some(list), Some(i)) = (w.unit.as_deref(), cx.ch(name)) {
+            let own = &cx.hello.channels[i].unit;
+            plain.unit = list
+                .split(',')
+                .map(str::trim)
+                .find(|u| !u.is_empty() && !own.is_empty() && layout::convert(1.0, own, u).is_some())
+                .map(String::from);
+        }
         let mut s = shown(cx, &plain, name);
         // A row whose channel has stopped: its value greyed, and how long, where the bar goes.
         let quiet = cx.ch(name).and_then(|i| quiet_for(cx, i));
@@ -1415,7 +1500,7 @@ fn table(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) -> Vec<(Rec
         }
         let short = cx.ch(name).map_or_else(
             || name.split_once('.').map_or(name.clone(), |(_, f)| f.to_string()),
-            |i| view::label(&cx.hello.channels[i]),
+            |_| labels[k].clone(),
         );
         // The name never runs under the value: in a box too narrow for both, it is cut short.
         let text_len = match &s.state {
@@ -1701,6 +1786,15 @@ impl TimeAxis {
         (t_us - self.origin.unwrap_or(0)) as f64 * 1e-6
     }
 
+    /// A moment on this axis to the hundredth of a second: T+26.60 s, or 26.60 s with no T-0.
+    fn at_text(&self, x: f64) -> String {
+        match self.origin {
+            Some(_) if x < 0.0 => format!("T-{:.2} s", -x),
+            Some(_) => format!("T+{x:.2} s"),
+            None => format!("{x:.2} s"),
+        }
+    }
+
     fn tick(&self, x: f64) -> String {
         match self.origin {
             Some(_) => ops::fmt_axis(x, self.span),
@@ -1831,6 +1925,7 @@ fn y_range(
     key: (usize, usize),
     state: &mut DashState,
     tf: &dyn Fn(f64) -> f64,
+    cvt: &dyn Fn(usize, f64) -> f64,
 ) -> (f64, f64) {
     if let (Some(a), Some(b)) = (w.min, w.max) {
         if b > a {
@@ -1838,7 +1933,7 @@ fn y_range(
         }
     }
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for name in names {
+    for (si, name) in names.iter().enumerate() {
         let Some(i) = cx.ch(name) else { continue };
         let Some(ring) = cx.m.rings.get(i) else { continue };
         let from = ring.lower_bound(axis.x0);
@@ -1848,7 +1943,7 @@ fn y_range(
         let mut k = from;
         while k < to {
             if let Some((_, v, _)) = ring.get(k) {
-                let v = tf(v);
+                let v = tf(cvt(si, v));
                 if v.is_finite() {
                     lo = lo.min(v);
                     hi = hi.max(v);
@@ -1915,14 +2010,46 @@ fn plot(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize
     let axis = TimeAxis::for_widget(cx, w, if analyze { state.range_s } else { None }, first_us);
     let (t0, t1) = (axis.x0, axis.x1);
     let columns = (r.width() as usize).max(16);
-    let hover = if analyze { state.hover } else { None };
+    let hover = if analyze { state.hover.or(state.pin) } else { None };
     let units: Vec<String> = names
         .iter()
         .filter_map(|n| cx.ch(n))
         .map(|i| view::unit(&cx.hello.channels[i].unit))
         .collect();
-    let unit = units.first().cloned().unwrap_or_default();
-    let mixed = units.iter().any(|u| *u != unit);
+    let mut unit = units.first().cloned().unwrap_or_default();
+    let mut mixed = units.iter().any(|u| *u != unit);
+    // Channels in different units of one quantity (ft and m, g and m/s^2) are drawn in one
+    // unit, the widget's own or else the first channel's, so traces from two flight computers
+    // can be laid over each other. Readings follow. A lone channel with limits stays as it is,
+    // since its limit lines are in its own unit.
+    let own: Vec<String> = names
+        .iter()
+        .map(|n| cx.ch(n).map(|i| cx.hello.channels[i].unit.clone()).unwrap_or_default())
+        .collect();
+    let target = own.first().map(|u| display_unit(w, u)).unwrap_or_default();
+    let lone_with_limits = names.len() == 1 && cx.ch(&names[0]).is_some_and(|i| cx.hello.channels[i].limit.is_some());
+    let froms: Vec<Option<String>> =
+        if !target.is_empty() && !lone_with_limits && own.iter().all(|u| *u == target || layout::convert(1.0, u, &target).is_some()) {
+            own.iter().map(|u| (*u != target).then(|| u.clone())).collect()
+        } else {
+            vec![None; names.len()]
+        };
+    let converting = froms.iter().any(Option::is_some);
+    let wr = if converting {
+        unit = view::unit(&target);
+        mixed = false;
+        Widget {
+            unit: Some(target.clone()),
+            ..w.clone()
+        }
+    } else {
+        w.clone()
+    };
+    let cvt = move |k: usize, v: f64| match froms.get(k).and_then(|f| f.as_deref()) {
+        Some(from) => layout::convert(v, from, &target).unwrap_or(v),
+        None => v,
+    };
+    let labels = series_labels(cx, &names);
     // A column of names and newest values beside the plot, as on a launch console.
     let mut r = r;
     if w.values && r.width() > 330.0 {
@@ -1940,9 +2067,9 @@ fn plot(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize
             if y + row * 2.0 > col.max.y {
                 break;
             }
-            let s = shown(cx, w, name);
+            let s = shown(cx, &wr, name);
             let short = match (&prefix, cx.ch(name)) {
-                (_, Some(i)) => view::label(&cx.hello.channels[i]),
+                (_, Some(_)) => labels[k].clone(),
                 (Some(pre), None) => name.strip_prefix(pre.as_str()).unwrap_or(name).to_string(),
                 (None, None) => name.clone(),
             };
@@ -1968,7 +2095,7 @@ fn plot(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize
     r.min.y = head.max.y;
     let logy = w.log;
     let tf = move |v: f64| if logy { v.max(1e-15).log10() } else { v };
-    let (lo, hi) = y_range(cx, w, &names, &axis, key, state, &tf);
+    let (lo, hi) = y_range(cx, w, &names, &axis, key, state, &tf, &cvt);
     let tall = r.height() >= 150.0;
     let y_title = if tiny {
         String::new()
@@ -2061,13 +2188,13 @@ fn plot(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize
             let d = decimate::minmax(ring, t0, t1.min(cx.now_us), columns, i64::MAX);
             let shift = axis.origin.unwrap_or(0) as f64 * 1e-6;
             for seg in d.segments {
-                let pts: Vec<[f64; 2]> = seg.into_iter().map(|q| [q[0] - shift, tf(q[1])]).collect();
+                let pts: Vec<[f64; 2]> = seg.into_iter().map(|q| [q[0] - shift, tf(cvt(k, q[1]))]).collect();
                 pui.line(Line::new(name.clone(), pts).color(series_color(k)).width(line_width()));
             }
             // Where the trace is now: a dot. Its value is read in the strip over the plot, never
             // written over the data.
             if let Some((t, v, _)) = cx.at(i).filter(|l| l.0 >= t0 && l.0 <= t1) {
-                pui.points(Points::new("", vec![[axis.x(t), tf(v)]]).radius(3.5).color(series_color(k)));
+                pui.points(Points::new("", vec![[axis.x(t), tf(cvt(k, v))]]).radius(3.5).color(series_color(k)));
             }
             // Limits, when the plot is about one channel: what lies past a limit is faintly
             // shaded, each limit is a thin line, and its value is written at the right edge
@@ -2137,22 +2264,40 @@ fn plot(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize
                     .width(1.0),
             );
         }
-        if let Some(t) = hover {
+        let hover_x = hover.map(|t| {
             pui.vline(VLine::new("", t).color(p.dim).width(1.0));
-        }
-        if analyze && pui.response().hovered() {
+            pui.screen_from_plot(egui_plot::PlotPoint::new(t, 0.0)).x
+        });
+        let pointer = if analyze && pui.response().hovered() {
             pui.pointer_coordinate().map(|c| c.x)
         } else {
             None
-        }
+        };
+        let clicked = analyze && pui.response().clicked();
+        (pointer, hover_x, clicked)
     });
+    // The moment the readings are from, on the pointer line, so a number read off this
+    // console says when it was.
+    if let (Some(t), Some(x)) = (hover, shown_plot.inner.1) {
+        let area = shown_plot.response.rect;
+        if x >= area.min.x && x <= area.max.x {
+            let painter = ui.painter().with_clip_rect(area);
+            let text = axis.at_text(t);
+            let galley = painter.layout_no_wrap(text, mono(10.5), p.text);
+            let size = galley.size() + Vec2::new(6.0, 2.0);
+            let left = if x + 4.0 + size.x <= area.max.x { x + 4.0 } else { x - 4.0 - size.x };
+            let tag = Rect::from_min_size(Pos2::new(left, area.min.y + 2.0), size);
+            painter.rect_filled(tag, 2.0, p.panel);
+            painter.galley(tag.min + Vec2::new(3.0, 1.0), galley, p.text);
+        }
+    }
     // The unit, over the value axis.
     if !tiny {
         let painter = ui.painter().with_clip_rect(head);
         painter.text(head.left_top(), Align2::LEFT_TOP, &y_title, prop(10.5), p.dim);
         // One channel: its reading at the right of the strip, in the trace's colour.
         if names.len() == 1 && !w.values {
-            let reading = plot_reading(cx, w, &names[0]);
+            let reading = plot_reading(cx, &wr, &names[0]);
             painter.text(head.right_top(), Align2::RIGHT_TOP, reading.trim(), mono(12.0), series_color(0));
         }
     }
@@ -2165,9 +2310,10 @@ fn plot(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize
         let x_start = head.min.x + (unit_w + 14.0).max(26.0);
         let items: Vec<(String, String)> = names
             .iter()
-            .map(|name| {
-                let short = cx.ch(name).map_or_else(|| name.clone(), |i| view::label(&cx.hello.channels[i]));
-                (short, plot_reading(cx, w, name))
+            .enumerate()
+            .map(|(k, name)| {
+                let short = cx.ch(name).map_or_else(|| name.clone(), |_| labels[k].clone());
+                (short, plot_reading(cx, &wr, name))
             })
             .collect();
         let width = |with_names: bool| -> f32 {
@@ -2205,9 +2351,35 @@ fn plot(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize
             x = placed.max.x + 14.0;
         }
     }
-    if let Some(t) = shown_plot.inner {
+    if let Some(t) = shown_plot.inner.0 {
         state.hover_next = Some(t);
+        if shown_plot.inner.2 {
+            state.pin = Some(t);
+        }
     }
+}
+
+/// Each series' short name. Two that would read the same, as the speed from two flight computers
+/// does, get their packet's name in front.
+fn series_labels(cx: &Ctx<'_>, names: &[String]) -> Vec<String> {
+    let short: Vec<String> = names
+        .iter()
+        .map(|n| cx.ch(n).map_or_else(|| n.clone(), |i| view::label(&cx.hello.channels[i])))
+        .collect();
+    short
+        .iter()
+        .zip(names)
+        .map(|(s, n)| {
+            if short.iter().filter(|o| *o == s).count() > 1 {
+                match n.split_once('.') {
+                    Some((packet, _)) => format!("{} {}", view::tidy(packet), s.to_lowercase()),
+                    None => s.clone(),
+                }
+            } else {
+                s.clone()
+            }
+        })
+        .collect()
 }
 
 /// A large value over a sparkline of the recent past.
@@ -2682,7 +2854,7 @@ fn schematic(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
         // A valve drawn open on a value from a minute ago would be a lie. Old data is "don't know".
         Some(
             cx.latest(name)
-                .filter(|s| s.1.is_finite() && cx.now_us - s.0 <= STALE_US)
+                .filter(|s| s.1.is_finite() && cx.reading_us() - s.0 <= STALE_US)
                 .map(|s| match it.open_when {
                     Some(v) => s.1 == v,
                     None => s.1 != 0.0,
@@ -3173,7 +3345,7 @@ fn recovery_text(cx: &Ctx<'_>, w: &Widget, pts: &[[f64; 3]], site: Option<[f64; 
     }
     let mut colour = Color32::WHITE;
     if let Some((t, _, _)) = w.lat.as_deref().and_then(|l| cx.latest(l)) {
-        let age = (cx.now_us - t).max(0) as f64 / 1e6;
+        let age = (cx.reading_us() - t).max(0) as f64 / 1e6;
         text.push_str(&format!("\nfix {} old", age_text(age)));
         if age >= 30.0 {
             colour = pal().warn;
@@ -4528,7 +4700,7 @@ pub fn detail(ui: &mut egui::Ui, cx: &Ctx<'_>, name: &str) {
     });
     match cx.at(i) {
         Some((t, _, _)) => {
-            let age = (cx.now_us - t).max(0) as f64 / 1e6;
+            let age = (cx.reading_us() - t).max(0) as f64 / 1e6;
             ui.label(
                 egui::RichText::new(format!("last sample {} ({} ago)", cx.when(t), age_text(age)))
                     .font(prop(11.0))

@@ -79,7 +79,7 @@ Maps show satellite imagery kept on your computer, so they work with no network.
 
 | | |
 |---|---|
-| ![The import screen for a hot-fire CSV](docs/img/csv-proposal.png) **Bring logs from before.** Drop a CSV on the start screen. Downrange proposes names, units and pages, with a reason for each guess, and you check it before anything is written. | ![The rocket's flight log replaying on its Trends page, with the playback bar at the bottom](docs/img/replay.png) **Replay any run.** Recorded raw, replayed through the same decoder and checks. Pause, 0.25x to 16x, skip ahead. Export to CSV or a one-file HTML report. |
+| ![The import screen for a hot-fire CSV](docs/img/csv-proposal.png) **Bring logs from before.** Drop a CSV on the start screen. Downrange proposes names, units and pages, with a reason for each guess, and you check it before anything is written. Your own board's log gets units guessed from its values, GPS dropouts cleaned up, T-0 found at liftoff, and an attitude worked out from its accelerometers and gyros when it has no quaternion. AltOS and Featherweight Blue Raven exports open with nothing to guess, and several logs of one flight go into one workspace with a flight review page: every device's altitude on one plot, and in analyze mode the exact values at any moment. | ![The rocket's flight log replaying on its Trends page, with the playback bar at the bottom](docs/img/replay.png) **Replay any run.** Recorded raw, replayed through the same decoder and checks. Pause, 0.25x to 16x, skip ahead. Export to CSV or a one-file HTML report. |
 
 ![Live workstation during a simulated flight with an injected accelerometer bias](docs/img/ui-analysis-coast.png)
 

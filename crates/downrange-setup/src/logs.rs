@@ -12,6 +12,16 @@
 //!   (github.com/catsystems/cats-embedded, `recorder.cpp` and `flight_fsm_e`). Checked against
 //!   the 22 ground station logs of EuRoC 2023 (github.com/catsystems/euroc23-team-data).
 //!
+//! - Featherweight Blue Raven: the two CSV files its app exports for a flight, the low-rate one
+//!   (barometer, battery and pyro voltages, inertial velocity and position, tilt and roll, flight
+//!   flags, 50 a second) and the high-rate one (gyros, accelerometers and attitude quaternion, 500
+//!   a second). Both start `Year,Month,Day,Time,Flight_Time_(s),Sync`. Time is Flight_Time_(s),
+//!   seconds from liftoff, so the two files line up. The header gives the units of some columns;
+//!   velocity and inertial position carry none, and are feet per second and feet, as the summary
+//!   file the app writes beside them reports them (its inertial maximum altitude is within half a
+//!   foot of the largest Inertial_Altitude). Checked against a team's flight and test
+//!   flight exports, firmware 74b3ab7.
+//!
 //! What a format doesn't say is left unsaid: a column whose unit isn't known from the format
 //! stays without one, and the notes say which.
 
@@ -20,6 +30,44 @@ use crate::infer::{self, Confidence, Proposal, Role};
 
 /// The general reader, or a known format when the header says it is one.
 pub fn read(text: &str, name: &str) -> Result<(Table, Proposal), String> {
+    if let Some(t) = raven(text) {
+        let (table, notes, flags) = t?;
+        let mut p = infer::propose(&table, name);
+        for c in p.columns.iter_mut() {
+            if flags.contains(&c.name.as_str()) {
+                c.ty = "u8".into();
+                c.role = Role::State;
+                c.used = true;
+                c.states = vec![(0, "NO".into()), (1, "YES".into())];
+                c.reason = "Blue Raven flight flag".into();
+            } else if c.name.starts_with("quat_") || c.name.starts_with("rocket_q") {
+                c.ty = "f32".into();
+                c.role = Role::Quaternion;
+                c.used = true;
+                c.reason = "Blue Raven attitude quaternion, no unit".into();
+            } else if c.name == "current" {
+                c.ty = "f32".into();
+                c.role = Role::Other;
+                c.used = true;
+                c.reason = "the export doesn't say its unit".into();
+            } else if c.name.starts_with("accel_") || c.name.starts_with("gyro_") {
+                // A sensor that sat still is still a sensor, not an on/off state.
+                c.ty = "f32".into();
+                c.role = infer::role_of(&c.name, &c.unit);
+                c.used = true;
+                c.reason = "Blue Raven IMU".into();
+            } else if !c.unit.is_empty() {
+                c.reason = "Blue Raven column, unit from its header or its summary file".into();
+            }
+            c.confidence = Confidence::High;
+        }
+        let mut all = notes;
+        all.append(&mut p.notes);
+        p.notes = all;
+        let mut table = table;
+        crate::derive::after_propose(&mut table, &mut p);
+        return Ok((table, p));
+    }
     if let Some(t) = altos(text) {
         let (table, notes, states) = t?;
         let mut p = infer::propose(&table, name);
@@ -50,6 +98,8 @@ pub fn read(text: &str, name: &str) -> Result<(Table, Proposal), String> {
         let mut all = notes;
         all.append(&mut p.notes);
         p.notes = all;
+        let mut table = table;
+        crate::derive::after_propose(&mut table, &mut p);
         return Ok((table, p));
     }
     if let Some(t) = cats(text) {
@@ -81,10 +131,15 @@ pub fn read(text: &str, name: &str) -> Result<(Table, Proposal), String> {
         let mut all = notes;
         all.append(&mut p.notes);
         p.notes = all;
+        let mut table = table;
+        crate::derive::after_propose(&mut table, &mut p);
         return Ok((table, p));
     }
-    let table = csv::parse(text)?;
-    let p = infer::propose(&table, name);
+    let mut table = csv::parse(text)?;
+    let split = crate::derive::split_tagged(&mut table);
+    let mut p = infer::propose(&table, name);
+    p.notes.extend(split);
+    crate::derive::after_propose(&mut table, &mut p);
     Ok((table, p))
 }
 
@@ -195,12 +250,150 @@ fn cats_table(text: &str) -> Result<Parsed, String> {
     Ok((table, notes, states))
 }
 
+const RAVEN_START: &str = "Year,Month,Day,Time,Flight_Time_(s),Sync,";
+
+/// Blue Raven columns kept: (header, name here, unit). The flags are the ones after them.
+const RAVEN_COLUMNS: [(&str, &str, &str); 33] = [
+    ("Temperature_(F)", "temperature", "degF"),
+    ("Baro_Press_(atm)", "baro_press", "atm"),
+    ("Baro_Altitude_ASL_(feet)", "baro_alt_asl", "ft"),
+    ("Baro_Altitude_AGL_(feet)", "baro_alt_agl", "ft"),
+    ("Batt_Volts", "batt_v", "V"),
+    ("Apo_Volts", "apo_v", "V"),
+    ("Main_Volts", "main_v", "V"),
+    ("3rd_Volts", "ch3_v", "V"),
+    ("4th_Volts", "ch4_v", "V"),
+    ("Velocity_Up", "vel_up", "ft/s"),
+    ("Velocity_DR", "vel_downrange", "ft/s"),
+    ("Velocity_CR", "vel_crossrange", "ft/s"),
+    ("Inertial_Altitude", "inertial_alt", "ft"),
+    ("Inertial_DR_Position", "inertial_downrange", "ft"),
+    ("Inertial_CR_position", "inertial_crossrange", "ft"),
+    ("Tilt_Angle_(deg)", "tilt", "deg"),
+    ("Future_Angle_(deg)", "future_tilt", "deg"),
+    ("Roll_Angle_(deg)", "roll", "deg"),
+    ("Gyro_X", "gyro_x", "deg/s"),
+    ("Gyro_Y", "gyro_y", "deg/s"),
+    ("Gyro_Z", "gyro_z", "deg/s"),
+    ("Accel_X", "accel_x", "g"),
+    ("Accel_Y", "accel_y", "g"),
+    ("Accel_Z", "accel_z", "g"),
+    ("Quat_1", "quat_1", ""),
+    ("Quat_2", "quat_2", ""),
+    ("Quat_3", "quat_3", ""),
+    ("Quat_4", "quat_4", ""),
+    ("Aux_Volts", "aux_v", "V"),
+    ("Current", "current", ""),
+    // Flags, 0 or 1. Only the first of each name: the per-channel deployment conditions repeat
+    // the same names four times, once for each pyro channel.
+    ("Liftoff", "liftoff", ""),
+    ("Burnout_Coast", "burnout", ""),
+    ("Apogee", "apogee", ""),
+];
+
+/// More flags, kept after the three above.
+const RAVEN_FLAGS: [(&str, &str); 5] = [
+    ("Apo_fired", "apo_fired"),
+    ("Main_fired", "main_fired"),
+    ("3rd_fired", "ch3_fired"),
+    ("4th_fired", "ch4_fired"),
+    ("Armed", "armed"),
+];
+
+/// A table, notes about the file, and which columns are flags.
+type RavenParsed = (Table, Vec<String>, Vec<&'static str>);
+
+fn raven(text: &str) -> Option<Result<RavenParsed, String>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if !text.lines().next()?.trim().starts_with(RAVEN_START) {
+        return None;
+    }
+    Some(raven_table(text))
+}
+
+fn raven_table(text: &str) -> Result<RavenParsed, String> {
+    let raw = csv::parse(text.trim_start_matches('\u{feff}'))?;
+    let at = |n: &str| raw.headers.iter().position(|h| h == n);
+    let time = at("Flight_Time_(s)").ok_or("a Blue Raven file with no Flight_Time_(s) column")?;
+    let mut keep: Vec<(usize, String)> = vec![(time, "time [s]".into())];
+    let mut flags: Vec<&'static str> = Vec::new();
+    for (header, name, unit) in RAVEN_COLUMNS.iter() {
+        if let Some(i) = at(header) {
+            keep.push((i, if unit.is_empty() { name.to_string() } else { format!("{name} [{unit}]") }));
+            if matches!(*name, "liftoff" | "burnout" | "apogee") {
+                flags.push(name);
+            }
+        }
+    }
+    for (header, name) in RAVEN_FLAGS {
+        if let Some(i) = at(header) {
+            keep.push((i, name.to_string()));
+            flags.push(name);
+        }
+    }
+    // The Blue Raven's quaternion turns its own axes from where they were on the pad, with x
+    // along the rocket. The 3-D view draws the nose along z, so the same rotation is written
+    // again with x, y, z taken as z, x, y: rocket_qw..qz. Checked against the board's own tilt
+    // angle on a real flight: from liftoff to apogee the angle of x from the pad's x stayed within
+    // 5 degrees of it, the difference mostly the launch rail's 3 degrees. After apogee they part.
+    let quat = ["Quat_1", "Quat_2", "Quat_3", "Quat_4"].map(at);
+    if let [Some(w), Some(x), Some(y), Some(z)] = quat {
+        for (name, i) in [("rocket_qw", w), ("rocket_qx", y), ("rocket_qy", z), ("rocket_qz", x)] {
+            keep.push((i, name.to_string()));
+        }
+    }
+    let high_rate = at("Gyro_X").is_some();
+    let rows: Vec<Vec<String>> = raw
+        .rows
+        .iter()
+        .map(|r| keep.iter().map(|(i, _)| r[*i].trim().to_string()).collect())
+        .collect();
+    let first = raw.rows.first().ok_or("the file has a header and no rows")?;
+    let cell = |n: &str| at(n).map(|i| first[i].trim().to_string()).unwrap_or_default();
+    let mut notes = vec![format!(
+        "Read as a Featherweight Blue Raven {} log. Time is Flight_Time_(s), seconds from liftoff. The first row is {}-{:0>2}-{:0>2} {} by the flight computer's clock.",
+        if high_rate { "high-rate (IMU)" } else { "low-rate (barometer and navigation)" },
+        cell("Year"),
+        cell("Month"),
+        cell("Day"),
+        cell("Time")
+    )];
+    if !high_rate {
+        notes.push(
+            "Velocity and inertial position have no unit in the header. They're read as ft/s and ft, the units the Blue Raven's summary file uses."
+                .into(),
+        );
+        notes.push("Left out: the date and clock columns, Sync, the FER hex words, reserved bits, and each pyro channel's deployment-condition bits (LT_AGL1 to GT_BURN, four times over).".into());
+    } else {
+        notes.push("Current has no unit in the header, so it has none here. Left out: the date and clock columns and Sync.".into());
+        if quat.iter().all(Option::is_some) {
+            notes.push("The attitude view uses rocket_qw..qz: the Blue Raven's own quaternion, with its x axis drawn as the rocket's nose. It's relative to the pad, so the heading is the pad's.".into());
+        }
+    }
+    let table = Table {
+        delimiter: raw.delimiter,
+        headers: keep.into_iter().map(|(_, h)| h).collect(),
+        headers_invented: false,
+        units_row: None,
+        rows,
+        comments: raw.comments,
+        ragged: raw.ragged,
+        decimal_comma: false,
+    };
+    Ok((table, notes, flags))
+}
+
+/// AltosUI's export of a flight, read from the flight computer, starts this way. The export of
+/// what the ground station heard over the radio has rssi and lqi after time.
 const ALTOS_START: &str = "#version,serial,flight,call,time,state,state_name";
+const ALTOS_RADIO_START: &str = "#version,serial,flight,call,time,rssi,lqi,state,state_name";
 
 /// AltOS column, its name here and its unit. None: left out, with the reason.
 fn altos_column(name: &str, after_gps: bool) -> Result<(&'static str, &'static str), &'static str> {
     Ok(match name {
         "time" => ("time", "s"),
+        "rssi" => ("rssi", "dBm"),
+        "lqi" => ("lqi", ""),
         "state" => ("state", ""),
         "acceleration" => ("accel", "m/s^2"),
         "pressure" => ("pressure", "Pa"),
@@ -253,7 +446,7 @@ type Parsed = (Table, Vec<String>, Vec<(i64, String)>);
 fn altos(text: &str) -> Option<Result<Parsed, String>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let first = text.lines().next()?;
-    if !first.trim().starts_with(ALTOS_START) {
+    if !first.trim().starts_with(ALTOS_START) && !first.trim().starts_with(ALTOS_RADIO_START) {
         return None;
     }
     Some(altos_table(text))
@@ -274,7 +467,7 @@ fn altos_table(text: &str) -> Result<Parsed, String> {
         }
         match altos_column(h, seen_lon) {
             Ok((name, unit)) => {
-                if unit.is_empty() && !matches!(name, "state" | "gps_locked" | "gps_nsat") {
+                if unit.is_empty() && !matches!(name, "state" | "gps_locked" | "gps_nsat" | "lqi") {
                     no_unit.push(name);
                 }
                 keep.push((i, if unit.is_empty() { name.to_string() } else { format!("{name} [{unit}]") }));
@@ -312,7 +505,12 @@ fn altos_table(text: &str) -> Result<Parsed, String> {
     let first = raw.rows.first().ok_or("the file has a header and no rows")?;
     let cell = |n: &str| at(n).map(|i| first[i].trim().to_string()).unwrap_or_default();
     let mut notes = vec![format!(
-        "Read as an AltOS CSV export: serial {}, flight {}, callsign {}, log format {}.",
+        "Read as an AltOS CSV export{}: serial {}, flight {}, callsign {}, log format {}.",
+        if at("rssi").is_some() {
+            " of the telemetry the ground station received"
+        } else {
+            ""
+        },
         cell("serial"),
         cell("flight"),
         cell("call"),
@@ -420,6 +618,66 @@ mod tests {
         assert_eq!(p.time.index, Some(0));
         assert!(p.notes[0].contains("after dropping 1 heard by both"), "{:?}", p.notes);
         assert!(p.notes.iter().any(|n| n.contains("wrapped 1 time")), "{:?}", p.notes);
+    }
+
+    /// The Blue Raven low-rate header, cut after the first flags, and two made-up rows in its layout.
+    const RAVEN_LR: &str = "Year,Month,Day,Time,Flight_Time_(s),Sync,Temperature_(F),Baro_Press_(atm),Baro_Altitude_ASL_(feet),Baro_Altitude_AGL_(feet),Batt_Volts,Apo_Volts,Main_Volts,3rd_Volts,4th_Volts,Velocity_Up,Velocity_DR,Velocity_CR,Inertial_Altitude,Inertial_DR_Position,Inertial_CR_position,Tilt_Angle_(deg),Future_Angle_(deg),Roll_Angle_(deg),Reserved_1,Reserved_2,Reserved_3,Rocket_FER_Hex,Apo_FER_Hex,Main_FER_Hex,3rd_FER_Hex,4th_FER_Hex,Liftoff,Apogee,Press_Increasing,Burnout_Coast,Apo_fired,Main_fired,3rd_fired,4th_fired,Normal_Ascent,LT_AGL1,Armed,LT_AGL1,Armed\n\
+2025,4,1,10:00:00.000,-1.00,1,70.0,0.95,1000.0,0.0,4.1,4.0,4.0,0.02,0.02,0.0,0.0,0.0,0.0,0,0,0.0,0.0,0.0,0,0,0,200,8cd,8c9,8c9,8c9,0,0,0,0,0,0,0,0,0,1,1,0,1\n\
+2025,4,1,10:00:20.000,19.00,2,69.0,0.70,9000.0,8000.0,4.1,4.0,4.0,0.02,0.02,-5.0,10.0,1.0,8010.0,120,4,30.0,10.0,-90.0,0,0,0,e0b,8cd,8c9,8c9,8c9,1,1,0,1,1,0,0,0,0,0,1,0,1\n";
+
+    /// The Blue Raven high-rate header and one made-up row.
+    const RAVEN_HR: &str =
+        "Year,Month,Day,Time,Flight_Time_(s),Sync,Gyro_X,Gyro_Y,Gyro_Z,Accel_X,Accel_Y,Accel_Z,Quat_1,Quat_2,Quat_3,Quat_4,Aux_Volts,Current\n\
+2025,4,1,10:00:01.002,0.002,3,1.5,0.0,-0.1,-6.5,0.1,0.0,0.99,0.01,0.0,0.0,0.02,0.0000\n";
+
+    #[test]
+    fn an_altos_export_of_received_telemetry_opens_too() {
+        // The same first row as the flight computer's export, with the radio's rssi and lqi
+        // after time, as AltosUI writes them for what a TeleDongle heard. Values made up.
+        let text = "#version,serial,flight,call,time,rssi,lqi,state,state_name,acceleration,pressure,altitude,height,speed\n\
+6,17000,2,N0CALL,-1.89,-98,10,3,   boost,12.65,90745.00,920.47,-1.55,2.62\n";
+        let (t, p) = read(text, "radio").unwrap();
+        let col = |n: &str| p.columns.iter().find(|c| c.name == n).unwrap_or_else(|| panic!("{n}"));
+        assert_eq!(col("rssi").unit, "dBm");
+        assert_eq!(col("state").states[3].1, "BOOST");
+        assert_eq!(t.headers[0], "time [s]");
+        assert!(p.notes[0].contains("telemetry the ground station received"), "{:?}", p.notes);
+    }
+
+    #[test]
+    fn a_blue_raven_export_reads_flight_time_feet_and_flags() {
+        let (t, p) = read(RAVEN_LR, "raven").unwrap();
+        assert_eq!(p.time.index.map(|i| t.headers[i].as_str()), Some("time [s]"));
+        let col = |n: &str| p.columns.iter().find(|c| c.name == n).unwrap_or_else(|| panic!("{n}"));
+        assert_eq!(col("baro_alt_agl").unit, "ft");
+        assert_eq!(col("vel_up").unit, "ft/s");
+        assert_eq!(col("temperature").unit, "degF");
+        let apogee = col("apogee");
+        assert_eq!((apogee.ty.as_str(), apogee.role, apogee.states[1].1.as_str()), ("u8", Role::State, "YES"));
+        assert!(col("armed").used, "the first Armed is kept");
+        assert!(!t.headers.iter().any(|h| h.contains("LT_AGL") || h.contains("FER") || h == "Year"));
+        assert_eq!(t.headers.iter().filter(|h| h.as_str() == "armed").count(), 1);
+        assert_eq!(t.rows[1][0], "19.00");
+        assert!(
+            p.notes[0].contains("low-rate") && p.notes[0].contains("2025-04-01 10:00:00.000"),
+            "{:?}",
+            p.notes
+        );
+
+        let (t, p) = read(RAVEN_HR, "raven_hr").unwrap();
+        let col = |n: &str| p.columns.iter().find(|c| c.name == n).unwrap_or_else(|| panic!("{n}"));
+        assert_eq!((col("accel_x").unit.as_str(), col("gyro_z").unit.as_str()), ("g", "deg/s"));
+        assert!(col("quat_1").used && col("current").unit.is_empty());
+        // The nose-along-z copy: w as is, then the Raven's y, z, x.
+        let qw = col("rocket_qw");
+        assert_eq!(qw.role, Role::Quaternion);
+        let at = |n: &str| t.headers.iter().position(|h| h == n).unwrap();
+        assert_eq!(
+            (t.rows[0][at("rocket_qw")].as_str(), t.rows[0][at("rocket_qz")].as_str()),
+            ("0.99", "0.01")
+        );
+        assert_eq!(t.headers[0], "time [s]");
+        assert!(p.notes[0].contains("high-rate"));
     }
 
     #[test]

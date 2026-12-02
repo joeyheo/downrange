@@ -6,7 +6,7 @@
 //! to follow if this grows.
 
 /// (unit, dimension name, size in the dimension's base unit). Temperature is handled apart.
-const TABLE: [(&str, &str, f64); 44] = [
+const TABLE: [(&str, &str, f64); 45] = [
     ("m", "length", 1.0),
     ("km", "length", 1000.0),
     ("cm", "length", 0.01),
@@ -24,6 +24,7 @@ const TABLE: [(&str, &str, f64); 44] = [
     ("g", "acceleration", 9.80665),
     ("Pa", "pressure", 1.0),
     ("kPa", "pressure", 1e3),
+    ("hPa", "pressure", 100.0),
     ("MPa", "pressure", 1e6),
     ("bar", "pressure", 1e5),
     ("psi", "pressure", 6_894.757_293_168),

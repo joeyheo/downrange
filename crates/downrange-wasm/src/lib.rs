@@ -227,12 +227,13 @@ impl Engine {
                     "feed_command": project::feed_command(table, &p, &format!("{}/mission.toml", p.name)),
                 });
                 let report = project::report(table, &p, &built, file, written.clone());
-                let layout: toml::Value = toml::from_str(&built.layout_toml).map_err(|e| e.to_string())?;
+                let layout_toml = project::import_layout(&built, table, &p);
+                let layout: toml::Value = toml::from_str(&layout_toml).map_err(|e| e.to_string())?;
                 let alarms = AlarmBook::new(mission.limits.clone());
                 self.run = Some(Run {
                     layout: serde_json::to_value(layout).map_err(|e| e.to_string())?,
                     files: serde_json::json!({
-                        "mission.toml": built.mission_toml, "layout.toml": built.layout_toml,
+                        "mission.toml": built.mission_toml, "layout.toml": layout_toml,
                         "import-report.json": serde_json::to_string_pretty(&report).unwrap_or_default(),
                     }),
                     mission,

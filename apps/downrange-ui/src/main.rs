@@ -912,6 +912,17 @@ impl App {
                             changed = true;
                         }
                         ui.separator();
+                        // A finished flight read in one go: then the bar at the bottom replays it
+                        // and analysis mode reads values anywhere in it.
+                        if ui
+                            .button("Read it all now")
+                            .on_hover_text(
+                                "Read the rest of the file at once. Then replay it with the bar at the bottom, or press analyze and point at a plot.",
+                            )
+                            .clicked()
+                        {
+                            skip = Some(1e7);
+                        }
                         for (label, add) in [("Skip 10 s", 10.0), ("Skip 60 s", 60.0)] {
                             if ui
                                 .button(label)
@@ -1391,6 +1402,15 @@ impl App {
                 ui.horizontal(|ui| {
                     for (code, name) in i18n::LANGUAGES {
                         ui.selectable_value(&mut u.language, code.to_string(), name);
+                    }
+                });
+                ui.end_row();
+                ui.label(tr("Units")).on_hover_text(
+                    "What readings are shown in: each channel's own unit, or one system for all, so two devices that log in feet and metres read alike. The data and the recording don't change.",
+                );
+                ui.horizontal(|ui| {
+                    for (code, name) in [("", "as recorded"), ("metric", "metric"), ("imperial", "imperial")] {
+                        ui.selectable_value(&mut u.units, code.to_string(), tr(name));
                     }
                 });
                 ui.end_row();
@@ -2002,6 +2022,15 @@ fn top_bar(ui: &mut egui::Ui, m: &Model, addr: &str, brand: &str, logo: Option<&
                     &view::Status {
                         text: "REPLAY PAUSED".into(),
                         level: view::Level::Warn,
+                    },
+                );
+            } else if m.hello.as_ref().is_some_and(|h| h.source == "replay") && m.health.rx_frames > 0 && m.health.rx_age_ms > 1000 {
+                // A file read to its end, or to a gap in it, is not a lost link.
+                status(
+                    ui,
+                    &view::Status {
+                        text: format!("nothing new from the file for {:.0} s", m.health.rx_age_ms as f64 / 1000.0),
+                        level: view::Level::Normal,
                     },
                 );
             } else {
@@ -2713,6 +2742,7 @@ impl eframe::App for App {
                 if i.key_pressed(egui::Key::Escape) {
                     self.edit = false;
                     self.editing = None;
+                    self.dash.unpin();
                 }
                 if i.key_pressed(egui::Key::F11) {
                     self.fullscreen = !self.fullscreen;
@@ -3408,7 +3438,11 @@ impl eframe::App for App {
                 });
         }
         // One context per connected vehicle, numbered as in the vehicle menu.
-        let cxs: Vec<dash::Ctx<'_>> = (0..models.len()).filter_map(|i| ctx_for(&models, &ops_ctx, &holds, i)).collect();
+        let cursor = self.dash.cursor_s();
+        let cxs: Vec<dash::Ctx<'_>> = (0..models.len())
+            .filter_map(|i| ctx_for(&models, &ops_ctx, &holds, i))
+            .map(|cx| cx.with_cursor(cursor))
+            .collect();
         let cx_of = |session: usize| cxs.iter().find(|c| c.number == session + 1);
         let channels: Vec<String> = m
             .hello

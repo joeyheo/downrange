@@ -175,6 +175,8 @@ const UNIT_ALIASES: &[(&str, &str)] = &[
     ("kpa", "kPa"),
     ("mpa", "MPa"),
     ("pa", "Pa"),
+    ("hpa", "hPa"),
+    ("mbar", "hPa"),
     ("bar", "bar"),
     ("barg", "bar"),
     ("bara", "bar"),
@@ -203,11 +205,15 @@ const UNIT_ALIASES: &[(&str, &str)] = &[
     ("cm", "cm"),
     ("mm", "mm"),
     ("ft", "ft"),
+    ("feet", "ft"),
+    ("foot", "ft"),
     ("m/s", "m/s"),
     ("mps", "m/s"),
     ("km/h", "km/h"),
     ("kph", "km/h"),
     ("ft/s", "ft/s"),
+    ("feet/sec", "ft/s"),
+    ("feet/s", "ft/s"),
     ("fps", "ft/s"),
     ("mph", "mph"),
     ("m/s^2", "m/s^2"),
@@ -262,25 +268,40 @@ pub fn canonical_unit(text: &str) -> Option<&'static str> {
 }
 
 fn tokens(name: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut prev_digit = false;
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            let d = ch.is_ascii_digit();
-            if !cur.is_empty() && d != prev_digit {
-                out.push(std::mem::take(&mut cur));
+    words(name, true).split('_').filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+/// A header as lower-case words joined by '_': "gpsLat" is gps_lat, "timeMPU" is time_mpu,
+/// "MPUTemp" is mpu_temp. Words break at anything that isn't a letter or digit and where
+/// camelCase starts a new word. Digits stay with their letters ("PT1" is pt1), as people name
+/// sensors that way.
+pub fn snake(name: &str) -> String {
+    words(name, false)
+}
+
+fn words(name: &str, split_digits: bool) -> String {
+    let chars: Vec<char> = name.trim().chars().collect();
+    let mut out = String::new();
+    for (i, &ch) in chars.iter().enumerate() {
+        if !ch.is_ascii_alphanumeric() {
+            if !out.is_empty() && !out.ends_with('_') {
+                out.push('_');
             }
-            cur.push(ch.to_ascii_lowercase());
-            prev_digit = d;
-        } else if !cur.is_empty() {
-            out.push(std::mem::take(&mut cur));
+            continue;
         }
+        if i > 0 && !out.is_empty() && !out.ends_with('_') {
+            let prev = chars[i - 1];
+            let next_lower = chars.get(i + 1).is_some_and(|c| c.is_ascii_lowercase());
+            let brk = (split_digits && prev.is_ascii_digit() != ch.is_ascii_digit() && prev.is_ascii_alphanumeric())
+                || (prev.is_ascii_lowercase() && ch.is_ascii_uppercase())
+                || (prev.is_ascii_uppercase() && ch.is_ascii_uppercase() && next_lower);
+            if brk {
+                out.push('_');
+            }
+        }
+        out.push(ch.to_ascii_lowercase());
     }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
+    out.trim_end_matches('_').to_string()
 }
 
 /// A field name the mission file accepts, made from whatever the header said.
@@ -454,7 +475,7 @@ pub fn role_of(name: &str, unit: &str) -> Role {
     if starts(&["gyro"]) || has(&["gx", "gy", "gz", "wx", "wy", "wz"]) {
         return Role::AngularRate;
     }
-    if has(&["roll", "pitch", "yaw", "heading", "azimuth", "elevation"]) {
+    if has(&["roll", "pitch", "yaw", "heading", "azimuth", "elevation", "angle", "tilt", "attitude"]) {
         return Role::Angle;
     }
     if has(&["rpm"]) {
@@ -467,6 +488,32 @@ pub fn role_of(name: &str, unit: &str) -> Role {
         return Role::Mass;
     }
     Role::Other
+}
+
+/// A unit for a column whose header has none, from what it measures and the values in it. A
+/// guess, said to be one: the import shows it with low confidence and the reason.
+fn guess_unit(role: Role, name: &str, min: f64, max: f64, median: f64) -> Option<(&'static str, &'static str)> {
+    let span_in = |lo: f64, hi: f64| min >= lo && max <= hi;
+    let t = tokens(name);
+    let has = |w: &str| t.iter().any(|x| x == w);
+    Some(match role {
+        Role::Latitude if span_in(-90.0, 90.0) => ("deg", "latitude, in degrees by its range"),
+        Role::Longitude if span_in(-180.0, 180.0) => ("deg", "longitude, in degrees by its range"),
+        Role::Signal if has("rssi") && span_in(-150.0, 10.0) => ("dBm", "signal strength, guessed dBm from the negative values"),
+        Role::Voltage if (1_000.0..100_000.0).contains(&max) && min >= 0.0 => ("mV", "a voltage in the thousands: guessed millivolts"),
+        Role::Voltage if max < 1_000.0 => ("V", "a voltage, guessed volts from its size"),
+        Role::Acceleration if (8.0..=11.5).contains(&median) => ("m/s^2", "acceleration that sits near 9.8 most of the time: guessed m/s^2"),
+        Role::Acceleration if (0.7..=1.3).contains(&median) => ("g", "acceleration that sits near 1 most of the time: guessed g"),
+        Role::AngularRate if max.abs().max(min.abs()) > 20.0 => ("deg/s", "angular rate past 20: guessed deg/s"),
+        Role::AngularRate => ("rad/s", "small angular rates: guessed rad/s"),
+        Role::Angle if max.abs().max(min.abs()) > 6.3 => ("deg", "an angle past 2 pi: guessed degrees"),
+        Role::Temperature if span_in(-60.0, 150.0) => ("degC", "a temperature, guessed degC from its range"),
+        Role::Pressure if span_in(20_000.0, 110_000.0) => ("Pa", "air pressure in the tens of thousands: guessed Pa"),
+        Role::Pressure if span_in(200.0, 1_100.0) && !has("psi") => ("hPa", "pressure near 1000: guessed hPa (mbar)"),
+        Role::Altitude => ("m", "no unit in the header: metres assumed. Change it to ft if the file is in feet"),
+        Role::Speed => ("m/s", "no unit in the header: m/s assumed. Change it to ft/s if the file is in feet"),
+        _ => return None,
+    })
 }
 
 const TIME_NAMES: &[&str] = &[
@@ -924,7 +971,7 @@ pub fn propose(t: &Table, name: &str) -> Proposal {
             index: i,
             header: header.clone(),
             packet: "tm".into(),
-            name: sanitize(&raw_name),
+            name: sanitize(&snake(&raw_name)),
             unit,
             ty: "f32".into(),
             role: Role::Other,
@@ -988,6 +1035,15 @@ pub fn propose(t: &Table, name: &str) -> Proposal {
                 }
             }
             c.role = role_of(&raw_name, &c.unit);
+            if c.unit.is_empty() {
+                let median = median(nums.iter().map(|v| v.abs()).collect()).unwrap_or(0.0);
+                if let Some((u, guess)) = guess_unit(c.role, &raw_name, min, max, median) {
+                    c.unit = u.into();
+                    c.role = role_of(&raw_name, u);
+                    c.confidence = Confidence::Low;
+                    why = guess;
+                }
+            }
             let binary = all_int && distinct.len() <= 2 && min >= 0.0 && max <= 1.0;
             let named_state = c.role == Role::State;
             if all_int
@@ -1123,6 +1179,48 @@ mod tests {
             .iter()
             .find(|c| c.name == name)
             .unwrap_or_else(|| panic!("no column {name}: {:?}", p.columns.iter().map(|c| &c.name).collect::<Vec<_>>()))
+    }
+
+    #[test]
+    fn camel_case_headers_and_unit_guesses() {
+        assert_eq!(
+            (snake("gpsLat"), snake("timeMPU"), snake("MPUTemp"), snake("PT1"), snake("GS_RSSI")),
+            ("gps_lat".into(), "time_mpu".into(), "mpu_temp".into(), "pt1".into(), "gs_rssi".into())
+        );
+        // A radio log's header, with made-up values.
+        let mut text = String::from("GS_RSSI,timeMPU,gpsLat,gpsLng,altitude,speed,angle,accelGlob,battVolt\n");
+        for k in 0..60 {
+            text.push_str(&format!(
+                "-{},{},32.94{k:02},-106.91{k:02},{},{},{},9.{},37{:02}\n",
+                40 + k % 20,
+                27_000 + k * 640,
+                k * 3,
+                k,
+                10 + k % 30,
+                6 + k % 4,
+                k
+            ));
+        }
+        let p = propose(&parse(&text).unwrap(), "radio");
+        assert_eq!(p.time.index, Some(1));
+        assert_eq!(p.time.unit, "ms");
+        let unit = |n: &str| col(&p, n).unit.clone();
+        assert_eq!(
+            [
+                unit("gs_rssi"),
+                unit("gps_lat"),
+                unit("altitude"),
+                unit("angle"),
+                unit("accel_glob"),
+                unit("batt_volt")
+            ],
+            ["dBm", "deg", "m", "deg", "m/s^2", "mV"]
+        );
+        assert_eq!(
+            (col(&p, "gps_lng").role, col(&p, "batt_volt").confidence),
+            (Role::Longitude, Confidence::Low)
+        );
+        assert!(col(&p, "altitude").reason.contains("assumed"), "{}", col(&p, "altitude").reason);
     }
 
     #[test]

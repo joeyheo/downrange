@@ -166,7 +166,7 @@ Every widget takes `vehicle` (above).
 The console has two modes, switched in the tab row.
 
 - **operate** (the default): nothing on a page moves except the data. Plots don't pan, zoom or scroll, 3-D views don't turn, and the page fills the window exactly, so nothing scrolls either. A plot's time axis is fixed by the layout (`x_range`) or fills from the left and then moves on, like a strip chart. Every axis says what it measures.
-- **analyze**: the time under the pointer in one plot is marked in all of them, and on maps, lap charts and side views; pointing at a map, a lap chart or a side view marks that time in the plots too. 3-D views turn and zoom, maps pan and zoom, lap charts take a pick of laps, and "Time range" in the tab row sets one range for every plot and timeline. For looking back at data, not for running a test.
+- **analyze**: the time under the pointer in one plot is marked in all of them, and on maps, lap charts and side views; pointing at a map, a lap chart or a side view marks that time in the plots too. Values, gauges, tables and the readings beside plots show the data at that moment, and the pointer line says when it is (T+26.52 s). Click a plot to keep the moment there when the pointer leaves; click again to move it, Esc to let go. 3-D views turn and zoom, maps pan and zoom, lap charts take a pick of laps, and "Time range" in the tab row sets one range for every plot and timeline. For looking back at data, not for running a test.
 
 ### Status, detail and alarms
 
@@ -199,7 +199,7 @@ When no telemetry has arrived for 2 s, the page says so in a line at the top. Wi
 
 ## Display units
 
-`unit = "ft"` on a `value` or `gauge` shows a channel stored in metres as feet. The stored data and the recording don't change. Known units:
+`unit = "ft"` on a `value` or `gauge` shows a channel stored in metres as feet. On a `plot` it draws every channel that converts in that unit, so a TeleMetrum's height in metres and a Blue Raven's in feet share one scale; a plot without `unit` whose channels are in different units of one quantity is drawn in the first channel's. On a `table`, `unit` is a list, `"ft, ft/s, g"`: each row in the first one its unit converts to. The stored data and the recording don't change. Known units:
 
 - length: `m km cm mm ft mi nmi`
 - speed: `m/s km/s km/h ft/s mph kn`
@@ -456,11 +456,14 @@ min_column_width = 170.0    # see "Window size" below
 max_column_width = 900.0
 scroll = false              # true: a page too big for the window scrolls instead of leaving widgets out
 series = ["#64aaff", "#f09646"]   # plot line colours
+units = ""                  # "", "metric" or "imperial": see below
 
 [ui.colors]                 # any of: text dim good warn bad panel grid track land background
 panel = "#101418"
 good = "#3ddc84"
 ```
+
+`units` shows every channel in one system. `"metric"` reads ft as m, ft/s as m/s, degF as degC, psi and atm as kPa, lbf as N and lb as kg. `"imperial"` goes the other way. Both read mV as V and mA as A. `""` shows each channel in the unit it was recorded in. A widget's own `unit` always wins. Limits are converted with the value, so a 500 ft alarm still trips at 500 ft. Only the display changes: the recording, derived channels and limits in the mission file stay in their own units. Settings, Units sets it too. An imported layout sets it when the files mix metric and imperial, or have millivolts.
 
 `downrange-ui --kiosk` starts full screen with the bars, banners and hints off. F11 toggles full screen.
 

@@ -9,6 +9,7 @@ pub mod aprs;
 pub mod camera;
 pub mod can;
 pub mod csv;
+pub mod derive;
 pub mod devices;
 pub mod emit;
 pub mod feed;

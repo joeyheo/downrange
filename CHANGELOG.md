@@ -5,6 +5,18 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 ## Unreleased
 
 ### Added
+- Several logs of one flight in one workspace: `downranged import a.csv b.csv ...`, or drop the files on the start screen together. Each file is its own packet, and the rows go into one recording lined up by the files' own time columns.
+- Featherweight Blue Raven logs: the low-rate and high-rate CSV files open with names, units (ft, ft/s, degF, atm, g, deg/s) and the flight flags as states. AltOS exports of received telemetry (with rssi and lqi) open as AltOS exports do. "feet" is read as ft.
+- A "Flight review" page, added first when an import has a flight computer Downrange knows: every device's altitude, speed and acceleration on shared plots in one unit over the whole flight, a table of readings, the flight state, the pyro channels and the GPS track.
+- The importer reads a team's own logs with less to fix by hand: camelCase headers (`gpsLat`), Excel's `sep=,` line and a one-line footer, units guessed from the values when the header has none (marked low confidence), and a column of tagged numbers (`G8.4`, `A3.1`) split into one channel per tag.
+- GPS rows at 0, 0 and fixes more than 100 km from the rest are left empty on import, with a note.
+- An attitude estimated from three accelerometers and three gyros when a log has no quaternion, shown in the 3-D attitude view as an estimate. The Blue Raven's own quaternion is now used as the attitude, turned so the rocket's long axis is the model's nose.
+- An imported log with an altitude column and no zero of its own gets T-0 at liftoff, and its plots show the flight instead of the last two minutes.
+- `units` under `[ui]`, and Settings, Units: show every channel in metric or imperial, or as recorded. Limits convert with the value. Imports that mix the two set it.
+- Analysis mode reads values anywhere: values, gauges, tables and plot readings show the moment under the pointer, the pointer line says when it is, and a click keeps it there (Esc lets go).
+- Plots draw channels in different units of one quantity in one unit, the widget's `unit` or the first channel's. A table's `unit` can list units, one per kind of row. Two series that would read the same name get their packet's name in front.
+- An imported log whose time starts before zero and runs past it gets T-0 at its zero, so plots read T+ as the log does.
+- "Read it all now" in the File menu reads the rest of a replay at once.
 - Five templates for student competition teams, each with its own simulator, on the start screen, in `downrange new --template` and in the browser version:
   - Formula SAE (`fsae`): a 600 cc car on a made-up lap, with ECU and chassis channels, lap times, and a check for low oil pressure at speed.
   - Formula SAE Electric (`fsae-ev`): endurance with a driver change, power at the energy meter against 80 kW, the shutdown circuit and its devices, cell temperatures against 60 C, and the accelerator pedal sensors' disagreement.
@@ -84,6 +96,9 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 
 ### Fixed
 
+- A finished replay said "NO TELEMETRY FOR 9.8 s" in red. It now says nothing new has come from the file for that long.
+- The edit-mode "Taller" button stopped at 12 rows, like the layout did.
+- A map's "fix ... old" was measured from the newest data, not from the moment the display shows.
 - A suggested limit from the importer could sit inside the file's own range, because it was rounded to three significant figures: a battery between 12.25 and 12.43 V got a warn line at 12.4 V and flickered all through the sample. Suggestions are now rounded outwards on a step a twentieth of the span.
 - A planned sequence no longer stops when a state it waits for lasts a single packet and is missed, at 1 Hz or when that packet is lost. When a later step's event happens first, the steps before it that wait on events are marked as passed at that moment. Steps that go by time are never jumped over.
 - The same sequence also stalled when data came in faster than the screen was drawn, as when the website's console catches up to its start time: the look that started one step could be the last before a later event. A later condition that is false in the sample that starts a step now counts as seen false.

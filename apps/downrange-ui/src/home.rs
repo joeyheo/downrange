@@ -345,6 +345,48 @@ impl Home {
         }
     }
 
+    /// Several things dropped at once. CSV files go into one workspace, lined up on one clock,
+    /// as a flight computer's logs and a second one's of the same flight. Anything else: the first.
+    pub fn dropped_all(&mut self, paths: &[PathBuf]) {
+        let tables: Vec<&PathBuf> = paths.iter().filter(|p| is_table(p)).collect();
+        if paths.len() < 2 || tables.len() != paths.len() {
+            if let Some(p) = paths.first() {
+                self.dropped(p);
+            }
+            return;
+        }
+        let folder = paths[0]
+            .parent()
+            .and_then(|d| d.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("flight")
+            .to_string();
+        let out = workspace::free_dir(&self.workspaces, &folder);
+        let run = sibling("downranged").and_then(|v| {
+            Command::new(v)
+                .arg("import")
+                .args(paths)
+                .arg("--out")
+                .arg(&out)
+                .arg("--name")
+                .arg(&folder)
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| e.to_string())
+        });
+        match run {
+            Ok(o) if o.status.success() => self.choose(out, Mode::Default),
+            Ok(o) => {
+                self.message = format!(
+                    "Could not import those {} files: {}",
+                    paths.len(),
+                    String::from_utf8_lossy(&o.stderr).trim()
+                )
+            }
+            Err(e) => self.message = format!("Could not import those {} files: {e}", paths.len()),
+        }
+    }
+
     /// Something was dropped on the window: a workspace folder to open, or a CSV to import.
     pub fn dropped(&mut self, path: &Path) {
         if path.is_dir() {
@@ -354,11 +396,7 @@ impl Home {
             }
             return;
         }
-        let is_table = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| ["csv", "tsv", "txt"].contains(&e.to_ascii_lowercase().as_str()));
-        if !is_table {
+        if !is_table(path) {
             self.message = format!("{} is not a workspace folder or a CSV file.", path.display());
             return;
         }
@@ -684,13 +722,19 @@ impl Home {
     }
 }
 
+fn is_table(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["csv", "tsv", "txt"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
 struct HomeApp(Home);
 
 impl eframe::App for HomeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let dropped: Vec<PathBuf> = ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if let Some(p) = dropped.first() {
-            self.0.dropped(p);
+        if !dropped.is_empty() {
+            self.0.dropped_all(&dropped);
         }
         egui::Frame::new().inner_margin(18.0).show(ui, |ui| self.0.draw(ui));
         if let Some((dir, mode)) = self.0.chosen.take() {

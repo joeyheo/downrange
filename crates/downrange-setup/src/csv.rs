@@ -13,7 +13,8 @@ pub struct Table {
     /// A second header row holding units, if one was found.
     pub units_row: Option<Vec<String>>,
     pub rows: Vec<Vec<String>>,
-    /// Lines starting with '#' that were skipped.
+    /// Lines that were skipped: those starting with '#', a spreadsheet's "sep=," line, and
+    /// lines after the data that aren't rows (a logger's "SESSION_UPLOADED").
     pub comments: usize,
     /// Rows with a different number of cells than the header. Kept, padded or cut.
     pub ragged: usize,
@@ -140,16 +141,32 @@ fn records(text: &str, delimiter: char) -> (Vec<Vec<String>>, usize) {
 
 pub fn parse(text: &str) -> Result<Table, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // Excel writes "sep=," as the first line to name the delimiter, and some loggers copy it.
+    let mut skipped = 0;
+    let (text, named) = match text.split_once('\n') {
+        Some((line, rest)) if line.trim().to_ascii_lowercase().starts_with("sep=") && line.trim().chars().count() == 5 => {
+            skipped += 1;
+            (rest, line.trim().chars().nth(4))
+        }
+        _ => (text, None),
+    };
     let first = text
         .lines()
         .find(|l| !l.trim().is_empty() && !l.starts_with('#'))
         .ok_or("the file has no rows")?;
-    let delimiter = sniff(first);
+    let delimiter = named.unwrap_or_else(|| sniff(first));
     let (mut rows, comments) = records(text, delimiter);
+    let mut comments = comments + skipped;
     if rows.is_empty() {
         return Err("the file has no rows".into());
     }
     let width = rows[0].len();
+    // A line or two of words after the data, with none of the delimiters a row has: a footer,
+    // such as a logger's "SESSION_UPLOADED". Not a row.
+    while width > 2 && rows.len() > 2 && rows.last().is_some_and(|r| r.len() == 1 && !is_number(&r[0])) {
+        rows.pop();
+        comments += 1;
+    }
     if width > MAX_COLUMNS {
         return Err(format!("{width} columns; the limit is {MAX_COLUMNS}"));
     }
@@ -207,6 +224,16 @@ pub fn parse(text: &str) -> Result<Table, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spreadsheet_sep_line_and_a_footer_are_not_data() {
+        let t = parse("sep=,\nRSSI,uid,timeMPU\n-40,7,100\n-41,7,200\n-42,7,300\nSESSION_UPLOADED\n").unwrap();
+        assert_eq!(t.headers, ["RSSI", "uid", "timeMPU"]);
+        assert_eq!((t.rows.len(), t.comments, t.ragged), (3, 2, 0));
+        // sep= names the delimiter even when the header would sniff as something else.
+        let t = parse("sep=;\na,b;c\n1,5;2\n").unwrap();
+        assert_eq!(t.headers, ["a,b", "c"]);
+    }
 
     #[test]
     fn plain_comma_file() {

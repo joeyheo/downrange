@@ -92,7 +92,13 @@ const IDS: &[(&str, &str, &str)] = &[
 const MENU_IDS: &[&str] = &["channels", "fluids", "power", "alarms"];
 
 fn of<'a>(p: &'a Proposal, roles: &[Role]) -> Vec<&'a Column> {
-    p.used().filter(|c| roles.contains(&c.role)).collect()
+    p.used().filter(|c| roles.contains(&c.role) && !idle(c)).collect()
+}
+
+/// A column of no known kind that never changed in the file: a device id, a firmware number, a
+/// config word. It stays in the channel list and off the plots and headline values.
+fn idle(c: &Column) -> bool {
+    c.role == Role::Other && c.stats.as_ref().is_some_and(|s| s.min == s.max)
 }
 
 fn count(n: usize, one: &str, many: &str) -> Option<String> {
@@ -142,7 +148,7 @@ fn ranged(kind: &'static str, c: &Column, span: [usize; 2]) -> W {
 /// Numeric channels grouped by what they measure and their unit, biggest group first.
 fn groups(p: &Proposal) -> Vec<(String, Vec<&Column>)> {
     let mut out: Vec<(Role, String, Vec<&Column>)> = Vec::new();
-    for c in p.used().filter(|c| c.role != Role::State) {
+    for c in p.used().filter(|c| c.role != Role::State && !idle(c)) {
         match out.iter_mut().find(|g| g.0 == c.role && g.1 == c.unit) {
             Some(g) => g.2.push(c),
             None => out.push((c.role, c.unit.clone(), vec![c])),
@@ -186,6 +192,10 @@ fn quaternion(p: &Proposal) -> Option<([&Column; 4], bool)> {
         return Some(([w, x, y, z], false));
     }
     if let (Some(w), Some(x), Some(y), Some(z)) = (pick(&["0"]), pick(&["1"]), pick(&["2"]), pick(&["3"])) {
+        return Some(([w, x, y, z], true));
+    }
+    // Numbered from 1, as a Blue Raven's Quat_1 to Quat_4: the first taken as the scalar.
+    if let (Some(w), Some(x), Some(y), Some(z)) = (pick(&["1"]), pick(&["2"]), pick(&["3"]), pick(&["4"])) {
         return Some(([w, x, y, z], true));
     }
     None
@@ -346,9 +356,17 @@ fn build(p: &Proposal, id: &str) -> Built {
                 }
                 if let Some((parts, _)) = &quat {
                     let names: Vec<String> = parts.iter().map(|c| q(&c.channel())).collect();
+                    let estimated = parts[0].name.starts_with("att_q");
                     w.push(W {
                         kind: "attitude",
-                        title: Some("Attitude".into()),
+                        title: Some(
+                            if estimated {
+                                "Attitude (estimated from accel and gyro)"
+                            } else {
+                                "Attitude"
+                            }
+                            .into(),
+                        ),
                         span: [6, 4],
                         extra: vec![("quat", format!("[{}]", names.join(", ")))],
                         ..Default::default()
@@ -360,10 +378,16 @@ fn build(p: &Proposal, id: &str) -> Built {
                 count(sp.len(), "speed", "speeds"),
                 count(ac.len(), "acceleration", "accelerations"),
                 position.then(|| "latitude and longitude".to_string()),
-                quat.as_ref().map(|_| "an attitude quaternion".to_string()),
+                quat.as_ref().map(|(parts, _)| {
+                    if parts[0].name.starts_with("att_q") {
+                        "an attitude estimated from accel and gyro".to_string()
+                    } else {
+                        "an attitude quaternion".to_string()
+                    }
+                }),
             ]);
             if matches!(quat, Some((_, true))) {
-                r.push_str(" The quaternion part numbered 0 is taken as the scalar. Check that.");
+                r.push_str(" The quaternion's first numbered part is taken as the scalar. Check that.");
             }
             reason = r;
         }
@@ -483,8 +507,167 @@ pub fn layout_toml(p: &Proposal, ids: &[&str]) -> String {
     out
 }
 
+/// A page for looking back at a flight from flight computer logs Downrange reads by name: a
+/// Featherweight Blue Raven's two files and AltOS exports (a TeleMetrum's or TeleMega's own log
+/// and what its ground station heard). Each device's altitude, speed and acceleration share a
+/// plot, drawn in one unit; the flight state, the pyro channels, a table of readings and the GPS
+/// track go round them. `channels` are (name, unit) from the mission. `x` is the plots' time
+/// range from T-0, seconds: the whole flight. None when no packet is one of these.
+pub fn flight_review_page(channels: &[(String, String)], x: Option<[f64; 2]>) -> Option<String> {
+    let has = |n: &str| channels.iter().any(|c| c.0 == n);
+    let packets: Vec<&str> = {
+        let mut v: Vec<&str> = Vec::new();
+        for (n, _) in channels {
+            if let Some((p, _)) = n.split_once('.') {
+                if !v.contains(&p) {
+                    v.push(p);
+                }
+            }
+        }
+        v
+    };
+    let f = |p: &str, field: &str| format!("{p}.{field}");
+    let raven: Vec<&str> = packets
+        .iter()
+        .copied()
+        .filter(|p| has(&f(p, "baro_alt_agl")) && has(&f(p, "apo_v")))
+        .collect();
+    let imu: Vec<&str> = packets
+        .iter()
+        .copied()
+        .filter(|p| has(&f(p, "quat_1")) && has(&f(p, "accel_x")))
+        .collect();
+    let altos: Vec<&str> = packets
+        .iter()
+        .copied()
+        .filter(|p| has(&f(p, "state")) && has(&f(p, "height")) && has(&f(p, "drogue_v")))
+        .collect();
+    if raven.is_empty() && altos.is_empty() {
+        return None;
+    }
+    // Feet when a Blue Raven is in the set, since its numbers are what the team reads; metres otherwise.
+    let feet = !raven.is_empty();
+    let (len, speed) = if feet { ("ft", "ft/s") } else { ("m", "m/s") };
+    let pick = |list: &[&str], field: &str| -> Vec<String> { list.iter().map(|p| f(p, field)).filter(|n| has(n)).collect() };
+    // The Blue Raven's inertial altitude stays out of the plot: after apogee it drifts by
+    // thousands of feet and would set the scale. It's in the readings.
+    let mut altitude = pick(&raven, "baro_alt_agl");
+    altitude.extend(pick(&altos, "height"));
+    let mut vel = pick(&raven, "vel_up");
+    vel.extend(pick(&altos, "speed"));
+    let mut accel = pick(&imu, "accel_x");
+    accel.extend(pick(&altos, "accel"));
+    let mut pyro = pick(&raven, "apo_v");
+    pyro.extend(pick(&raven, "main_v"));
+    pyro.extend(pick(&altos, "drogue_v"));
+    pyro.extend(pick(&altos, "main_v"));
+    let mut readings: Vec<String> = Vec::new();
+    readings.extend(altitude.iter().cloned());
+    readings.extend(pick(&raven, "inertial_alt"));
+    for list in [&vel, &accel] {
+        readings.extend(list.iter().cloned());
+    }
+    readings.extend(pick(&altos, "state"));
+    for field in ["tilt", "apogee", "apo_fired", "main_fired"] {
+        readings.extend(pick(&raven, field));
+    }
+    let list = |v: &[String]| format!("[{}]", v.iter().map(|s| q(s)).collect::<Vec<_>>().join(", "));
+    let range = x
+        .map(|[a, b]| format!("  x_range = [{}, {}]\n", crate::emit::num(a), crate::emit::num(b)))
+        .unwrap_or_default();
+    let mut out = String::from("\n[[page]]\nname = \"Flight review\"\ncolumns = 12\nrow_height = 62.0\n");
+    // Placed, not flowed: plots down the left, the readings, the flight state and the track
+    // down the right. Ten rows fit a laptop screen.
+    let plot = |title: &str, chs: &[String], unit: &str, at: [u8; 2], span: [u8; 2], out: &mut String| {
+        if chs.is_empty() {
+            return;
+        }
+        out.push_str(&format!(
+            "\n  [[page.widget]]\n  kind = \"plot\"\n  title = {}\n  channels = {}\n  unit = {}\n  at = [{}, {}]\n  span = [{}, {}]\n{range}",
+            q(title),
+            list(chs),
+            q(unit),
+            at[0],
+            at[1],
+            span[0],
+            span[1]
+        ));
+    };
+    plot("Altitude", &altitude, len, [0, 0], [8, 4], &mut out);
+    if !readings.is_empty() {
+        out.push_str(&format!(
+            "\n  [[page.widget]]\n  kind = \"table\"\n  title = \"Readings (analyze: point at a plot, click to pin)\"\n  channels = {}\n  unit = {}\n  at = [8, 0]\n  span = [4, 5]\n",
+            list(&readings),
+            q(&format!("{len}, {speed}, g"))
+        ));
+    }
+    plot("Vertical speed", &vel, speed, [0, 4], [4, 2], &mut out);
+    plot("Acceleration", &accel, "g", [4, 4], [4, 2], &mut out);
+    if let Some(p) = altos.first() {
+        out.push_str(&format!(
+            "\n  [[page.widget]]\n  kind = \"timeline\"\n  title = \"Flight state\"\n  channel = {}\n  at = [8, 5]\n  span = [4, 2]\n{range}",
+            q(&f(p, "state"))
+        ));
+    }
+    plot("Pyro channels", &pyro, "V", [0, 6], [8, 4], &mut out);
+    if !pyro.is_empty() {
+        // Six traces: names and readings in a column beside the plot.
+        out.push_str("  values = true\n");
+    }
+    if let Some(p) = altos.iter().find(|p| has(&f(p, "gps_lat"))) {
+        out.push_str(&format!(
+            "\n  [[page.widget]]\n  kind = \"map\"\n  title = \"GPS track\"\n  lat = {}\n  lon = {}\n  at = [8, 7]\n  span = [4, 3]\n",
+            q(&f(p, "gps_lat")),
+            q(&f(p, "gps_lon"))
+        ));
+    }
+    Some(out)
+}
+
+/// A layout with the flight review page first, when there is one.
+pub fn with_flight_review(layout_toml: &str, page: Option<String>) -> String {
+    let Some(page) = page else {
+        return layout_toml.to_string();
+    };
+    match layout_toml.find("\n[[page]]") {
+        Some(i) => format!("{}{}{}", &layout_toml[..i], page, &layout_toml[i..]),
+        None => format!("{layout_toml}{page}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_flight_review_page_needs_a_flight_computer_it_knows_and_plots_in_one_unit() {
+        let ch = |n: &str, u: &str| (n.to_string(), u.to_string());
+        let none = [ch("tm.pc", "psi"), ch("tm.height", "m")];
+        assert!(flight_review_page(&none, None).is_none());
+        let both = [
+            ch("raven.baro_alt_agl", "ft"),
+            ch("raven.apo_v", "V"),
+            ch("raven.main_v", "V"),
+            ch("raven.vel_up", "ft/s"),
+            ch("raven.apogee", ""),
+            ch("tm.state", ""),
+            ch("tm.height", "m"),
+            ch("tm.speed", "m/s"),
+            ch("tm.drogue_v", "V"),
+            ch("tm.gps_lat", "deg"),
+            ch("tm.gps_lon", "deg"),
+        ];
+        let page = flight_review_page(&both, Some([-2.0, 200.0])).unwrap();
+        assert!(
+            page.contains("channels = [\"raven.baro_alt_agl\", \"tm.height\"]\n  unit = \"ft\""),
+            "{page}"
+        );
+        assert!(page.contains("kind = \"timeline\"") && page.contains("kind = \"map\""), "{page}");
+        assert!(page.contains("x_range = [-2.0, 200.0]"));
+        // It is a page that loads.
+        let layout = with_flight_review("downrange_layout = 1\n\n[[page]]\nname = \"Overview\"\n", Some(page));
+        toml::from_str::<toml::Value>(&layout).unwrap();
+        assert!(layout.find("Flight review").unwrap() < layout.find("Overview").unwrap());
+    }
+
     use super::*;
     use crate::csv::parse;
     use crate::infer::propose;

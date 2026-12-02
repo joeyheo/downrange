@@ -602,7 +602,7 @@ pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &
             }
         }
         if let Some((tl, _, _)) = w.lat.as_deref().and_then(|l| cx.latest(l)) {
-            let age = (cx.now_us - tl).max(0) as f64 / 1e6;
+            let age = (cx.reading_us() - tl).max(0) as f64 / 1e6;
             if age >= 2.0 {
                 t.push_str(&format!("{}fix {} old", if t.is_empty() { "" } else { "\n" }, age_text(age)));
             }
