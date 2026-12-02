@@ -91,6 +91,10 @@ row_height = 48.0
   lat = "gps.lat"
   lon = "gps.lon"
   tiles = "tiles"
+  color_by = "drive.speed"
+  heading = "gps.heading"
+  lap = "lap.lap"
+  lap_timer = "lap.lap_time"
   centre = [39.4800, -119.3300]
   radius_m = 300.0
   span = [6, 8]
@@ -161,6 +165,44 @@ row_height = 48.0
   max = 250.0
   span = [3, 4]
   at = [9, 12]
+
+[[page]]
+name = "Laps"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "laps"
+  title = "Lap against lap"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  lap = "lap.lap"
+  lap_timer = "lap.lap_time"
+  channels = ["drive.speed", "drive.throttle", "drive.engine_rpm", "susp.travel_rl"]
+  span = [8, 15]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "map"
+  title = "Speed round the lap"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  tiles = "tiles"
+  color_by = "drive.speed"
+  heading = "gps.heading"
+  lap = "lap.lap"
+  lap_timer = "lap.lap_time"
+  centre = [39.4800, -119.3300]
+  radius_m = 300.0
+  span = [4, 9]
+  at = [8, 0]
+
+  [[page.widget]]
+  kind = "table"
+  title = "Timing"
+  channels = ["lap.lap", "lap.lap_time", "lap.last_lap", "lap.best_lap", "lap.distance"]
+  span = [4, 6]
+  at = [8, 9]
 
 [[page]]
 name = "Suspension and CVT"

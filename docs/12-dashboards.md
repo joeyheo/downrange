@@ -108,17 +108,35 @@ Widgets fill the grid left to right, top to bottom, each in the first free space
 | `plot` | Line plot against time from T-0 (or vehicle time). Axes are labelled with what they measure and the channel's unit. The scale is fixed: `min`/`max`, or else it grows to fit the run and never shrinks back. One channel: its limit lines are drawn with their values. The sequence's steps are dotted lines. `values = true` lists the channels and their newest values beside the plot. | `channels`, `x_range`, `window_s`, `min`, `max`, `log`, `values` |
 | `alarms` | Channels outside limits now, then the log of changes. | |
 | `attitude` | A 3-D body turned by a quaternion, with roll, pitch and yaw. Drag to orbit, scroll to zoom. | `quat = [w, x, y, z]`, `model = "rocket"`, `"satellite"`, `"axes"`, or a path to your own `.stl` or `.obj` file |
-| `map` | Ground track. With `tiles`, over satellite imagery kept in the workspace, at a fixed scale around `centre`, with range rings and a scale bar. Without, on a world map with coastlines. Both show the last fix, its distance and bearing from `station` (the ground station or pad; without it from `centre`, then from the first fix), the altitude when `alt` is set, and how old the fix is, in the warning colour from 30 s. | `lat`, `lon`, `alt`, `station`, `tiles`, `centre`, `radius_m`, `window_s` |
+| `map` | Ground track. With `tiles`, over satellite imagery kept in the workspace. Without, a plain grid in metres that says it is only a grid; a track spread over more than about 40 km goes on a world map with coastlines instead. The view is `centre` and `radius_m`, or fitted to the data. It shows north, a scale bar, the vehicle as an arrow along `heading` (or along its last stretch), and the last fix's distance and bearing from `station` (else `centre`, else the first fix) with its age, in the warning colour from 30 s. `color_by` paints a channel along the path, blue for low to red for high, with a legend in its unit. `lap` and `lap_timer` mark the start/finish line and sector starts and fade laps before this one. `impact = true` adds the impact point (below). Analysing: scroll zooms, drag pans, double-click resets, and the pointer shows coordinates, the nearest fix's time and painted value, and marks that moment in every plot. | `lat`, `lon`, `alt`, `station`, `tiles`, `centre`, `radius_m`, `window_s`, `color_by`, `heading`, `lap`, `lap_timer`, `sectors`, `impact` |
+| `laps` | Laps compared by distance round the lap. A list of laps with lap and sector times, the fastest in purple. Lap A (the lap being driven, or the last) against lap B (the fastest other lap): the time gained or lost at every point, then each channel for both laps, the lowest point through each corner marked with both laps' values. Analysing: click a lap for A, right-click for B; the pointer reads both laps at that point and marks it on the map and in the plots. | `lat`, `lon`, `lap`, `lap_timer`, `channels` (the first is the one corners are found on, usually speed), `sectors`, `window_s` |
 | `horizon` | An attitude indicator: sky over ground, pitch ladder, bank scale, heading tape. | `quat`, or `angles = [roll, pitch, heading]` |
 | `sky` | A sky plot from a ground station: north up, zenith in the middle, the pass drawn so far. | `angles = [azimuth, elevation]` |
 | `clock` | Clocks from the console's list, or the ones named. | `clocks = ["dwell", "next"]` |
-| `trajectory` | 3-D path in local east/north/up metres from the first point, with a ground shadow. | `lat`, `lon`, `alt` |
+| `trajectory` | The flight in 3-D, east, north and up from the pad (the `station`, else the first fix), one scale on all three axes, with a ground shadow; or from the side, height against distance from the pad along the flight (`side = true`, or switch while analysing). Marks the pad, apogee, each change of the state `channel`, and the vehicle, with its axes when `quat` is set. `impact = true` adds the impact point. | `lat`, `lon`, `alt`, `channel`, `station`, `quat`, `side`, `impact` |
 | `globe` | The Earth with coastlines, the orbit path, the ground track, and the vehicle. | `lat`, `lon`, `alt`, `quat` |
 | `camera` | The newest frame from a camera. Says FROZEN, with how long, when frames stop. | `source`, `fps` |
 | `schematic` | A P&ID: tanks, valves, pumps, pipes and sensors bound to channels. Read-only. | `grid`, `[[page.widget.item]]` |
 | `text` | A fixed note. | `text` |
 
 `channels` takes names or a pattern ending in `.*` for every channel of a packet: `channels = ["eps.*"]`.
+
+### Laps
+
+![The Formula SAE template's Laps page: the list of laps with sector times, the lap being driven against the fastest lap, and speed painted round the track](img/laps.png)
+
+A lap runs from where the `lap` counter goes up to where it goes up again. The data before the first crossing (the out lap from the pits) isn't a lap. When the car also sends its own time into the lap (`lap_timer`), the crossing is timed from it: the timer in the packet that shows the new lap number says how long ago the line was. Without it the crossing is the time of that packet, so a counter sent twice a second times laps to half a second. Distance round a lap is the sum of the straight lines between fixes, and two laps are compared by share of the lap, so laps of slightly different length line up. A complete lap with a gap of more than 1.5 s in its fixes says "gap in the fixes" and isn't used as the fastest lap. Sectors split each lap at `sectors`, shares of its length, `[0.333, 0.667]` by default. Values are always samples; nothing is smoothed or filled in between them.
+
+### Impact point
+
+![The rocket template's Recovery page under the drogue: the ground track with the impact point and its trail, the flight from the side, and in three dimensions](img/recovery.png)
+
+`impact = true` on a `map` or `trajectory` works out where the vehicle would come down from its last fix, and shows how that prediction moved: a red cross now, red dots before. It's a calculation on measured positions, and says which model it used:
+
+- **vacuum**: no thrust and no air from now on, constant gravity, flat ground at the pad's height. This is the range-safety convention. It lands further out than a real rocket, which loses speed to drag.
+- **steady descent**: when the vehicle has been sinking at a near-constant rate for 3 s (under a parachute), it keeps that rate and its present drift over the ground.
+
+Velocity comes from two fixes at least 0.5 s apart, so a 1 Hz GPS gives one new impact point a second. With fewer fixes, on the ground, or across a gap in the data, there's no impact point and the widget says why. There's no uncertainty footprint yet: that needs the receiver's own velocity accuracy, which most flight computers don't send.
 
 Every widget takes `vehicle` (above).
 
@@ -127,7 +145,7 @@ Every widget takes `vehicle` (above).
 The console has two modes, switched in the tab row.
 
 - **operate** (the default): nothing on a page moves except the data. Plots don't pan, zoom or scroll, 3-D views don't turn, and the page fills the window exactly, so nothing scrolls either. A plot's time axis is fixed by the layout (`x_range`) or fills from the left and then moves on, like a strip chart. Every axis says what it measures.
-- **analyze**: the time under the pointer in one plot is marked in all of them, 3-D views turn and zoom, and "Time range" in the tab row sets one range for every plot and timeline. For looking back at data, not for running a test.
+- **analyze**: the time under the pointer in one plot is marked in all of them, and on maps, lap charts and side views; pointing at a map, a lap chart or a side view marks that time in the plots too. 3-D views turn and zoom, maps pan and zoom, lap charts take a pick of laps, and "Time range" in the tab row sets one range for every plot and timeline. For looking back at data, not for running a test.
 
 **hold (Space)** stops the whole display at that moment: plots, values, the sequence and the mission clocks all show that instant, and stay there. Telemetry keeps arriving and being recorded. The limit band across the top stays live, so an alarm can't hide behind a hold. Press Space again to follow live data.
 

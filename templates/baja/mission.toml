@@ -29,6 +29,7 @@ name = "drive"
 rate_hz = 20
   [[packet.field]]
   name = "engine_rpm"
+  label = "Engine speed"
   type = "f32"
   unit = "rpm"
   # The rules set the governor at 3,800 rpm. Above it the governor needs looking at.

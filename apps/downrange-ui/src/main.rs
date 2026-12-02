@@ -1313,6 +1313,7 @@ impl App {
                                 Kind::Clock,
                                 Kind::Horizon,
                                 Kind::Sky,
+                                Kind::Laps,
                             ] {
                                 ui.selectable_value(&mut w.kind, kind, format!("{kind:?}").to_lowercase());
                             }
@@ -1366,6 +1367,50 @@ impl App {
                                 pick(ui, label, slot);
                                 ui.end_row();
                             }
+                            if w.kind == Kind::Map {
+                                for (label, slot) in [
+                                    ("colour by", &mut w.color_by),
+                                    ("heading", &mut w.heading),
+                                    ("lap counter", &mut w.lap),
+                                    ("lap timer", &mut w.lap_timer),
+                                ] {
+                                    ui.label(label);
+                                    pick(ui, label, slot);
+                                    ui.end_row();
+                                }
+                            }
+                        }
+                        Kind::Laps => {
+                            for (label, slot) in [
+                                ("lat", &mut w.lat),
+                                ("lon", &mut w.lon),
+                                ("lap counter", &mut w.lap),
+                                ("lap timer", &mut w.lap_timer),
+                            ] {
+                                ui.label(label);
+                                pick(ui, label, slot);
+                                ui.end_row();
+                            }
+                            ui.label(tr("Channels"));
+                            ui.vertical(|ui| {
+                                let mut text = w.channels.join(", ");
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut text)
+                                            .desired_width(260.0)
+                                            .hint_text("chassis.speed, engine.throttle"),
+                                    )
+                                    .changed()
+                                {
+                                    w.channels = text.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                                }
+                                let mut add = None;
+                                pick(ui, "add-lap-ch", &mut add);
+                                if let Some(c) = add.filter(|c| !w.channels.contains(c)) {
+                                    w.channels.push(c);
+                                }
+                            });
+                            ui.end_row();
                         }
                         Kind::Text => {
                             ui.label("text");
@@ -1886,7 +1931,7 @@ fn channel_list(ui: &mut egui::Ui, m: &Model, selected: &mut [bool], selected_es
                             ui.label(mono(format!("{:>12}", "no data")).color(dash::pal().dim));
                         }
                     }
-                    ui.label(RichText::new(&ch.unit).color(dash::pal().dim));
+                    ui.label(RichText::new(view::unit(&ch.unit)).color(dash::pal().dim));
                     ui.end_row();
                 }
             });
@@ -2136,7 +2181,11 @@ impl Session {
                 }
             };
             let d = decimate::minmax(ring, t0_us, t1_us, columns, gap_threshold(ring, t0_us, t1_us));
-            let unit_text = if unit.is_empty() { String::new() } else { format!(" [{unit}]") };
+            let unit_text = if unit.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", view::unit(&unit))
+            };
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("{name}{unit_text}")).color(trace));
                 let mut note = format!("{} samples in view, drawn as {} points", d.samples_in, d.points_out());

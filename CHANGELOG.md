@@ -20,6 +20,9 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - `app/?embed#template-<id>` for showing a template inside another page, and `&start=<seconds>` to open partway into the run. The data before that plays through in about four seconds, so the sequence, the procedure and the limits still see all of it.
 - A "CAN bus" way in on the home page, and a race car and a CanSat in the drawing at the top.
 - `label` and `decimals` on mission fields and derived channels. `label` is the name the console shows ("Manifold pressure" for `map`). `decimals` sets the places a value is shown to. Integer fields without one get the places their scale resolves, so a u16 with `scale = 0.01` reads "12.34" and a counter reads "179". The demo missions set both where the field name or the default read badly.
+- A `laps` widget for Formula SAE and Baja teams. A list of laps with lap and sector times, fastest in purple, and lap A against lap B by distance round the lap: the time gained or lost at each point, then speed, throttle, brake and any other channels for both laps, with the lowest speed through each corner marked for both. Crossings are timed by the car's own lap timer when it sends one. The `fsae`, `fsae-ev` and `baja` templates have a new Laps page.
+- The impact point, `impact = true` on a map or trajectory: where the vehicle would come down from its last fix, under the vacuum model (no thrust, no air) or, under a parachute, its present sink rate and drift. It says which model it used, shows how the prediction moved, and says why when there isn't one. The `rocket` template has a new Recovery page with it.
+- Maps take `color_by` (a channel painted along the path, with a legend), `heading` (the vehicle drawn as an arrow), and `lap`, `lap_timer` and `sectors` (the start/finish line, sector starts, and earlier laps faded). Trajectories take `channel` (state changes marked on the path), `side = true` (height against distance from the pad) and `quat` (the vehicle's axes).
 
 ### Changed
 - The browser version draws with WebGL 2 through glow instead of wgpu, which also compiled WGSL shaders in the page. The download is 6.8 MB instead of 9.4 MB, 2.9 MB instead of 4.0 MB compressed. In headless Chrome with software rendering, the Formula SAE console kept the page's main thread busy 32% of the time instead of 65%, and drew 47 frames a second instead of 27. Not measured on a real GPU.
@@ -32,6 +35,9 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - The limits panel says how far each channel is from its nearest limit in its own unit ("0.695 V to warn below 7.2") instead of a percentage, and alarm times read as T+hh:mm:ss when the run has a T-0, otherwise vehicle seconds.
 - A map with no imagery shows one dim line on fetching it instead of an amber overlay. Clock tiles shrink the value to fit, the 3-D path's readout wraps in a narrow panel, and system diagram readouts use the tidied names.
 - The template screenshots in the docs, the README and the start screen are new.
+- Maps without imagery draw a plain grid in metres and say so, instead of a coastline map that has no coastline at a track's scale. Analysing, maps pan, zoom and answer the pointer, and the moment under the pointer is shared between maps, lap charts, the trajectory side view and plots.
+- The trajectory measures from the pad and marks apogee, and is coloured brighter on the way up than on the way down.
+- Channel lists and plot titles on the Plots page show typeset units.
 
 ### Fixed
 - A planned sequence no longer stops when a state it waits for lasts a single packet and is missed, at 1 Hz or when that packet is lost. When a later step's event happens first, the steps before it that wait on events are marked as passed at that moment. Steps that go by time are never jumped over.

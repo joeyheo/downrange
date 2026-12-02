@@ -21,6 +21,10 @@ use downrange_ui::view::{self, STALE_US};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use egui_plot::{GridMark, HLine, Line, LineStyle, Plot, PlotBounds, PlotPoint, Points, Text, VLine};
 
+mod lapview;
+mod mapview;
+mod trajview;
+
 static LIGHT: AtomicBool = AtomicBool::new(false);
 
 pub fn set_light(on: bool) {
@@ -218,6 +222,12 @@ pub struct DashState {
     /// Map imagery: tiles by (folder, zoom, x, y), loaded once. None: no such tile on disk.
     tiles: HashMap<(String, u32, u32, u32), Option<egui::TextureHandle>>,
     tile_meta: HashMap<String, Option<TileMeta>>,
+    /// Zoom and pan of each map, by (page key, widget index).
+    map_cams: HashMap<(usize, usize), mapview::MapCam>,
+    /// Laps picked on each lap chart: (lap A, lap B) by the time each started.
+    lap_pick: HashMap<(usize, usize), (Option<i64>, Option<i64>)>,
+    /// Trajectory widgets switched away from the view their layout opens them in.
+    side_views: std::collections::HashSet<(usize, usize)>,
 }
 
 impl DashState {
@@ -308,6 +318,12 @@ impl<'a> Ctx<'a> {
     /// Analysis mode: plots answer the pointer and 3-D views turn. Off while operating.
     pub fn analyze(&self) -> bool {
         self.ops.is_some_and(|o| o.analyze)
+    }
+
+    /// Where plot time is measured from, microseconds: T-0 when the run has one, otherwise
+    /// the start of the vehicle clock. The pointer is shared between widgets in these units.
+    fn plot_origin_us(&self) -> i64 {
+        self.plan().and_then(|p| p.t0_us(self.now_us)).unwrap_or(0)
     }
 
     /// The planned sequence and T-0 of the run, if the console has one.
@@ -626,6 +642,7 @@ fn default_title(w: &Widget) -> String {
         Kind::Clock => String::new(),
         Kind::Horizon => tr("Attitude").into(),
         Kind::Sky => "Sky".into(),
+        Kind::Laps => tr("Laps").into(),
     }
 }
 
@@ -685,7 +702,8 @@ fn widget(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, rect: Rect, key: (usize, 
         Kind::Stat => stat(&painter, cx, w, body),
         Kind::Bar => bar(&painter, cx, w, body),
         Kind::Timeline => timeline(&painter, cx, w, body, if cx.analyze() { state.range_s } else { None }),
-        Kind::Map => map(ui, &painter, cx, w, body, state),
+        Kind::Map => mapview::map(ui, &painter, cx, w, body, key, state),
+        Kind::Laps => lapview::laps_widget(ui, &painter, cx, w, body, key, state),
         Kind::Clock => clocks(&painter, cx, w, body),
         Kind::Horizon => horizon(&painter, cx, w, body),
         Kind::Sky => sky(&painter, cx, w, body),
@@ -720,10 +738,11 @@ fn widget(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, rect: Rect, key: (usize, 
                     });
                     attitude(&painter, cx, w, body, cam, mesh)
                 }
-                Kind::Trajectory => trajectory(&painter, cx, w, body, cam),
+                Kind::Trajectory => trajview::trajectory(ui, &painter, cx, w, body, cam, key, state),
                 _ => globe(&painter, cx, w, body, cam),
             }
-            if hints && cx.analyze() && body.width() > 220.0 {
+            let flat = w.kind == Kind::Trajectory && (w.side != state.side_views.contains(&key));
+            if hints && cx.analyze() && body.width() > 220.0 && !flat {
                 painter.text(body.right_top(), Align2::RIGHT_TOP, tr("drag to turn, scroll to zoom"), prop(10.0), p.dim);
             }
         }
@@ -2769,66 +2788,6 @@ fn coast_map(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
     }
 }
 
-fn trajectory(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera) {
-    let p = pal();
-    let pts = track(cx, w, 3000);
-    if pts.is_empty() {
-        painter.text(r.center(), Align2::CENTER_CENTER, "no position data", prop(13.0), p.dim);
-        return;
-    }
-    let origin = pts[0];
-    let enu: Vec<V3> = pts.iter().map(|q| geo::enu_m(origin, *q)).collect();
-    // Fit the whole flight in a unit box: one scale for all three axes, so shapes are true.
-    let extent = enu.iter().fold(1.0f64, |m, v| m.max(v[0].abs()).max(v[1].abs()).max(v[2].abs()));
-    let grid_step = {
-        let mag = 10f64.powf((extent / 2.0).log10().floor());
-        [1.0, 2.0, 5.0, 10.0].iter().map(|k| k * mag).rfind(|s| *s <= extent / 2.0).unwrap_or(mag)
-    };
-    let s = 1.0 / extent;
-    let lift = -0.5; // put the ground below the centre so a climb fills the view
-    let to = |v: V3| [v[0] * s, v[1] * s, v[2] * s + lift];
-    let n = (extent / grid_step).floor() as i32;
-    for k in -n..=n {
-        let d = k as f64 * grid_step;
-        let stroke = Stroke::new(1.0, p.grid.gamma_multiply(if k == 0 { 1.0 } else { 0.5 }));
-        line3(painter, r, &cam, to([d, -extent, 0.0]), to([d, extent, 0.0]), stroke);
-        line3(painter, r, &cam, to([-extent, d, 0.0]), to([extent, d, 0.0]), stroke);
-    }
-    // North arrow on the ground.
-    line3(
-        painter,
-        r,
-        &cam,
-        to([0.0, 0.0, 0.0]),
-        to([0.0, extent * 0.5, 0.0]),
-        Stroke::new(1.5, p.dim),
-    );
-    if let Some((px, _)) = to_px(r, &cam, to([0.0, extent * 0.5, 0.0])) {
-        painter.text(px, Align2::CENTER_BOTTOM, "N", prop(11.0), p.dim);
-    }
-    // Ground shadow of the path, then the path.
-    let shadow: Vec<V3> = enu.iter().map(|v| to([v[0], v[1], 0.0])).collect();
-    poly3(painter, r, &cam, &shadow, Stroke::new(1.0, p.dim.gamma_multiply(0.7)));
-    let path: Vec<V3> = enu.iter().map(|v| to(*v)).collect();
-    poly3(painter, r, &cam, &path, Stroke::new(1.8, p.track));
-    let last = enu[enu.len() - 1];
-    line3(painter, r, &cam, to(last), to([last[0], last[1], 0.0]), Stroke::new(1.0, p.dim));
-    if let Some((px, _)) = to_px(r, &cam, to(last)) {
-        painter.circle_filled(px, 4.5, p.warn);
-    }
-    let peak = enu.iter().fold(f64::MIN, |m, v| m.max(v[2]));
-    let height = format!("up {:.0} m  (peak {:.0} m)", last[2], peak);
-    let place = format!("east {:.0} m   north {:.0} m   grid {:.0} m", last[0], last[1], grid_step);
-    // One line when it fits, otherwise the position goes on a second line.
-    let one = format!("{height}   {place}");
-    let text = if one.chars().count() as f32 * 11.0 * 0.6 <= r.width() {
-        one
-    } else {
-        format!("{height}\n{place}")
-    };
-    painter.text(r.left_bottom(), Align2::LEFT_BOTTOM, text, mono(11.0), p.text);
-}
-
 fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera) {
     let p = pal();
     let re = geo::EARTH_RADIUS_KM;
@@ -3471,161 +3430,6 @@ fn label_on(painter: &egui::Painter, pos: Pos2, align: Align2, text: String, fon
 /// The ground track over satellite imagery kept beside the layout, at a fixed scale around
 /// the site. Nothing is fetched while the console runs: without the tiles it says so and
 /// draws the coastline map instead.
-fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, state: &mut DashState) {
-    let Some(dir) = w.tiles.clone() else {
-        coast_map(painter, cx, w, r);
-        return;
-    };
-    let p = pal();
-    let meta = state.tile_meta.entry(dir.clone()).or_insert_with(|| tile_meta(&dir)).clone();
-    let Some(meta) = meta else {
-        coast_map(painter, cx, w, r);
-        // A note, not a warning: under the coastline line at the top, clear of the track and
-        // of the position read-out along the bottom.
-        painter.text(
-            r.left_top() + Vec2::new(4.0, 18.0),
-            Align2::LEFT_TOP,
-            "no imagery here yet: scripts/fetch-tiles.py fetches it",
-            prop(10.0),
-            p.dim,
-        );
-        return;
-    };
-    let pts = track(cx, w, 4000);
-    let centre = w
-        .centre
-        .or(meta.centre)
-        .or_else(|| pts.first().map(|q| [q[0], q[1]]))
-        .unwrap_or([0.0, 0.0]);
-    let radius_m = w.radius_m.or(meta.radius_km.map(|k| k * 1000.0)).unwrap_or(2000.0).max(10.0);
-    let [z_lo, z_hi] = meta.zoom.unwrap_or([0, 18]);
-    let half = r.width().min(r.height()) / 2.0;
-    let m_per_px0 = 156_543.033_92 * centre[0].to_radians().cos();
-    let want = radius_m / half as f64;
-    let z = ((m_per_px0 / want).log2().floor() as i64).clamp(z_lo as i64, z_hi as i64) as u32;
-    let tile_m_per_px = m_per_px0 / 2f64.powi(z as i32);
-    let s = (tile_m_per_px / want) as f32; // screen pixels per tile pixel
-    let (cwx, cwy) = merc(centre[0], centre[1], z);
-    let to_screen = |lat: f64, lon: f64| {
-        let (x, y) = merc(lat, lon, z);
-        Pos2::new(r.center().x + ((x - cwx) as f32) * s, r.center().y + ((y - cwy) as f32) * s)
-    };
-    let painter = painter.with_clip_rect(r);
-    painter.rect_filled(r, 0.0, Color32::from_rgb(20, 24, 28));
-    let span_x = (r.width() / 2.0 / s) as f64;
-    let span_y = (r.height() / 2.0 / s) as f64;
-    let (tx0, tx1) = (((cwx - span_x) / 256.0).floor() as i64, ((cwx + span_x) / 256.0).floor() as i64);
-    let (ty0, ty1) = (((cwy - span_y) / 256.0).floor() as i64, ((cwy + span_y) / 256.0).floor() as i64);
-    let mut drawn = 0;
-    let max_index = 2i64.pow(z) - 1;
-    for ty in ty0.max(0)..=ty1.min(max_index) {
-        for tx in tx0.max(0)..=tx1.min(max_index) {
-            let key = (dir.clone(), z, tx as u32, ty as u32);
-            let tex = state
-                .tiles
-                .entry(key)
-                .or_insert_with(|| {
-                    let path = std::path::Path::new(&dir)
-                        .join(z.to_string())
-                        .join(tx.to_string())
-                        .join(format!("{ty}.jpg"));
-                    load_tile(ui.ctx(), &path)
-                })
-                .clone();
-            if let Some(tex) = tex {
-                let min = Pos2::new(
-                    r.center().x + ((tx as f64 * 256.0 - cwx) as f32) * s,
-                    r.center().y + ((ty as f64 * 256.0 - cwy) as f32) * s,
-                );
-                let rect = Rect::from_min_size(min, Vec2::splat(256.0 * s));
-                painter.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                drawn += 1;
-            }
-        }
-    }
-    if drawn == 0 {
-        label_on(
-            &painter,
-            r.center(),
-            Align2::CENTER_CENTER,
-            "no imagery tiles for this view".into(),
-            prop(11.0),
-            p.dim,
-        );
-    }
-    // Range rings around the site, at round distances.
-    let ring = geo::scale_bar(radius_m / 1000.0 * 2.0).0; // km, at most half the radius
-    let site = to_screen(centre[0], centre[1]);
-    let px_per_km = 1000.0 / want as f32;
-    for kmul in [1.0, 2.0] {
-        let d = ring * kmul;
-        let rr = d as f32 * px_per_km;
-        painter.circle_stroke(site, rr, Stroke::new(1.0, Color32::from_white_alpha(110)));
-        let label = if d < 1.0 {
-            format!("{:.0} m", d * 1000.0)
-        } else {
-            format!("{d:.1} km").replace(".0 km", " km")
-        };
-        painter.text(
-            site + Vec2::new(rr * 0.71 + 3.0, -rr * 0.71 - 3.0),
-            Align2::LEFT_BOTTOM,
-            label,
-            mono(10.0),
-            Color32::from_white_alpha(200),
-        );
-    }
-    painter.circle_stroke(site, 5.0, Stroke::new(2.0, Color32::WHITE));
-    // The track, with a dark edge so it reads over desert and over water.
-    if pts.len() >= 2 {
-        let line: Vec<Pos2> = pts.iter().map(|q| to_screen(q[0], q[1])).collect();
-        painter.add(egui::Shape::line(line.clone(), Stroke::new(4.0, Color32::from_black_alpha(160))));
-        painter.add(egui::Shape::line(line, Stroke::new(2.0, p.warn)));
-    }
-    if let Some(st) = w.station {
-        let q = to_screen(st[0], st[1]);
-        painter.circle_stroke(q, 5.0, Stroke::new(2.0, Color32::from_rgb(120, 200, 255)));
-        if let Some(last) = pts.last() {
-            painter.line_segment([q, to_screen(last[0], last[1])], Stroke::new(1.5, Color32::from_white_alpha(170)));
-        }
-    }
-    if let Some(last) = pts.last() {
-        let q = to_screen(last[0], last[1]);
-        painter.circle_filled(q, 6.0, p.warn);
-        painter.circle_stroke(q, 6.0, Stroke::new(1.5, Color32::BLACK));
-    }
-    let (text, colour) = recovery_text(cx, w, &pts, Some(centre)).unwrap_or(("no position data yet".into(), Color32::WHITE));
-    label_on(&painter, r.left_top() + Vec2::new(6.0, 6.0), Align2::LEFT_TOP, text, mono(11.0), colour);
-    // North, scale and credit.
-    let north = Pos2::new(r.max.x - 18.0, r.min.y + 22.0);
-    painter.add(egui::Shape::convex_polygon(
-        vec![north + Vec2::new(0.0, -12.0), north + Vec2::new(6.0, 6.0), north + Vec2::new(-6.0, 6.0)],
-        Color32::WHITE,
-        Stroke::new(1.0, Color32::BLACK),
-    ));
-    painter.text(north + Vec2::new(0.0, 8.0), Align2::CENTER_TOP, "N", prop(10.0), Color32::WHITE);
-    let width_km = r.width() as f64 * want / 1000.0;
-    let (km, label) = geo::scale_bar(width_km);
-    let bar = km as f32 * px_per_km;
-    let y = r.max.y - 24.0;
-    let x0 = r.min.x + 10.0;
-    painter.line_segment(
-        [Pos2::new(x0, y), Pos2::new(x0 + bar, y)],
-        Stroke::new(4.0, Color32::from_black_alpha(170)),
-    );
-    painter.line_segment([Pos2::new(x0, y), Pos2::new(x0 + bar, y)], Stroke::new(2.0, Color32::WHITE));
-    painter.text(Pos2::new(x0, y + 3.0), Align2::LEFT_TOP, label, mono(10.0), Color32::WHITE);
-    if let Some(credit) = meta.credit {
-        label_on(
-            &painter,
-            r.right_bottom() + Vec2::new(-4.0, -4.0),
-            Align2::RIGHT_BOTTOM,
-            credit,
-            prop(9.5),
-            Color32::from_white_alpha(220),
-        );
-    }
-}
-
 #[cfg(test)]
 mod recovery_tests {
     use super::range_bearing;

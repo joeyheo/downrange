@@ -29,6 +29,7 @@ name = "engine"
 rate_hz = 20
   [[packet.field]]
   name = "rpm"
+  label = "Engine speed"
   type = "u16"
   unit = "rpm"
   limit = { warn_high = 13000.0, alarm_high = 13800.0 }

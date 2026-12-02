@@ -105,7 +105,9 @@ row_height = 48.0
   title = "Spaceport America, New Mexico"
   lat = "gps.lat"
   lon = "gps.lon"
+  alt = "gps.alt"
   tiles = "tiles"
+  impact = true
   centre = [32.9445, -106.9144]
   radius_m = 1800.0
   span = [6, 8]
@@ -165,8 +167,51 @@ row_height = 48.0
   lat = "gps.lat"
   lon = "gps.lon"
   alt = "gps.alt"
+  channel = "flight.state"
   span = [3, 4]
   at = [9, 12]
+
+[[page]]
+name = "Recovery"
+columns = 12
+row_height = 48.0
+
+  [[page.widget]]
+  kind = "map"
+  title = "Ground track and impact point"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  alt = "gps.alt"
+  tiles = "tiles"
+  impact = true
+  centre = [32.9445, -106.9144]
+  radius_m = 1800.0
+  span = [7, 16]
+  at = [0, 0]
+
+  [[page.widget]]
+  kind = "trajectory"
+  title = "From the side"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  alt = "gps.alt"
+  channel = "flight.state"
+  impact = true
+  side = true
+  span = [5, 8]
+  at = [7, 0]
+
+  [[page.widget]]
+  kind = "trajectory"
+  title = "In three dimensions"
+  lat = "gps.lat"
+  lon = "gps.lon"
+  alt = "gps.alt"
+  channel = "flight.state"
+  impact = true
+  quat = ["att.qw", "att.qx", "att.qy", "att.qz"]
+  span = [5, 8]
+  at = [7, 8]
 
 [[page]]
 name = "Trends"

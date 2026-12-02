@@ -31,6 +31,7 @@ name = "inverter"
 rate_hz = 20
   [[packet.field]]
   name = "motor_rpm"
+  label = "Motor speed"
   type = "f32"
   unit = "rpm"
   limit = { warn_high = 6000.0, alarm_high = 6500.0 }

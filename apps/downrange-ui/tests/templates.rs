@@ -27,7 +27,14 @@ fn every_template_layout_loads_and_names_only_real_channels() {
         };
         assert_eq!(layout.missing(&hello), Vec::<String>::new(), "{}", t.id);
         // Three pages, except where a competition's rules forbid tabs: then everything is on one.
-        let pages = if layout.ui.tabs { 3 } else { 1 };
+        // The race cars have a fourth for laps, and the rocket one for recovery.
+        let pages = if !layout.ui.tabs {
+            1
+        } else if ["fsae", "fsae-ev", "baja", "rocket"].contains(&t.id) {
+            4
+        } else {
+            3
+        };
         assert_eq!(layout.pages.len(), pages, "{}", t.id);
         let first = &layout.pages[0];
         assert!(first.widgets.len() >= 9, "{}: the first page is the whole picture", t.id);

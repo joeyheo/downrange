@@ -74,6 +74,9 @@ pub enum Kind {
     Horizon,
     /// Where a satellite is in the sky above the ground station: azimuth around, elevation in.
     Sky,
+    /// Laps against distance round the lap: a list of laps with sector times, the time gained
+    /// or lost on one lap against another, and channels such as speed and throttle for both.
+    Laps,
 }
 
 /// A symbol on a schematic.
@@ -420,6 +423,31 @@ pub struct Widget {
     /// sky: azimuth and elevation channels in degrees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angles: Option<Vec<String>>,
+    /// map: colour the path by this channel, with a legend in its unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_by: Option<String>,
+    /// map: heading channel in degrees from north, for the arrow on the vehicle. Without it
+    /// the arrow points along the last stretch of the path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    /// map, laps: the lap counter channel. Laps run from where it goes up to where it goes up
+    /// again. On a map it marks the line and the sectors and fades laps before this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lap: Option<String>,
+    /// map, laps: the car's own time-into-lap channel, seconds. Crossings are then timed as
+    /// well as the car times them, not only as often as the counter is sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lap_timer: Option<String>,
+    /// map, laps: where sectors end, as shares of the lap. Default [0.333, 0.667], three sectors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sectors: Option<Vec<f64>>,
+    /// map, trajectory: show the instantaneous impact point worked out from the fixes, and how
+    /// it moved. Needs `alt`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub impact: bool,
+    /// trajectory: open in the side view, height against distance from the pad.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub side: bool,
 }
 
 impl Widget {
@@ -458,6 +486,13 @@ impl Widget {
             station: None,
             clocks: Vec::new(),
             angles: None,
+            color_by: None,
+            heading: None,
+            lap: None,
+            lap_timer: None,
+            sectors: None,
+            impact: false,
+            side: false,
         }
     }
     pub fn on(mut self, channel: &str) -> Self {
@@ -737,6 +772,17 @@ impl Layout {
                         Err(format!("page '{}': a {:?} widget needs {what}", p.name, w.kind).to_lowercase())
                     }
                 };
+                if w.impact && w.alt.is_none() {
+                    return Err(format!("page '{}': the impact point needs alt = \"...\" as well as lat and lon", p.name));
+                }
+                if let Some(sp) = &w.sectors {
+                    if sp.len() > 11 || sp.iter().any(|x| !(*x > 0.0 && *x < 1.0)) || sp.windows(2).any(|x| x[1] <= x[0]) {
+                        return Err(format!(
+                            "page '{}': sectors must be shares of the lap between 0 and 1, rising, such as [0.33, 0.67]",
+                            p.name
+                        ));
+                    }
+                }
                 match w.kind {
                     Kind::Value | Kind::Gauge | Kind::Light | Kind::Stat | Kind::Bar => need(w.channel.is_some(), "channel = \"...\"")?,
                     // A timeline without a channel shows the planned sequence alone.
@@ -748,6 +794,11 @@ impl Layout {
                     Kind::Sky => need(w.angles.as_ref().is_some_and(|a| a.len() == 2), "angles = [azimuth, elevation]")?,
                     Kind::Table | Kind::Plot => need(!w.channels.is_empty(), "channels = [...]")?,
                     Kind::Map => need(w.lat.is_some() && w.lon.is_some(), "lat and lon")?,
+                    Kind::Laps => {
+                        need(w.lat.is_some() && w.lon.is_some(), "lat and lon")?;
+                        need(w.lap.is_some(), "lap = \"<lap counter channel>\"")?;
+                        need(!w.channels.is_empty(), "channels = [...] to compare, such as speed")?;
+                    }
                     Kind::Trajectory | Kind::Globe => need(w.lat.is_some() && w.lon.is_some() && w.alt.is_some(), "lat, lon and alt")?,
                     Kind::Attitude => need(w.quat.is_some(), "quat = [w, x, y, z]")?,
                     Kind::Text => need(w.text.is_some(), "text = \"...\"")?,
@@ -847,7 +898,12 @@ impl Layout {
         for p in &self.pages {
             for w in &p.widgets {
                 let items = w.items.iter().filter_map(|i| i.channel.clone());
-                let singles = [&w.channel, &w.lat, &w.lon, &w.alt].into_iter().flatten().cloned().chain(items);
+                let singles = [&w.channel, &w.lat, &w.lon, &w.alt, &w.color_by, &w.heading, &w.lap, &w.lap_timer]
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .chain(items)
+                    .chain(w.angles.iter().flatten().cloned());
                 let quats = w.quat.iter().flatten().cloned();
                 let lists = w.channels.iter().filter(|c| !c.ends_with(".*")).cloned();
                 for name in singles.chain(quats).chain(lists) {

@@ -3,9 +3,11 @@ pub mod asrun;
 pub mod files;
 pub mod geo;
 pub mod i18n;
+pub mod impact;
 // The daemon in a browser tab, and what feeds it there. Built for the browser, and for tests.
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod intab;
+pub mod laps;
 pub mod layout;
 pub mod link;
 pub mod mesh;
