@@ -188,6 +188,9 @@ jobs:
           esac
           mkdir -p dist && cp validation-*.txt dist/
           shopt -s nullglob
-          files=(dist/downrange-"$TAG"-*.tar.gz dist/downrange-"$TAG"-*.zip dist/downrange-"$TAG"-sbom.cdx.json dist/SHA256SUMS-*.txt dist/validation-*.txt)
+          files=(dist/downrange-"$TAG"-*.tar.gz dist/downrange-"$TAG"-*.zip dist/SHA256SUMS-*.txt dist/validation-*.txt)
+          # Only the Linux job makes the bill of materials. It's a plain path, not a pattern, so
+          # nullglob wouldn't drop it where it's missing, and ls would fail the Mac and Windows jobs.
+          if [ -f "dist/downrange-$TAG-sbom.cdx.json" ]; then files+=("dist/downrange-$TAG-sbom.cdx.json"); fi
           ls -l "${files[@]}"
           gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
