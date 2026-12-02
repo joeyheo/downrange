@@ -1,12 +1,12 @@
 <!-- title: Downrange: mission control for rockets, race cars, satellites and test stands -->
-<!-- description: Open-source mission control and telemetry software. Live values, limits, a planned sequence, clocks, procedures and replay for rockets, engine test stands, CubeSats, CanSats, Formula SAE, Baja and solar cars, balloons, drones and lab rigs. Reads serial, UDP, CAN, Modbus and CSV logs. Runs offline on Windows, macOS and Linux. -->
+<!-- description: Open-source mission control and telemetry software. Live values, limits, a planned sequence, clocks, procedures and replay for rockets, engine test stands, CubeSats, CanSats, Formula SAE, Baja and solar cars, balloons, drones and lab rigs. A ground station for live telemetry over serial, UDP, CAN and Modbus, with CSV logs for afterwards. Runs offline on Windows, macOS and Linux. -->
 <section class="hero">
   <canvas class="scene" data-fill="1" data-ground="110" data-fade="none" data-tow="tow" aria-label="A pixel drawing of a desert launch range at dawn: a plane tows a banner across the sky, a rocket lifts off its pad, an engine fires on a test stand, a drone flies over the range, a CanSat drifts down under its parachute, a race car laps the track in front, satellites cross the sky and a ground station dish follows them." role="img"></canvas>
   <a class="tow" id="tow" href="https://www.olin.edu/">Proudly made by an Oliner</a>
   <div class="wrap">
     <div>
       <h1>Mission control for whatever your team builds</h1>
-      <p class="lede">Rockets and engine test stands. CubeSats and CanSats. Formula SAE, Baja and solar cars. Balloons, drones and lab rigs. Downrange shows the telemetry live, checks it against your limits, puts the whole sequence on screen before it happens and ticks off the procedure as it goes. <b>It runs on a laptop in the field, with no account and no internet.</b></p>
+      <p class="lede">Rockets and engine test stands. CubeSats and CanSats. Formula SAE, Baja and solar cars. Balloons, drones and lab rigs. Downrange is the ground station for your test or flight. Plug in your radio or serial port, and it shows the telemetry live, checks it against your limits, puts the whole sequence on screen before it happens and ticks off the procedure as it goes. <b>It runs on a laptop in the field, with no account and no internet.</b></p>
       <div class="get">
         <a class="go" id="get-main" href="{{root}}download/" data-mac="{{dl_macos}}" data-mac-intel="{{dl_macos_intel_ready}}" data-win="{{dl_windows}}" data-linux="{{dl_linux}}" data-web="{{root}}app/">Download<small>v{{version}}</small></a>
         <span class="alt"><a href="{{root}}app/">Try it in your browser</a><a href="{{root}}download/">Other systems</a><a href="{{repo}}">Source</a></span>
@@ -34,7 +34,7 @@
     </div>
     <ol class="steps">
       <li><h3>See one working</h3><p>Thirteen templates, from a real rocket flight to a CanSat ground station. Each has pages, limits, a planned sequence, clocks and a procedure.</p></li>
-      <li><h3>Bring your own data</h3><p>Drop a CSV log on the window, or point a workspace at your serial port or UDP port. Your vehicle code doesn't change.</p></li>
+      <li><h3>Connect your vehicle</h3><p>Point a workspace at your serial port, UDP port, CAN bus or ground station radio, and go live. Your vehicle code doesn't change. Logs from earlier tests come in as CSV.</p></li>
       <li><h3>Make it yours</h3><p>Move, resize and add widgets, set limits, add clocks, then save the layout. It's a plain text file you can keep in git.</p></li>
     </ol>
   </div>
@@ -60,7 +60,7 @@
       </div>
       <div>
         <div role="tabpanel" id="p-rocket" aria-labelledby="t-rocket">
-          <figure class="screen" data-live="{{root}}app/?embed&amp;start=20#template-rocket" data-full="{{root}}app/#template-rocket" data-name="sounding rocket"><img src="{{root}}img/template-rocket.png" width="1600" height="942" loading="lazy" alt="Sounding rocket console 30 seconds after liftoff, under the drogue: flight computer state, ground track, the flight sequence with apogee just passed, height, vertical speed, acceleration and igniter voltage plots, and a simulated attitude view."></figure>
+          <figure class="screen" data-live="{{root}}app/?embed&amp;start=20#template-rocket" data-full="{{root}}app/#template-rocket" data-name="sounding rocket"><img src="{{root}}img/template-rocket.png" width="1600" height="942" loading="lazy" alt="Sounding rocket console 38 seconds after liftoff, under the drogue: flight computer state, ground track, the flight sequence with apogee just passed, height, vertical speed, acceleration and igniter voltage plots, and a simulated attitude view."></figure>
           <ul class="onscreen">
             <li>The flight computer's own log, played as if live</li>
             <li>The sequence from liftoff to landing, visible before it happens</li>
@@ -198,9 +198,9 @@
   <div class="wrap">
     <div class="pair">
       <div>
-        <h2>Bring the data you already have</h2>
-        <p>Drop a CSV log from your flight computer, data logger or DAQ onto Downrange. It reads the columns, guesses names, units and what each one measures, tells you how sure it is, and builds the pages. <b>You check its work before anything is written.</b></p>
-        <p>For live data, pipe any program's output into <code>downrange-feed</code>. It reads serial ports and lines of CSV, JSON or key=value, a car's CAN bus, and LabJack or other Modbus devices, so your vehicle code doesn't change.</p>
+        <h2>Connect your vehicle and go live</h2>
+        <p>Downrange reads what your vehicle already sends: lines of CSV, JSON or key=value over a serial port, binary packets over UDP, a car's CAN bus, a LabJack or other Modbus device, or an Altus Metrum or APRS ground station radio. Describe the packets once in <code>mission.toml</code>, and your vehicle code doesn't change. <b>It only listens. It never sends the vehicle a command.</b></p>
+        <p>Going live records every packet raw, so the run can be replayed exactly afterwards. Logs from earlier tests come in as CSV: Downrange guesses names and units, tells you how sure it is, and you check its work before anything is written.</p>
       </div>
       <div>
         <div class="winlabel">terminal</div>
@@ -216,12 +216,6 @@ downrange-feed --mission mission.toml \
       </div>
     </div>
     <div class="ways">
-      <div>
-        <h3>A log file</h3>
-        <p>Drop a CSV on the start screen. Downrange proposes the mission file and pages, with a reason for every guess. Then replay it at any speed.</p>
-        <div class="term"><pre><span class="p">$ </span>downranged import hotfire.csv \
-    --out my-stand</pre></div>
-      </div>
       <div>
         <h3>A serial port or text stream</h3>
         <p>Put the port in the workspace once. <code>downrange open</code> starts the reader with the console, and maps your names onto the mission's.</p>
@@ -253,8 +247,14 @@ rate_hz = 50
   type = "f32"
   unit = "kPa"</pre></div>
       </div>
+      <div>
+        <h3>A log file</h3>
+        <p>Drop a CSV on the start screen. Downrange proposes the mission file and pages, with a reason for every guess. Then replay it at any speed.</p>
+        <div class="term"><pre><span class="p">$ </span>downranged import hotfire.csv \
+    --out my-stand</pre></div>
+      </div>
     </div>
-    <p style="margin-top:1.6rem"><a href="{{root}}docs/first-run/">Starting from a file you have</a> &nbsp; <a href="{{root}}docs/workspaces/">Live input in a workspace</a> &nbsp; <a href="{{root}}docs/mission-file/">The mission file</a></p>
+    <p style="margin-top:1.6rem"><a href="{{root}}docs/workspaces/">Live input in a workspace</a> &nbsp; <a href="{{root}}docs/mission-file/">The mission file</a> &nbsp; <a href="{{root}}docs/ground-devices/">Ground devices</a> &nbsp; <a href="{{root}}docs/first-run/">Starting from a log you have</a></p>
   </div>
 </section>
 
@@ -273,7 +273,7 @@ rate_hz = 50
           <div><small>FLIGHT TIME</small><b class="met">T+00:00:32</b></div>
           <div><small>NEXT · MAIN</small><b>00:02:06</b></div>
         </div>
-        <figure class="screen" style="margin-top:1rem"><img src="{{root}}img/detail-sequence.png" width="628" height="144" loading="lazy" alt="The sequence timeline of a hot fire: each step named with its planned time, the ones done filled in, a line at now, and the state the stand really reported underneath."></figure>
+        <figure class="screen" style="margin-top:1rem"><img src="{{root}}img/detail-sequence.png" width="608" height="134" loading="lazy" alt="The sequence timeline of a hot fire: each step named with its planned time, the ones done filled in, a line at now, and the state the stand really reported underneath."></figure>
       </div>
     </div>
   </div>
@@ -299,9 +299,9 @@ rate_hz = 50
       <p>Several of these came straight from tester feedback: thicker lines for reading outside, limits you can set yourself, and a procedure the next crew can follow.</p>
     </div>
     <div class="figures">
-      <figure class="screen"><img src="{{root}}img/detail-alarm.png" width="1000" height="560" loading="lazy" alt="Console with an amber warning band across the top naming the channel and value out of limits."><figcaption><b>Limits that shout</b>Past a warning level, a band across the top names the channel and its value. Quiet colours the rest of the time.</figcaption></figure>
+      <figure class="screen"><img src="{{root}}img/detail-alarm.png" width="1000" height="560" loading="lazy" alt="Console with a red alarm band across the top naming the channel and value out of limits."><figcaption><b>Limits that shout</b>Past a warning level, a band across the top names the channel and its value. Quiet colours the rest of the time.</figcaption></figure>
       <figure class="screen"><img src="{{root}}img/detail-limits.png" width="1000" height="560" loading="lazy" alt="The limits window with alarm and warning boxes for each channel."><figcaption><b>Set limits while it runs</b>Warning and alarm levels per channel, applied within a second.</figcaption></figure>
-      <figure class="screen"><img src="{{root}}img/replay.png" width="1600" height="660" loading="lazy" alt="An imported hot-fire log replaying with replay controls in the top bar."><figcaption><b>Replay any run</b>Recorded raw, replayed through the same checks. Export to CSV or a one-file HTML report.</figcaption></figure>
+      <figure class="screen"><img src="{{root}}img/replay.png" width="1600" height="942" loading="lazy" alt="The rocket's flight log replaying on its Trends page, with the playback bar at the bottom."><figcaption><b>Replay any run</b>Recorded raw, replayed through the same checks. Export to CSV or a one-file HTML report.</figcaption></figure>
       <figure class="screen"><img src="{{root}}img/detail-edit.png" width="1000" height="560" loading="lazy" alt="Edit mode: every widget has buttons to move, resize, edit or remove it."><figcaption><b>Lay it out your way</b>Drag widgets to any cell, resize them, add pages.</figcaption></figure>
       <figure class="screen"><img src="{{root}}img/detail-outdoors.png" width="1000" height="560" loading="lazy" alt="A console in the light outdoor preset with larger text and thicker lines."><figcaption><b>Readable outdoors</b>A light theme with larger text and thicker lines.</figcaption></figure>
       <figure class="screen"><img src="{{root}}img/detail-browser.png" width="1000" height="560" loading="lazy" alt="The browser console showing a hot-fire replay."><figcaption><b>A second screen in a browser</b>Most of the console in a web page served from the same computer.</figcaption></figure>

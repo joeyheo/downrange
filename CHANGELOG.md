@@ -51,6 +51,7 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - `priority` on a widget (1 to 3) and `scroll` under `[ui]` ("Let pages scroll" in Settings). See "Changed" for what they do.
 
 ### Changed
+- The README, the website and the start screen lead with using Downrange as the ground station for a live test or flight: describe the packets, say where they come from, go live. The README has the steps and a table of every way in with how far each has been tried. CSV import comes after, for logs from earlier tests. The README's top image is the sounding rocket under the drogue, and its other screenshots are retaken.
 - The console has a new look, worked out from the guidance for operator displays rather than web dashboards, and written down in [docs/23-design.md](docs/23-design.md) with its sources:
   - Grey surfaces (charcoal on the dark theme, mid grey on the light) instead of near-black, as ISA-101 and the ASM Consortium's high-performance HMI guidance ask. Normal states are drawn without colour: the in-limits part of a gauge is grey, "all channels in range" is plain text, and LIVE is an outline with a small lit dot.
   - Red and amber mean a limit and nothing else. Plot series no longer use orange, green or yellow, and the colour painted along a lap goes violet to blue to near white instead of blue to yellow to red.
@@ -87,6 +88,9 @@ Versions before 1.0 may change the mission file, the recording layout and the cl
 - A planned sequence no longer stops when a state it waits for lasts a single packet and is missed, at 1 Hz or when that packet is lost. When a later step's event happens first, the steps before it that wait on events are marked as passed at that moment. Steps that go by time are never jumped over.
 - The same sequence also stalled when data came in faster than the screen was drawn, as when the website's console catches up to its start time: the look that started one step could be the last before a later event. A later condition that is false in the sample that starts a step now counts as seen false.
 - `downrange new --help` prints the usage instead of making a workspace called "workspace".
+- A widget could only be 12 rows tall, though four templates lay out maps 15 or 16 rows tall on pages with short rows. The rocket's Recovery map stopped three quarters of the way down with empty space under it. Rows now go to 64, in the layout and in the edit-mode controls.
+- Range-ring labels on a map move to another side of the ring instead of being cut off at the map's edge, and the side view's event labels (LANDED) sit left of their point near the right edge.
+- The test stand's "LOX line chilled" step ticked itself when the Chill step started, with the line still at 15 C. It now ticks when the line reads -150 C or colder.
 
 ## 0.3.0-alpha.2
 

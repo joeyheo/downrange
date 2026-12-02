@@ -324,6 +324,10 @@ fn window_size() -> [f32; 2] {
 }
 
 /// The smallest and largest window the workstation allows, in points.
+/// The most rows one widget can span. Columns stop at 12; rows go further, because a page
+/// with short rows (`row_height`) needs tall spans to give a map or a plot its height.
+pub const MAX_ROWS: usize = 64;
+
 pub const MIN_WINDOW: [f32; 2] = [640.0, 420.0];
 pub const MAX_WINDOW: [f32; 2] = [7680.0, 4320.0];
 
@@ -796,7 +800,8 @@ impl Page {
                 } else {
                     w.span[0].clamp(1, columns)
                 };
-                let rows = w.span[1].clamp(1, 12);
+                // Rows aren't capped at 12 like columns: a page with short rows needs tall spans.
+                let rows = w.span[1].clamp(1, MAX_ROWS);
                 let mut row = at.map_or(0, |a| a[1].min(500));
                 let only = at.map(|a| a[0].min(columns - cols));
                 let cell = 'search: loop {
@@ -1438,6 +1443,30 @@ columns = 3
                 assert!(apart, "{a:?} overlaps {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_tall_widget_keeps_its_rows_beyond_twelve() {
+        // The rocket's Recovery page: a map 16 rows tall beside two 8-row widgets. Rows used to
+        // stop at 12, so the map ended three quarters of the way down with nothing under it.
+        let at = |c, r, x, y| Widget {
+            at: Some([x, y]),
+            ..Widget::new(Kind::Alarms).span(c, r)
+        };
+        let page = Page {
+            name: "p".into(),
+            menu: None,
+            columns: 12,
+            row_height: 48.0,
+            widgets: vec![at(7, 16, 0, 0), at(5, 8, 7, 0), at(5, 8, 7, 8)],
+        };
+        let (cells, rows) = page.place();
+        assert_eq!((cells[0].rows, rows), (16, 16));
+        assert_eq!(
+            cells[0].row + cells[0].rows,
+            cells[2].row + cells[2].rows,
+            "the map and the right column end together"
+        );
     }
 
     #[test]

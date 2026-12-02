@@ -1834,7 +1834,7 @@ impl App {
                     ui.add(egui::DragValue::new(&mut w.span[0]).range(1..=12));
                     ui.end_row();
                     ui.label(tr("Rows"));
-                    ui.add(egui::DragValue::new(&mut w.span[1]).range(1..=12));
+                    ui.add(egui::DragValue::new(&mut w.span[1]).range(1..=layout::MAX_ROWS));
                     ui.end_row();
                     ui.label(tr("When space runs out"));
                     ui.horizontal(|ui| {

@@ -1,16 +1,58 @@
 # Downrange
 
-**Mission control for rockets, engine test stands, small satellites, CanSats, student race cars, balloons, drones and lab rigs. Open source (AGPL-3.0).**
+**A ground station for rockets, engine test stands, small satellites, CanSats, student race cars, balloons, drones and lab rigs. Open source (AGPL-3.0).**
 
 [Website](https://downrange.site/) | [Download](https://downrange.site/download/) | [Try it in your browser](https://downrange.site/app/) | [Docs](https://downrange.site/docs/) | [How it compares](https://downrange.site/compare/) | [Feedback](https://github.com/joeyheo/downrange/issues/new/choose)
 
-![The engine test stand console after a firing: P&ID with live values, thrust and pressure plots, the sequence timeline and a procedure panel](docs/img/template-stand.png)
+![The sounding rocket console 38 s into a real flight, under the drogue: flight computer state, ground track and impact point on aerial imagery of Spaceport America, the flight sequence, height, vertical speed and igniter plots, and a procedure that ticks itself](docs/img/template-rocket.png)
 
-Downrange shows telemetry live, checks it against your limits, walks the crew through the procedure and records everything for replay. It decodes vehicle telemetry from a schema file, and runs an analysis layer beside it that keeps four things apart: what was **measured**, what is **estimated**, what is **predicted**, and what a monitor has **flagged**, each with its evidence and uncertainty.
+Downrange is what you run on the laptop at the pad, the test cell or the trackside. Describe your vehicle's packets once in a mission file, plug in its radio, serial port, network link, CAN bus or DAQ, and run the test or flight from it. It shows the telemetry live, checks it against your limits, walks the crew through the procedure and records every packet raw. Afterwards the same console replays the run, and logs you already have come in as CSV.
+
+Beside the live data it runs an analysis layer that keeps four things apart: what was **measured**, what is **estimated**, what is **predicted**, and what a monitor has **flagged**, each with its evidence and uncertainty.
 
 It runs entirely offline. There is no account, no licence server and no cloud service.
 
 Status: **0.3.0-alpha.2, early preview.** For evaluation and feedback. Used on Linux x86-64 and macOS (Apple silicon) with simulated telemetry and one real flight's log played back. The Windows build is cross-compiled and hasn't been run on Windows yet. It is not certified, hasn't been used during a real flight or test, and must not be used to make safety decisions about a vehicle.
+
+## Use it as your ground station
+
+1. **Start from the closest template.** `downrange new --template rocket --name my-rocket`, or pick one on the start screen. You get a workspace folder with a console laid out for that kind of vehicle.
+2. **Describe your telemetry** in the workspace's `mission.toml`: packets, field types, byte order, units, calibration, named states and limits. No code, and no rebuild. If you already have a CAN DBC or an XTCE file, `downranged dbc` and `downranged xtce` write the mission for you. [The mission file](docs/11-mission-file.md).
+3. **Say how it arrives** in `workspace.toml`, in place of the template's `simulator` line. For a flight computer or Arduino that prints lines over USB serial:
+
+   ```toml
+   [input]
+   source = "serial"                 # serial, tcp, udp or file
+   address = "/dev/tty.usbmodem101"
+   baud = 115200
+   format = "csv"                    # csv, json, or kv for name=value pairs
+   ```
+
+   "Connect a device" on the start screen writes this for you. [Live input](docs/18-workspaces.md#connecting-your-own-data).
+4. **Go live.** `downrange open my-rocket --live`, or "Go live" on the start screen. It starts the daemon and the feed, records every packet to `live-<time>.mcap`, and opens the console.
+
+The ways in, and how far each has been tried:
+
+| Your link | How Downrange reads it | Tried with |
+|---|---|---|
+| Binary packets over UDP, your own or an existing system's | The mission file's packets, with Downrange's framing or your raw one. Nothing changes on the vehicle ([example](examples/custom-udp)) | Simulated senders and the test suite |
+| Text lines over serial, TCP, UDP or a growing file: CSV, JSON or `name=value` | `downrange-feed`, set up by `[input]` | Simulated senders; not yet real serial hardware |
+| Altus Metrum TeleMega or TeleMetrum, through a TeleDongle | `device = "altos"`, no mission file to write ([ground devices](docs/22-ground-devices.md)) | The published format; not yet a real TeleDongle |
+| A GPS tracker sending APRS, through Dire Wolf or a KISS TNC | `device = "aprs"` | A fake Dire Wolf end to end; not yet a real TNC |
+| CAN bus | A mission made from your DBC; frames from `candump`, live on Linux with `candump -L can0` | candump logs; not a CAN interface directly |
+| CCSDS space packets | A mission made from your XTCE file | The test suite |
+| A LabJack, a PLC or a meter over Modbus TCP | `source = "modbus"`, read only | A simulated device; not yet a real T7 |
+| A serial port from the browser version | Web Serial in Chrome or Edge, text lines and ground devices | Headless Chrome with a simulated port |
+
+None of these send anything to the vehicle. Downrange listens and records; it can't command.
+
+## On the day
+
+| | |
+|---|---|
+| ![A red alarm band naming the channel and value out of limits, during the drogue descent](docs/img/detail-alarm.png) **Limits that shout.** Past a warning level, a band across the top names the channel and value. Set limits in the app; they apply within a second. | ![The procedure panel beside the plots](docs/img/detail-procedure.png) **Procedures beside the data.** Steps the next crew can follow, each showing the value it depends on. |
+| ![Edit mode with per-widget controls](docs/img/detail-edit.png) **Lay it out your way.** Drag widgets to any grid cell, resize, add pages. Layouts are plain text files. | ![The outdoor preset: light theme, larger text](docs/img/detail-outdoors.png) **Readable outdoors.** A light preset with larger text and thicker lines for a laptop in the sun. |
+| ![The sequence timeline of a hot fire](docs/img/detail-sequence.png) **See what's coming.** The whole sequence is on screen before it starts, each step with its planned time, and a line at now moves along it. Clocks for UTC, site time, T- and T+, L- and T-time with holds, the next step, time in step and data age: add and remove them as you like. | ![A held display](docs/img/detail-hold.png) **Nothing moves under your hand.** While operating, plots don't zoom, pan or scroll, every axis says what it measures, and the page fits the window. Hold (Space) freezes the display at that instant while recording goes on. Analyze mode gives the pointer back. |
 
 ## Thirteen templates to start from
 
@@ -18,7 +60,7 @@ Each is a whole console: pages, limits, a planned sequence, clocks and a procedu
 
 | | |
 |---|---|
-| ![Sounding rocket under the drogue, 32 s after liftoff](docs/img/template-rocket.png) **Sounding rocket, on a real flight.** Prometheus, by the Western Engineering Rocketry Team, at Spaceport America Cup 2022, from its own TeleMega log: flight computer state, the sequence from liftoff to landing, height, vertical speed, acceleration, igniter voltages, ground track. The attitude is simulated, because the logger's gyro data was unusable. | ![Engine test stand during the firing](docs/img/template-stand.png) **Engine test stand.** P&ID with live pressures and valve states, the hot-fire sequence from pressurisation to safing, thrust and chamber pressure against redlines, a procedure that ticks itself as each step happens, and a run log. A training run: each hot-fire after the first trips a different limit (a hard start, a hot nozzle, regulator creep). |
+| ![The rocket's Recovery page under the drogue: ground track and predicted impact point on Spaceport America, the flight from the side and in 3-D](docs/img/recovery.png) **Sounding rocket, on a real flight.** Prometheus, by the Western Engineering Rocketry Team, at Spaceport America Cup 2022, from its own TeleMega log: flight computer state, the sequence from liftoff to landing, height, vertical speed, acceleration, igniter voltages, ground track. The attitude is simulated, because the logger's gyro data was unusable. | ![Engine test stand during the firing](docs/img/template-stand.png) **Engine test stand.** P&ID with live pressures and valve states, the hot-fire sequence from pressurisation to safing, thrust and chamber pressure against redlines, a procedure that ticks itself as each step happens, and a run log. A training run: each hot-fire after the first trips a different limit (a hard start, a hot nozzle, regulator creep). |
 | ![CubeSat pass at 62 degrees elevation](docs/img/template-pass.png) **CubeSat ground pass.** A sky plot of the pass over the station, AOS to LOS on a timeline, signal, range and Doppler at 437.2 MHz, and the beacon's battery and temperatures, heard only while locked. | ![Thermal vacuum test at the hot plateau](docs/img/template-tvac.png) **Thermal vacuum test.** Chamber pressure on a log scale, the hot and cold plateaus with a dwell clock, thermocouples against the unit's qualification limits, the pumps on a schematic. |
 | ![High-altitude balloon climbing through 3 km](docs/img/template-balloon.png) **High-altitude balloon.** Release, burst near 31 km and landing on one timeline, altitude, vertical speed, air pressure and temperature from the standard atmosphere, the radio link, the track for the chase team. | ![Survey drone flying its pattern](docs/img/template-drone.png) **Survey drone.** An attitude indicator, the lawnmower survey on a map, height, battery, current and RC signal, tilt and battery limits. |
 | ![Satellite with globe, attitude and ground track](docs/img/template-satellite.png) **Satellite.** Orbit on a globe and a map, attitude in 3-D, power mode, eclipse, battery and panel temperature. Runs 60 times faster than real time. | ![Pump loop with its system diagram](docs/img/template-loop.png) **Pump loop.** A system diagram drawn from a system definition file, each part's data state, and model checks that flag a drifting sensor. |
@@ -33,14 +75,11 @@ Five more are for student competition teams. They have the channels those teams 
 
 Maps show satellite imagery kept on your computer, so they work with no network. The map templates ship theirs (USGS imagery, public domain, 2.6 MB for all of them), and the globe has a picture of the Earth built in. More, Map imagery... downloads any other area once, or adds imagery you already have (a PMTiles pack, or a tile folder from QGIS or gdal2tiles). The download runs `downrange-tiles`, a separate program; the console itself has no HTTP client.
 
-## What it's for
+## After the run
 
 | | |
 |---|---|
-| ![The import screen for a hot-fire CSV](docs/img/csv-proposal.png) **Bring a log you already have.** Drop a CSV on the start screen. Downrange proposes names, units and pages, with a reason for each guess, and you check it before anything is written. | ![An imported hot-fire log replaying](docs/img/replay.png) **Replay any run.** Recorded raw, replayed through the same decoder and checks. Pause, 0.25x to 16x, skip ahead. Export to CSV or a one-file HTML report. |
-| ![Amber warning band naming the channel out of limits](docs/img/detail-alarm.png) **Limits that shout.** Past a warning level, a band across the top names the channel and value. Set limits in the app; they apply within a second. | ![The procedure panel beside the plots](docs/img/detail-procedure.png) **Procedures beside the data.** Steps the next crew can follow, each showing the value it depends on. |
-| ![Edit mode with per-widget controls](docs/img/detail-edit.png) **Lay it out your way.** Drag widgets to any grid cell, resize, add pages. Layouts are plain text files. | ![The outdoor preset: light theme, larger text](docs/img/detail-outdoors.png) **Readable outdoors.** A light preset with larger text and thicker lines for a laptop in the sun. |
-| ![The sequence timeline and the clock strip](docs/img/detail-sequence.png) **See what's coming.** The whole sequence is on screen before it starts, each step with its planned time, and a line at now moves along it. Clocks for UTC, site time, T- and T+, L- and T-time with holds, the next step, time in step and data age: add and remove them as you like. | ![A held display](docs/img/detail-hold.png) **Nothing moves under your hand.** While operating, plots don't zoom, pan or scroll, every axis says what it measures, and the page fits the window. Hold (Space) freezes the display at that instant while recording goes on. Analyze mode gives the pointer back. |
+| ![The import screen for a hot-fire CSV](docs/img/csv-proposal.png) **Bring logs from before.** Drop a CSV on the start screen. Downrange proposes names, units and pages, with a reason for each guess, and you check it before anything is written. | ![The rocket's flight log replaying on its Trends page, with the playback bar at the bottom](docs/img/replay.png) **Replay any run.** Recorded raw, replayed through the same decoder and checks. Pause, 0.25x to 16x, skip ahead. Export to CSV or a one-file HTML report. |
 
 ![Live workstation during a simulated flight with an injected accelerometer bias](docs/img/ui-analysis-coast.png)
 
@@ -61,7 +100,7 @@ The builds aren't signed yet, so Windows and macOS warn the first time. The `REA
 
 Or [try it in your browser](https://downrange.site/app/) with nothing to install: the same console, with the daemon's code running in the tab. Templates, your CSV logs and recordings, a serial port or ground device in Chrome or Edge, limits, layout editing, the procedure's as-run record and recording. What it can't do yet is in [the web version](docs/17-web-version.md).
 
-The start screen shows the thirteen templates with a picture of each. Click one to see it large, then open it. Each opens with data flowing, so there's something live in a few seconds. Then try your own data: drop a CSV log on the start screen and Downrange proposes a mission file and dashboards from it ([docs/16-first-run.md](docs/16-first-run.md), [docs/18-workspaces.md](docs/18-workspaces.md)).
+The start screen shows the thirteen templates with a picture of each. Click one to see it large, then open it. Each opens with data flowing, so there's something live in a few seconds. Then connect your own vehicle, as above. To look back at an earlier test first, drop its CSV log on the start screen and Downrange proposes a mission file and dashboards from it ([docs/16-first-run.md](docs/16-first-run.md)).
 
 **Tell me what you think.** The "feedback" button in the app, or [open an issue](https://github.com/joeyheo/downrange/issues/new/choose). The app itself sends nothing anywhere.
 
@@ -176,15 +215,15 @@ All of it is also on the website, easier to read: [downrange.site/docs](https://
 | | |
 |---|---|
 | [Evaluation guide](docs/08-evaluation-guide.md) | Ten-minute demo, supported platforms, connecting your own system, security assumptions, limits |
-| [Starting from a file you have](docs/16-first-run.md) | CSV import, what it guesses and how to tell, page templates, `downrange-feed`, the browser console and its limits |
-| [Workspaces and the start screen](docs/18-workspaces.md) | Templates, live input, limits, procedures, replay controls, moving widgets, updates |
+| [Workspaces and live input](docs/18-workspaces.md) | Templates, connecting your own data over serial, TCP, UDP, Modbus or a ground device, going live, limits, procedures, replay controls, updates |
 | [The web version](docs/17-web-version.md) | The browser console on your own computer, and the static version on the website |
 | [Mission file](docs/11-mission-file.md) | Packets, calibration, bit fields, states, limits, derived channels and the expression language |
+| [Ground devices](docs/22-ground-devices.md) | An APRS tracker through Dire Wolf, or an Altus Metrum flight computer through a TeleDongle, with no mission file to write |
 | [Dashboards](docs/12-dashboards.md) | Editing, operate and analyze modes, holding the display, windows, several vehicles, the widget kinds, maps with imagery, system diagrams, schematics, cameras, branding, your own 3-D model, fonts and colours, window sizes |
 | [T-0, sequences and clocks](docs/20-operations-time.md) | T-0 from a plan or from what happened, the planned sequence, the twelve kinds of clock, procedures that tick themselves, and why plots don't move |
 | [System definition](docs/14-system-definition.md) | Components, ports, connections, checks, requirements, the four outcomes, every validation error |
 | [Model-based monitoring](docs/15-model-based-monitoring.md) | How checks decide, detection against isolation, measured delays and false events, what the numbers are not |
-| [Ground devices](docs/22-ground-devices.md) | An APRS tracker through Dire Wolf, or an Altus Metrum flight computer through a TeleDongle, with no mission file to write |
+| [Starting from a log you have](docs/16-first-run.md) | CSV import, what it guesses and how to tell, page templates, `downrange-feed`, the browser console and its limits |
 | [Static fire report](docs/21-static-fire-report.md) | `downranged hotfire`: the IREC CSV, total impulse, burn time, motor class, Isp and a RASP .eng file from a recording or CSV |
 | [How the console looks](docs/23-design.md) | The rules behind its colours, type and layout, and where they come from: ISA-101, Astro UXDS, the B612 cockpit typeface, motorsport analysis tools |
 | [Plug-ins](docs/13-plugins.md) | Your own estimator or detector as a separate program: the protocol, the failure cases, what it is not |

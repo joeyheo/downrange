@@ -405,13 +405,22 @@ pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &
             } else {
                 format!("{:.1} km", d / 1000.0).replace(".0 km", " km")
             };
-            painter.text(
-                site + Vec2::new(rr * 0.71 + 3.0, -rr * 0.71 - 3.0),
-                Align2::LEFT_BOTTOM,
-                label,
-                mono(10.0),
-                ink.gamma_multiply(0.75),
-            );
+            // On the ring at 45 degrees up and right, or at another diagonal when that one is
+            // off the map, so the label is never cut in half at the edge.
+            let size = painter.layout_no_wrap(label.clone(), mono(10.0), ink).size();
+            let spot = [(1.0, -1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                .into_iter()
+                .find_map(|(sx, sy): (f32, f32)| {
+                    let at = site + Vec2::new(sx * (rr * 0.71 + 3.0), sy * (rr * 0.71 + 3.0));
+                    let align = Align2([
+                        if sx > 0.0 { egui::Align::Min } else { egui::Align::Max },
+                        if sy < 0.0 { egui::Align::Max } else { egui::Align::Min },
+                    ]);
+                    r.contains_rect(align.anchor_size(at, size)).then_some((at, align))
+                });
+            if let Some((at, align)) = spot {
+                painter.text(at, align, label, mono(10.0), ink.gamma_multiply(0.75));
+            }
         }
         // The site the distances are measured from: the pad, the field, home.
         painter.circle_stroke(site, 5.0, Stroke::new(2.0, ink));

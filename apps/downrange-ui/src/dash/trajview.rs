@@ -331,7 +331,13 @@ fn side_view(
     let mut mark = |q: Pos2, text: String, colour: Color32| {
         painter.circle_filled(q, 3.0, colour);
         if placed.iter().all(|o| o.distance(q) > 34.0) {
-            painter.text(q + Vec2::new(5.0, -3.0), Align2::LEFT_BOTTOM, text, prop(10.0), colour);
+            // Right of the point, or left of it when that would run past the widget's edge.
+            let width = painter.layout_no_wrap(text.clone(), prop(10.0), colour).size().x;
+            if q.x + 5.0 + width > r.max.x - 4.0 {
+                painter.text(q + Vec2::new(-5.0, -3.0), Align2::RIGHT_BOTTOM, text, prop(10.0), colour);
+            } else {
+                painter.text(q + Vec2::new(5.0, -3.0), Align2::LEFT_BOTTOM, text, prop(10.0), colour);
+            }
             placed.push(q);
         }
     };

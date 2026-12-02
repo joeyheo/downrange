@@ -360,7 +360,8 @@ when = "prop.fuel_tank_p >= 2200"
 [[procedure]]
 text = "LOX line chilled"
 channel = "temps.lox_line"
-after = "Chill"
+# On the reading, not the clock: the Chill step starts with the line still warm.
+when = "temps.lox_line <= -150"
 
 [[procedure]]
 text = "Fire. Watch chamber pressure"

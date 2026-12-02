@@ -482,7 +482,7 @@ impl Home {
                 });
             });
             ui.label(
-                RichText::new("Telemetry and mission control for rockets, satellites, test stands and anything else that sends data. It runs on this computer and needs no account or network.")
+                RichText::new("A ground station for rockets, satellites, test stands and anything else that sends telemetry. It runs on this computer and needs no account or network.")
                     .size(15.0)
                     .color(TEXT),
             );
@@ -491,7 +491,7 @@ impl Home {
             ui.columns(3, |cols| {
                 for (k, (head, body)) in [
                     ("See one working", "Pick a template below. It opens with data already flowing, so you can see a whole console before you build anything."),
-                    ("Bring your own data", "Drop a CSV log on this window and Downrange proposes the mission file and pages. Or point a workspace at a serial port or a UDP address."),
+                    ("Connect your vehicle", "Point a workspace at its serial port, UDP address, CAN bus or ground station radio, then Go live. Logs from earlier tests: drop the CSV on this window."),
                     ("Make it yours", "Press edit to move, resize and add widgets, set limits and clocks, then save the layout. It is a plain text file."),
                 ]
                 .into_iter()
@@ -587,7 +587,7 @@ impl Home {
             ui.add_space(8.0);
             if let Some(id) = self.gallery.show(
                 ui,
-                "It is copied into a new folder that is yours to change. It opens with data already flowing. To use your own data, open the workspace's mission file, or drop a CSV log on this window.",
+                "It is copied into a new folder that is yours to change. It opens with data already flowing. To connect your own vehicle, describe its packets in the workspace's mission file and say where they come from in workspace.toml.",
             ) {
                 self.use_template(id);
             }
