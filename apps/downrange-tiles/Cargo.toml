@@ -1,0 +1,16 @@
+[package]
+name = "downrange-tiles"
+description = "Download map imagery for an area into a PMTiles pack Downrange reads offline. The only Downrange program that uses the network, and only when you run it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+downrange-maps = { path = "../../crates/downrange-maps" }
+serde_json.workspace = true
+# HTTPS for the download. Allowed in deny.toml for this program only (see `wrappers` there):
+# the console, the daemon and the generator stay without an HTTP client.
+ureq = "3"

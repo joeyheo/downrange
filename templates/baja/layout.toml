@@ -1,5 +1,6 @@
 # Baja SAE: endurance.
-# A simulated Baja car on a made-up dirt loop: the pits, five laps, a refuelling stop with the
+# A simulated Baja car on a lap of the motocross lanes at Budds Creek Motocross Park,
+# Maryland, where Baja SAE Maryland is held (1,291 m, traced from imagery): the pits, five laps, a refuelling stop with the
 # engine off, five more laps. A new run every 30 minutes of vehicle time, played 4 times fast.
 # An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
 
@@ -16,8 +17,8 @@ min_column_width = 84.0
 t0 = 60.0
 t0_when = "lap.state == RACING"
 period_s = 1800.0
-site_zone = "PDT"
-site_utc_offset_h = -7.0
+site_zone = "EDT"
+site_utc_offset_h = -4.0
 
 [[sequence]]
 name = "Pits"
@@ -87,16 +88,16 @@ row_height = 48.0
 
   [[page.widget]]
   kind = "map"
-  title = "Made-up dirt loop, western Nevada"
+  title = "Budds Creek Motocross Park, Maryland"
   lat = "gps.lat"
   lon = "gps.lon"
-  tiles = "tiles"
+  tiles = "imagery.pmtiles"
   color_by = "drive.speed"
   heading = "gps.heading"
   lap = "lap.lap"
   lap_timer = "lap.lap_time"
-  centre = [39.4800, -119.3300]
-  radius_m = 300.0
+  centre = [38.40376, -76.84204]
+  radius_m = 175.0
   span = [6, 8]
   at = [3, 0]
 
@@ -187,13 +188,13 @@ row_height = 48.0
   title = "Speed round the lap"
   lat = "gps.lat"
   lon = "gps.lon"
-  tiles = "tiles"
+  tiles = "imagery.pmtiles"
   color_by = "drive.speed"
   heading = "gps.heading"
   lap = "lap.lap"
   lap_timer = "lap.lap_time"
-  centre = [39.4800, -119.3300]
-  radius_m = 300.0
+  centre = [38.40376, -76.84204]
+  radius_m = 175.0
   span = [4, 9]
   at = [8, 0]
 

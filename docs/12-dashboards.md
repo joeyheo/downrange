@@ -123,7 +123,7 @@ Widgets fill the grid left to right, top to bottom, each in the first free space
 | `sky` | A sky plot from a ground station: north up, zenith in the middle, the pass drawn so far with earlier passes faint. Marks where the newest pass rose (AOS), its highest point and where it set (LOS), and lists their times, azimuths and how long it has been in view. An antenna parked at 0 degrees counts as below the horizon. | `angles = [azimuth, elevation]` |
 | `clock` | Clocks from the console's list, or the ones named. | `clocks = ["dwell", "next"]` |
 | `trajectory` | The flight in 3-D, east, north and up from the pad (the `station`, else the first fix), one scale on all three axes, with a ground shadow; or from the side, height against distance from the pad along the flight (`side = true`, or switch while analysing). Marks the pad, apogee, each change of the state `channel`, and the vehicle, with its axes when `quat` is set. `impact = true` adds the impact point. | `lat`, `lon`, `alt`, `channel`, `station`, `quat`, `side`, `impact` |
-| `globe` | The Earth with coastlines, the orbit path, the ground track, and the vehicle. Operating, it turns to keep the vehicle facing you; analysing, drag turns it. `predict` and `footprint_el` as on `map` (below). | `lat`, `lon`, `alt`, `quat`, `predict`, `footprint_el` |
+| `globe` | The Earth as a picture (Natural Earth II), the orbit path, the ground track, and the vehicle. Operating, it turns to keep the vehicle facing you; analysing, drag turns it. `predict` and `footprint_el` as on `map` (below). | `lat`, `lon`, `alt`, `quat`, `predict`, `footprint_el` |
 | `camera` | The newest frame from a camera. Says FROZEN, with how long, when frames stop. | `source`, `fps` |
 | `schematic` | A P&ID: tanks, valves, pumps, pipes and sensors bound to channels. Read-only. | `grid`, `[[page.widget.item]]` |
 | `text` | A fixed note. | `text` |
@@ -215,11 +215,46 @@ If the pair isn't known, the widget shows the value in the channel's own unit, l
 
 ![The sounding rocket template: 3-D trajectory, ground track and altitude](img/template-rocket.png)
 
-- Without `tiles`, the map data is one coastline set built into the binary: Natural Earth 1:110m, public domain, 5,127 points. There are no borders, cities, terrain or imagery, and at 1:110m a launch site is a dot near a rough coast.
-- With `tiles`, the map draws imagery from a folder in the workspace: `z/x/y.jpg` tiles in the usual web-map layout and a `source.toml` saying where they came from. Downrange never downloads tiles while it runs. `scripts/fetch-tiles.py` gets them once, from USGS (US only, public domain) or EOX Sentinel-2 cloudless (worldwide, CC BY 4.0), and the credit is drawn on the map. `scripts/fetch-template-tiles.sh` gets the ones the built-in templates use.
+- The globe and a world-scale map show one picture of the Earth built into the binary: Natural Earth II, public domain, 2048 x 1024, shaded relief coloured by land cover. It is a painted map, not a photograph: no clouds, cities or fields. A map closer in than about 2000 km across in a 500-point widget would blow it up past four screen points to a pixel, so there the picture is left off and the coastlines drawn instead.
+- Without `tiles`, a local map's ground is a grid in metres, or for a track spread wider than 40 km the Natural Earth 1:110m coastlines (5,127 points). There are no borders, cities or terrain, and at 1:110m a launch site is a dot near a rough coast.
+- With imagery, the map draws it under the track. See "Map imagery" below.
 - The 3-D views are line drawings projected in plain code. No GPU scene, no lighting, no vehicle CAD models. The "rocket" and "satellite" bodies are simple wireframes.
 - The globe treats the Earth as a sphere and draws what the telemetry says: latitude, longitude, altitude. With `predict` it propagates two-body from the fixes, and with `footprint_el` it outlines the ground that can see the spacecraft. It does not read TLEs, predict passes over a station, or draw the Sun and the terminator.
 - The trajectory view uses a flat local frame. Past a few tens of kilometres from the first point it is wrong.
+
+## Map imagery
+
+A map draws satellite imagery kept on this computer. The console never downloads anything to draw it, so a map works the same with no network: at a test site, in a field, on a plane.
+
+**Where it comes from.** `tiles` on a `map` names it:
+
+- a PMTiles pack (`imagery.pmtiles`): a whole tile set in one file, the open format from Protomaps;
+- a folder of `z/x/y` tiles (`.jpg`, `.png` or `.webp`) in the usual web-map layout, with an optional `source.toml` giving `credit`, `licence`, `zoom` and `scheme = "tms"` for folders numbered from the south;
+- the name of something in the imagery library.
+
+A map with no `tiles` uses whatever in the library covers where the vehicle is (or the map's `centre`), the sharpest first. The library is a folder: `~/Library/Application Support/downrange/imagery` on a Mac, `%APPDATA%\downrange\imagery` on Windows, `~/.local/share/downrange/imagery` on Linux, or `DOWNRANGE_IMAGERY`. The credit the imagery asks for is drawn on the map.
+
+**Your own imagery.** QGIS (Generate XYZ tiles), `gdal2tiles` and most tile tools write a `z/x/y` folder; `pmtiles convert` turns an MBTiles file into a pack. Point `tiles` at it, or add it to the library: More, Map imagery..., then "Add", or drop it on that window. Drone orthomosaics work the same way once tiled.
+
+**Downloading an area.** More, Map imagery... sets a centre, a radius and a zoom range, shows how many tiles that is and roughly how big, and downloads it into the library with a progress bar. Sources: USGS The National Map orthoimagery (the United States, about 1 m per pixel at zoom 16, public domain), Sentinel-2 cloudless 2016 by EOX (worldwide, about 10 m per pixel, CC BY 4.0), or a tile server of your own whose terms let you keep tiles. It refuses OpenStreetMap's tile servers, whose policy forbids downloading areas.
+
+The download is the only network use in Downrange, and the console doesn't do it itself: it runs `downrange-tiles`, a separate program shipped beside it. The same program works from a terminal, for areas or for a corridor along a route:
+
+```
+downrange-tiles fetch --source usgs --around 38.5758,-121.7331 --radius-km 1 --zoom 12-16 --out site.pmtiles
+downrange-tiles fetch --source usgs --along route.csv --buffer-m 2000 --zoom 6-10 --out route.pmtiles
+downrange-tiles fetch --source "https://tiles.example.org/{z}/{x}/{y}.jpg" --credit "Imagery: Example" ...
+downrange-tiles pack <tile folder> site.pmtiles
+downrange-tiles info site.pmtiles
+```
+
+`--estimate` prints the count and size and stops. A corridor fetches only the tiles within `--buffer-m` of the route: 186 tiles for 2 km either side of the solar template's 663 km at zooms 6 to 10, where a box round the route would need thousands. `deny.toml` allows an HTTP client in `downrange-tiles` only, so nothing else can grow one unnoticed.
+
+**Sizes.** A 256-pixel satellite tile is about 20 kB as the server sends it. One square kilometre at zoom 16 (about 1.8 m per pixel at 40 degrees latitude, a tile 470 m across) is about 5 tiles; each zoom level out quarters the count. The templates' packs are re-encoded as WebP at quality 70 by `scripts/build-template-imagery.sh`, about 46% of the JPEG size, and come to 2.6 MB for all seven map templates together. Identical tiles (open sea, blank edges) are stored once in a pack.
+
+**In the browser version** a template's pack is fetched whole from `tiles/<template>.pmtiles` beside the page; `scripts/build-site.sh` copies them there. The browser has no imagery library and no downloads.
+
+**The Earth.** The globe and world-scale maps use one picture built into the program: Natural Earth II, public domain, 2048 by 1024 (see `apps/downrange-ui/assets/earth`).
 
 ## The orbit demo
 

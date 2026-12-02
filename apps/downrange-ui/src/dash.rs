@@ -243,7 +243,8 @@ pub struct DashState {
     yrange: HashMap<(usize, usize), (i64, f64, f64)>,
     /// Map imagery: tiles by (folder, zoom, x, y), loaded once. None: no such tile on disk.
     tiles: HashMap<(String, u32, u32, u32), Option<egui::TextureHandle>>,
-    tile_meta: HashMap<String, Option<TileMeta>>,
+    /// Imagery each map's `tiles` names, once opened (or known to be missing).
+    sources: HashMap<String, Option<(MapSource, TileMeta)>>,
     /// Zoom and pan of each map, by (page key, widget index).
     map_cams: HashMap<(usize, usize), mapview::MapCam>,
     /// Laps picked on each lap chart: (lap A, lap B) by the time each started.
@@ -3203,6 +3204,19 @@ fn coast_map(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
         let (u, v) = view.to_unit(lat, lon);
         Pos2::new(area.min.x + u as f32 * area.width(), area.min.y + v as f32 * area.height())
     };
+    // The Earth's picture under it, while the view is wide enough that the picture isn't
+    // blown up past four screen points to one of its pixels (about 2000 km across in a
+    // 500-point widget). Closer in it would be a blur.
+    let blow_up = area.width() as f64 / ((view.lon1 - view.lon0) / 360.0 * 2048.0);
+    let imagery = blow_up <= 4.0
+        && earth_texture(painter.ctx()).is_some_and(|tex| {
+            let world = Rect::from_min_max(px(90.0, -180.0), px(-90.0, 180.0));
+            painter.image(tex.id(), world, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), earth_tint());
+            true
+        });
+    if imagery {
+        earth_credit(&painter, area);
+    }
     painter.rect_stroke(area, 0.0, Stroke::new(1.0, p.grid), egui::StrokeKind::Inside);
     // Graticule at a step that gives a handful of lines.
     let span = (view.lon1 - view.lon0).max(view.lat1 - view.lat0);
@@ -3220,7 +3234,7 @@ fn coast_map(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect) {
         painter.line_segment([px(lat, view.lon0), px(lat, view.lon1)], Stroke::new(1.0, p.grid.gamma_multiply(0.6)));
         lat += step;
     }
-    for line in geo::coastline() {
+    for line in geo::coastline().iter().filter(|_| !imagery) {
         for s in line.windows(2) {
             let (a, b) = (s[0], s[1]);
             if (a.0 - b.0).abs() > 180.0 {
@@ -3375,6 +3389,88 @@ pub(crate) fn orbit_words(o: &Result<OrbitNow, orbit::Why>, footprint: Option<(f
     t
 }
 
+/// The Earth as one picture, for the globe and the world map: Natural Earth II, public domain,
+/// 2048 x 1024, equirectangular. See assets/earth/README.md.
+fn earth_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    static EARTH: std::sync::OnceLock<Option<egui::TextureHandle>> = std::sync::OnceLock::new();
+    EARTH
+        .get_or_init(|| {
+            let img = image::load_from_memory(include_bytes!("../assets/earth/natural-earth-2.jpg"))
+                .ok()?
+                .to_rgba8();
+            let size = [img.width() as usize, img.height() as usize];
+            let colour = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+            Some(ctx.load_texture("earth", colour, egui::TextureOptions::LINEAR))
+        })
+        .clone()
+}
+
+/// Earth imagery drawn under data: dimmed on the dark theme so the track and the limits stay
+/// the brightest things on the screen.
+fn earth_tint() -> Color32 {
+    if is_light() {
+        Color32::from_gray(235)
+    } else {
+        Color32::from_gray(150)
+    }
+}
+
+/// The credit for the Earth picture, along the bottom right of `r`, on a backing so it reads
+/// over ice as well as over the panel.
+fn earth_credit(painter: &egui::Painter, r: Rect) {
+    label_on(
+        painter,
+        r.right_bottom() + Vec2::new(-6.0, -5.0),
+        Align2::RIGHT_BOTTOM,
+        "Natural Earth".into(),
+        prop(9.0),
+        Color32::from_white_alpha(200),
+    );
+}
+
+/// The Earth's picture wrapped on the globe: a 4-degree grid of quads, the side facing the
+/// camera only. Corners just past the horizon are pulled out to the limb so the edge is round.
+fn earth_on_globe(painter: &egui::Painter, r: Rect, cam: &Camera, centre: Pos2, limb: f32) -> bool {
+    let Some(tex) = earth_texture(painter.ctx()) else { return false };
+    const STEP: usize = 4;
+    let (rows, cols) = (180 / STEP, 360 / STEP);
+    let horizon = cam.dist - 1.0 / cam.dist;
+    let tint = earth_tint();
+    let mut mesh = egui::Mesh::with_texture(tex.id());
+    let mut front = Vec::with_capacity((rows + 1) * (cols + 1));
+    for i in 0..=rows {
+        let lat = 90.0 - (i * STEP) as f64;
+        for j in 0..=cols {
+            let lon = (j * STEP) as f64 - 180.0;
+            let v = geo::scale(geo::lla_to_ecef_km(lat, lon, 0.0), 1.0 / geo::EARTH_RADIUS_KM);
+            let seen = cam.view(v)[2] < horizon;
+            let mut pos = to_px(r, cam, v).map(|q| q.0).unwrap_or(centre);
+            if !seen {
+                let d = pos - centre;
+                pos = centre + d.normalized() * limb;
+            }
+            front.push(seen);
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos,
+                uv: Pos2::new(j as f32 / cols as f32, i as f32 / rows as f32),
+                color: tint,
+            });
+        }
+    }
+    let at = |i: usize, j: usize| (i * (cols + 1) + j) as u32;
+    for i in 0..rows {
+        for j in 0..cols {
+            let q = [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)];
+            if q.iter().any(|&k| front[k as usize]) {
+                mesh.add_triangle(q[0], q[1], q[2]);
+                mesh.add_triangle(q[0], q[2], q[3]);
+            }
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    true
+}
+
 fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera) {
     let p = pal();
     let re = geo::EARTH_RADIUS_KM;
@@ -3389,6 +3485,7 @@ fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera
         }
     };
     let unit = |lat: f64, lon: f64, rad: f64| geo::scale(geo::lla_to_ecef_km(lat, lon, 0.0), rad / re);
+    let mut imagery = false;
     // The Earth's disc first, so the far side of the track reads as behind it. Seen from
     // `dist` the unit sphere's outline subtends asin(1 / dist).
     if let Some((c, _)) = to_px(r, &cam, [0.0, 0.0, 0.0]) {
@@ -3397,7 +3494,11 @@ fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera
         let px = rad as f32 * r.width().min(r.height()) * 0.5 * 1.9;
         let sea = lerp_colour(p.panel, p.accent, 0.10);
         painter.circle_filled(c, px, sea);
+        imagery = earth_on_globe(painter, r, &cam, c, px);
         painter.circle_stroke(c, px, Stroke::new(1.2, lerp_colour(p.panel, p.accent, 0.35)));
+        if imagery {
+            earth_credit(painter, r);
+        }
     }
     // Graticule every 30 degrees.
     for k in 0..12 {
@@ -3415,7 +3516,8 @@ fn globe(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera
             seg(unit(lat, a, 1.0), unit(lat, b, 1.0), stroke);
         }
     }
-    for line in geo::coastline() {
+    // The picture already shows the coasts; the outline is for when it isn't there.
+    for line in geo::coastline().iter().filter(|_| !imagery) {
         for s in line.windows(2) {
             seg(
                 unit(s[0].1 as f64, s[0].0 as f64, 1.0),
@@ -4176,9 +4278,140 @@ struct TileMeta {
     radius_km: Option<f64>,
 }
 
-fn tile_meta(dir: &str) -> Option<TileMeta> {
-    let text = std::fs::read_to_string(std::path::Path::new(dir).join("source.toml")).ok()?;
-    toml::from_str(&text).ok()
+/// Imagery a map draws from.
+#[derive(Clone)]
+pub(crate) enum MapSource {
+    /// A pack or a tile folder, opened.
+    Open(std::sync::Arc<downrange_maps::Imagery>),
+    /// A tile folder on the site that serves the page (browser only), fetched tile by tile.
+    #[allow(dead_code)]
+    WebFolder(String),
+}
+
+/// What the map needs to know about imagery to frame and credit it.
+fn meta_of(img: &downrange_maps::Imagery) -> TileMeta {
+    let (centre, radius_km) = match img.bounds {
+        Some(b) => {
+            let (lat, lon) = b.centre();
+            let half_ns = (b.north - b.south) / 2.0 * 111.32;
+            let half_ew = (b.east - b.west) / 2.0 * 111.32 * lat.to_radians().cos();
+            (Some([lat, lon]), Some(half_ns.min(half_ew)))
+        }
+        None => (None, None),
+    };
+    TileMeta {
+        credit: Some(img.credit.clone()).filter(|c| !c.is_empty()),
+        zoom: Some([img.min_zoom as u32, img.max_zoom as u32]),
+        centre,
+        radius_km,
+    }
+}
+
+/// Open the imagery a map's `tiles` names: a `.pmtiles` pack or a tile folder (a path, or the
+/// name of something in the imagery library). `None` while a browser is still fetching it,
+/// `Some(None)` when there is none.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_source(_ctx: &egui::Context, spec: &str) -> Option<Option<(MapSource, TileMeta)>> {
+    let lib = downrange_setup::workspace::imagery_dir();
+    let candidates = [std::path::PathBuf::from(spec), lib.join(spec), lib.join(format!("{spec}.pmtiles"))];
+    let found = candidates.iter().find(|p| p.exists());
+    Some(found.and_then(|p| downrange_maps::Imagery::open(p).ok()).map(|img| {
+        let meta = meta_of(&img);
+        (MapSource::Open(std::sync::Arc::new(img)), meta)
+    }))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn open_source(ctx: &egui::Context, spec: &str) -> Option<Option<(MapSource, TileMeta)>> {
+    if spec.ends_with(".pmtiles") {
+        // A pack is one file: fetched whole, then read from memory.
+        let bytes = crate::web::fetched(ctx, spec)?;
+        return Some(bytes.and_then(|b| downrange_maps::Imagery::from_pack_bytes(spec, b).ok()).map(|img| {
+            let meta = meta_of(&img);
+            (MapSource::Open(std::sync::Arc::new(img)), meta)
+        }));
+    }
+    let meta = tile_meta(ctx, spec)?;
+    Some(meta.map(|m| (MapSource::WebFolder(spec.to_string()), m)))
+}
+
+/// A tile of `src` as a texture: `None` while still being fetched, `Some(None)` if missing.
+fn tile_texture(ctx: &egui::Context, src: &MapSource, key: &str, z: u32, x: u32, y: u32) -> Option<Option<egui::TextureHandle>> {
+    match src {
+        MapSource::Open(img) => {
+            let t = downrange_maps::Tile { z: z as u8, x, y };
+            Some(img.get(t).and_then(|b| decode_tile(ctx, &format!("{key}/{z}/{x}/{y}"), &b)))
+        }
+        MapSource::WebFolder(dir) => load_tile(ctx, dir, z, x, y),
+    }
+}
+
+fn decode_tile(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(ctx.load_texture(name, color, egui::TextureOptions::LINEAR))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type LibraryEntry = (String, Option<downrange_maps::Bounds>, u8);
+#[cfg(not(target_arch = "wasm32"))]
+static LIBRARY_SEEN: std::sync::Mutex<Option<(web_time::Instant, Vec<LibraryEntry>)>> = std::sync::Mutex::new(None);
+
+/// The library entry with the sharpest imagery round a point, for a map that names none.
+/// The library is looked at again every few seconds, so a download shows up by itself.
+#[cfg(not(target_arch = "wasm32"))]
+fn library_for(lat: f64, lon: f64) -> Option<String> {
+    let mut seen = LIBRARY_SEEN.lock().ok()?;
+    let stale = seen.as_ref().is_none_or(|(when, _)| when.elapsed().as_secs_f64() > 5.0);
+    if stale {
+        let lib = downrange_setup::workspace::imagery_dir();
+        let list = downrange_maps::source::library(&lib)
+            .into_iter()
+            .filter_map(|(p, img)| img.ok().map(|i| (p.to_string_lossy().into_owned(), i.bounds, i.max_zoom)))
+            .collect();
+        *seen = Some((web_time::Instant::now(), list));
+    }
+    let (_, list) = seen.as_ref()?;
+    list.iter()
+        .filter(|(_, b, _)| b.is_some_and(|b| b.contains(lat, lon)))
+        .max_by_key(|(_, _, z)| *z)
+        .map(|(p, _, _)| p.clone())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn library_for(_lat: f64, _lon: f64) -> Option<String> {
+    None
+}
+
+/// Forget the library listing, so the next map looks again (after a download or a removal).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn library_changed(state: &mut DashState) {
+    if let Ok(mut seen) = LIBRARY_SEEN.lock() {
+        *seen = None;
+    }
+    state.sources.clear();
+    state.tiles.clear();
+}
+
+/// What `source.toml` in a tile folder says: `None` while it is still being fetched (in a
+/// browser), `Some(None)` if there is none.
+#[cfg(target_arch = "wasm32")]
+fn tile_meta(ctx: &egui::Context, dir: &str) -> Option<Option<TileMeta>> {
+    let text = read_tile_file(ctx, dir, "source.toml")?;
+    Some(text.and_then(|b| toml::from_str(std::str::from_utf8(&b).ok()?).ok()))
+}
+
+/// One file of a tile folder. On the desktop it is read from disk. In a browser the folder is
+/// on the site that serves the page and the file is fetched: `None` until it arrives.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_tile_file(_ctx: &egui::Context, dir: &str, file: &str) -> Option<Option<Vec<u8>>> {
+    Some(std::fs::read(std::path::Path::new(dir).join(file)).ok())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_tile_file(ctx: &egui::Context, dir: &str, file: &str) -> Option<Option<Vec<u8>>> {
+    crate::web::fetched(ctx, &format!("{}/{file}", dir.trim_end_matches('/')))
 }
 
 /// Web Mercator: world pixels at zoom `z`, 256 to a tile.
@@ -4191,11 +4424,17 @@ fn merc(lat: f64, lon: f64, z: u32) -> (f64, f64) {
     )
 }
 
-fn load_tile(ctx: &egui::Context, path: &std::path::Path) -> Option<egui::TextureHandle> {
-    let img = image::open(path).ok()?.to_rgba8();
-    let size = [img.width() as usize, img.height() as usize];
-    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-    Some(ctx.load_texture(path.to_string_lossy(), color, egui::TextureOptions::LINEAR))
+/// Tile `z/x/y.jpg` of a tile folder as a texture: `None` while it is still being fetched,
+/// `Some(None)` if there is no such tile.
+fn load_tile(ctx: &egui::Context, dir: &str, z: u32, x: u32, y: u32) -> Option<Option<egui::TextureHandle>> {
+    let name = format!("{z}/{x}/{y}.jpg");
+    let bytes = read_tile_file(ctx, dir, &name)?;
+    Some(bytes.and_then(|b| {
+        let img = image::load_from_memory(&b).ok()?.to_rgba8();
+        let size = [img.width() as usize, img.height() as usize];
+        let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+        Some(ctx.load_texture(format!("{dir}/{name}"), color, egui::TextureOptions::LINEAR))
+    }))
 }
 
 /// Text on a dark backing, so it reads over imagery.

@@ -1,5 +1,5 @@
 # Mission schema for the Downrange Baja SAE template: `downrange-gen --scenario baja`.
-# The Kohler CH440 every team runs, governed at 3,800 rpm, through a CVT, on a made-up dirt loop.
+# The Kohler CH440 every team runs, governed at 3,800 rpm, through a CVT, round the Budds Creek motocross lanes.
 #
 # The channels are the ones Baja teams build their own loggers for: engine and CVT secondary
 # speed (from Hall or magnetic pickups) and the ratio between them, wheel speed, four suspension

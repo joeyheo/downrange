@@ -9,6 +9,18 @@ The app bundles B612, Inter and Funnel Display; the website bundles Inter, IBM P
 and Funnel Display. All are under the SIL Open Font License 1.1.
 Their licence texts are beside them, in apps/downrange-ui/assets/fonts and website/assets/fonts.
 
+The app bundles two pieces of Natural Earth data (naturalearthdata.com), which is public
+domain: the 1:110m coastlines (assets/coast110.bin) and Natural Earth II, shaded relief with
+land cover, at 2048 x 1024 for the globe and the world map (assets/earth, taken from the tiles
+CesiumJS 1.148.0 ships; see assets/earth/README.md). Map tiles that scripts/fetch-tiles.py
+downloads say where they came from in their own source.toml.
+
+The templates' imagery packs (templates/*/imagery.pmtiles) are USGS The National Map
+orthoimagery, public domain (US Government work), re-encoded as WebP. The demo courses in
+apps/downrange-gen/src/courses were traced for Downrange from that imagery, and the solar route
+from Natural Earth's 1:10m roads (public domain). Packs are PMTiles version 3, read and written
+by Downrange's own code from the published specification (github.com/protomaps/PMTiles).
+
 accesskit 0.25.2
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit

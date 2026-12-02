@@ -21,9 +21,10 @@ use std::f64::consts::PI;
 
 pub const DEMO_FSAE_MISSION_TOML: &str = include_str!("../../../missions/demo-fsae.toml");
 
-/// Near Brooklyn, Michigan, where Formula SAE Michigan is held. The lap itself is made up.
-pub const TRACK_LAT: f64 = 42.0700;
-pub const TRACK_LON: f64 = -84.2440;
+/// The course: Blue Max Kart Club in Davis, California, a real circuit where the UC Davis
+/// Formula SAE team tests. Its centreline was traced from USGS imagery; see the file's header.
+const BLUE_MAX: &str = include_str!("courses/blue-max.csv");
+
 pub const PERIOD_S: f64 = 600.0;
 const PITS_S: f64 = 60.0;
 const MASS: f64 = 290.0;
@@ -34,13 +35,23 @@ const GEARS: [f64; 6] = [2.666, 1.937, 1.611, 1.409, 1.260, 1.166];
 const WHEELBASE: f64 = 1.55;
 const TRACK_W: f64 = 1.2;
 
-/// The lap both Formula SAE templates drive.
+/// The lap both Formula SAE templates drive, and the point its metres are measured from.
+/// Blue Max's tightest hairpins are under 3 m at the centreline; a Formula SAE car takes them
+/// using the track's width, so no corner counts as tighter than 4.5 m (the rules' smallest
+/// hairpin is 9 m across the outside).
+pub fn fsae_course() -> &'static (Track, (f64, f64)) {
+    static COURSE: std::sync::OnceLock<(Track, (f64, f64))> = std::sync::OnceLock::new();
+    COURSE.get_or_init(|| Track::traced(BLUE_MAX, 5, 4.5))
+}
+
+/// The course's points, in metres east and north of [`fsae_origin`].
 pub fn fsae_track() -> Track {
-    Track::polar(
-        |a| 120.0 * (1.0 + 0.28 * (3.0 * a).sin() + 0.10 * (5.0 * a).cos() + 0.05 * (7.0 * a + 0.4).sin()),
-        1.5,
-        0.9,
-    )
+    fsae_course().0.clone()
+}
+
+/// The middle of the course, (lat, lon).
+pub fn fsae_origin() -> (f64, f64) {
+    fsae_course().1
 }
 
 /// Sideways grip with downforce, m/s^2.
@@ -236,11 +247,9 @@ impl Fsae {
         self.coolant += (target_c - self.coolant) * dt / if engine_on { 140.0 } else { 400.0 };
         let target_o = if engine_on { 102.0 + 12.0 * load } else { 70.0 };
         self.oil += (target_o - self.oil) * dt / 220.0;
-        let oil_p = if engine_on {
-            1.2 + 4.4 * (self.rpm / 10_000.0).min(1.0) - 0.008 * (self.oil - 80.0)
-        } else {
-            0.0
-        };
+        // The pump turns with the crank: pressure follows rpm, and falls away as the engine
+        // spins down after it is switched off rather than all at once.
+        let oil_p = (1.2 + 4.4 * (self.rpm / 10_000.0).min(1.0) - 0.008 * (self.oil - 80.0)) * (self.rpm / 1_500.0).clamp(0.0, 1.0);
         self.fuel_l += if engine_on {
             (0.06 + 0.75 * load) * self.rpm / 12_000.0 * dt / 60.0 * 0.9
         } else {
@@ -311,7 +320,8 @@ impl Fsae {
         if self.tick.is_multiple_of(10) {
             let n = self.track.len();
             let (e, nn) = self.track.pts[(m.s as usize) % n];
-            let (lat, lon) = to_latlon(TRACK_LAT, TRACK_LON, e, nn);
+            let (lat0, lon0) = fsae_origin();
+            let (lat, lon) = to_latlon(lat0, lon0, e, nn);
             let mut p = Vec::with_capacity(20);
             p.extend_from_slice(&lat.to_le_bytes());
             p.extend_from_slice(&lon.to_le_bytes());
@@ -353,8 +363,9 @@ mod tests {
         let m = Mission::from_toml(DEMO_FSAE_MISSION_TOML).unwrap();
         assert!(m.warnings.is_empty(), "{:?}", m.warnings);
         let mut car = Fsae::new(3);
+        // Blue Max's centreline, as traced: 666 m.
         let len = car.lap_length_m();
-        assert!((900..1400).contains(&len), "lap {len} m");
+        assert!((640..700).contains(&len), "lap {len} m");
         let (mut top_kmh, mut top_rpm, mut max_lat, mut states) = (0.0f32, 0u16, 0.0f32, std::collections::BTreeSet::new());
         let mut gears = std::collections::BTreeSet::new();
         // One whole run.
@@ -382,8 +393,8 @@ mod tests {
         assert!((10_000..13_600).contains(&top_rpm), "top rpm {top_rpm}");
         assert!(max_lat > 1.2 && max_lat < 2.3, "peak lateral {max_lat} g");
         assert!(gears.contains(&2) && gears.contains(&3), "gears used {gears:?}");
-        // An autocross-style lap of a kilometre: about a minute.
-        assert!((40.0..75.0).contains(&car.best_lap), "best lap {} s", car.best_lap);
+        // Two thirds of a kilometre of kart track with eleven turns: about half a minute.
+        assert!((28.0..42.0).contains(&car.best_lap), "best lap {} s", car.best_lap);
         assert!(car.last_lap >= car.best_lap);
     }
 }

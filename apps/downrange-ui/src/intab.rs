@@ -63,6 +63,16 @@ pub fn parse_limits(text: &str) -> Result<BTreeMap<String, LimitSpec>, String> {
     toml::from_str::<LimitsFile>(text).map(|f| f.limits).map_err(|e| format!("limits: {e}"))
 }
 
+/// A template's maps name its imagery pack `imagery.pmtiles`. In a browser the pack is on the
+/// site, at `tiles/<template>.pmtiles` beside the page, where the site build copies it.
+fn web_tiles(layout: &str, id: &str) -> String {
+    if cfg!(target_arch = "wasm32") {
+        layout.replace("tiles = \"imagery.pmtiles\"", &format!("tiles = \"tiles/{id}.pmtiles\""))
+    } else {
+        layout.to_string()
+    }
+}
+
 impl Workspace {
     /// One of the templates built into the program.
     pub fn template(id: &str) -> Option<Workspace> {
@@ -75,7 +85,7 @@ impl Workspace {
             about: t.what.into(),
             mission: file("mission.toml")?,
             system: file("system.toml"),
-            layout: file("layout.toml"),
+            layout: file("layout.toml").map(|l| web_tiles(&l, id)),
             limits: None,
             simulator: ws.simulator,
             input: ws.input,

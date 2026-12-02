@@ -16,7 +16,7 @@
 //!   5 lap       2 Hz  lap, lap time, last and best lap, distance
 //!   6 gps      10 Hz  latitude, longitude, heading
 
-use crate::fsae::{fsae_grip, fsae_track, TRACK_LAT, TRACK_LON};
+use crate::fsae::{fsae_grip, fsae_origin, fsae_track};
 use crate::track::{to_latlon, Driver, Track};
 use crate::Packet;
 use downrange_flight::rng::Rng;
@@ -260,7 +260,8 @@ impl FsaeEv {
         if self.tick.is_multiple_of(2) {
             let n = self.track.len();
             let (e, nn) = self.track.pts[(m.s as usize) % n];
-            let (lat, lon) = to_latlon(TRACK_LAT, TRACK_LON, e, nn);
+            let (lat0, lon0) = fsae_origin();
+            let (lat, lon) = to_latlon(lat0, lon0, e, nn);
             let mut p = Vec::with_capacity(20);
             p.extend_from_slice(&lat.to_le_bytes());
             p.extend_from_slice(&lon.to_le_bytes());
@@ -350,6 +351,7 @@ mod tests {
         // Warm, and under the mission file's warning limits (70 and 110 C).
         assert!(car.peak_inv > 40.0 && car.peak_inv < 70.0, "inverter {} C", car.peak_inv);
         assert!(car.peak_motor > 55.0 && car.peak_motor < 110.0, "motor {} C", car.peak_motor);
-        assert!((40.0..80.0).contains(&car.best_lap), "best lap {} s", car.best_lap);
+        // Blue Max, 666 m: about half a minute a lap.
+        assert!((28.0..45.0).contains(&car.best_lap), "best lap {} s", car.best_lap);
     }
 }

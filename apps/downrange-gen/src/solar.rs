@@ -1,5 +1,5 @@
 //! A solar car's race day: a single-seat car with a 4 m^2 array, a 5 kWh battery and a hub
-//! motor, from 6:30 to 18:30 on a made-up route west across Kansas.
+//! motor, from 6:30 to 18:30 on US-24 west across Kansas.
 //!
 //! Morning charging with the array turned to the sun, driving from 8:00 with a stop at a
 //! checkpoint at midday, driving to 17:00, evening charging. The strategy is the simple one
@@ -23,9 +23,62 @@ pub const DEMO_SOLAR_MISSION_TOML: &str = include_str!("../../../missions/demo-s
 /// The day starts at 6:30 local time. Central Daylight Time is UTC-5.
 pub const DAY_START_H: f64 = 6.5;
 pub const PERIOD_S: f64 = 12.0 * 3600.0;
-/// Start of the route, west of Topeka, Kansas.
-pub const START_LAT: f64 = 39.0500;
-pub const START_LON: f64 = -95.8000;
+/// The day's route: US-24 west from Topeka, then I-70 into Colorado. See the file's header.
+const ROUTE: &str = include_str!("courses/us-24-kansas.csv");
+
+/// (lat, lon) points, and the distance in metres to each from the start.
+type Route = (Vec<(f64, f64)>, Vec<f64>);
+
+/// The route as (lat, lon) points and the distance in metres to each from the start.
+fn route() -> &'static Route {
+    static ROUTE_PTS: std::sync::OnceLock<Route> = std::sync::OnceLock::new();
+    ROUTE_PTS.get_or_init(|| {
+        let pts: Vec<(f64, f64)> = ROUTE
+            .lines()
+            .map(|l| l.split('#').next().unwrap_or("").trim())
+            .filter_map(|l| {
+                let (a, b) = l.split_once(',')?;
+                Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+            })
+            .collect();
+        let mut along = vec![0.0];
+        for w in pts.windows(2) {
+            let d = metres(w[0], w[1]);
+            along.push(along.last().copied().unwrap_or(0.0) + d);
+        }
+        (pts, along)
+    })
+}
+
+/// Metres between two (lat, lon) points, on the same sphere `track::to_latlon` uses.
+fn metres(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let dn = (b.0 - a.0).to_radians() * 6_371_000.0;
+    let de = (b.1 - a.1).to_radians() * 6_371_000.0 * ((a.0 + b.0) / 2.0).to_radians().cos();
+    dn.hypot(de)
+}
+
+/// Where the car is, and which way it faces (degrees from north), `d` metres along the route.
+/// Past the end it stays at the end.
+pub fn on_route(d: f64) -> ((f64, f64), f64) {
+    let (pts, along) = route();
+    let i = along.partition_point(|&x| x <= d).clamp(1, pts.len() - 1);
+    let (a, b) = (pts[i - 1], pts[i]);
+    let k = ((d - along[i - 1]) / (along[i] - along[i - 1]).max(1e-9)).clamp(0.0, 1.0);
+    let at = (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
+    let de = (b.1 - a.1) * ((a.0 + b.0) / 2.0).to_radians().cos();
+    let heading = de.atan2(b.0 - a.0).to_degrees().rem_euclid(360.0);
+    (at, heading)
+}
+
+/// Length of the route, metres.
+pub fn route_length_m() -> f64 {
+    route().1.last().copied().unwrap_or(0.0)
+}
+
+/// Start of the route: North Topeka, Kansas, on US-24.
+pub fn start() -> (f64, f64) {
+    route().0[0]
+}
 const MASS: f64 = 260.0;
 const CRR: f64 = 0.0045;
 const CDA: f64 = 0.11;
@@ -76,9 +129,9 @@ impl Solar {
             soc: 0.82,
             v: 0.0,
             distance_m: 0.0,
-            heading: 270.0,
-            lat: START_LAT,
-            lon: START_LON,
+            heading: on_route(0.0).1,
+            lat: start().0,
+            lon: start().1,
             cloud: 1.0,
             cloud_target: 1.0,
             heatsink: 28.0,
@@ -165,11 +218,9 @@ impl Solar {
             self.min_soc_driving = self.min_soc_driving.min(self.soc);
         }
         self.distance_m += self.v * dt;
-        // The route wanders a little either side of due west.
-        self.heading = 270.0 + 12.0 * (self.distance_m / 30_000.0).sin();
-        let h = self.heading.to_radians();
-        self.lat += (self.v * dt * h.cos() / 6_371_000.0).to_degrees();
-        self.lon += (self.v * dt * h.sin() / (6_371_000.0 * self.lat.to_radians().cos())).to_degrees();
+        // Along the road.
+        let ((lat, lon), heading) = on_route(self.distance_m);
+        (self.lat, self.lon, self.heading) = (lat, lon, heading);
         let ambient = 24.0 + 9.0 * elev;
         self.heatsink += ((motor.abs() / 900.0) * 8.0 + ambient - self.heatsink) * dt / 300.0;
         self.motor_t += ((motor.abs() / 900.0) * 30.0 + ambient - self.motor_t) * dt / 600.0;
@@ -263,5 +314,29 @@ mod tests {
         assert!(car.min_soc_driving > 0.05);
         assert!((600.0..1300.0).contains(&car.peak_array), "array peak {} W", car.peak_array);
         assert!(car.soc > soc, "evening charging adds charge");
+    }
+
+    #[test]
+    fn the_car_drives_the_real_road_and_the_day_ends_before_the_road_does() {
+        let mut car = Solar::new(2);
+        while (car.tick as f64) < PERIOD_S - 2.0 {
+            car.next_packet();
+        }
+        assert!(
+            car.distance_m > 500_000.0 && car.distance_m < route_length_m(),
+            "{} of {} m",
+            car.distance_m,
+            route_length_m()
+        );
+        // Every point of the day is on the route's line, between its first and last points.
+        let (start, end) = (on_route(0.0).0, on_route(route_length_m()).0);
+        assert!(
+            (start.0 - 39.091).abs() < 0.01 && (start.1 + 95.664).abs() < 0.01,
+            "starts at North Topeka: {start:?}"
+        );
+        assert!(end.1 < -102.0, "ends in Colorado: {end:?}");
+        let (at, heading) = on_route(car.distance_m);
+        assert!((at.0 - car.lat).abs() < 1e-9 && (at.1 - car.lon).abs() < 1e-9);
+        assert!((200.0..340.0).contains(&heading), "heading west-ish: {heading}");
     }
 }

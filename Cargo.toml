@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/downrange-core", "crates/downrange-flight", "crates/downrange-setup", "crates/downrange-wasm", "apps/downranged", "apps/downrange-gen", "apps/downrange-ui"]
+members = ["crates/downrange-core", "crates/downrange-flight", "crates/downrange-maps", "apps/downrange-tiles", "crates/downrange-setup", "crates/downrange-wasm", "apps/downranged", "apps/downrange-gen", "apps/downrange-ui"]
 
 [workspace.package]
 version = "0.3.0-alpha.2"

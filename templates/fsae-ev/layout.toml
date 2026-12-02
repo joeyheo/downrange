@@ -1,5 +1,6 @@
 # Formula SAE Electric: endurance.
-# A simulated electric car: low voltage on, precharge, ready to drive, five laps, a driver change
+# A simulated electric car at Blue Max Kart Club in Davis, California (666 m, traced from
+# imagery): low voltage on, precharge, ready to drive, five laps, a driver change
 # with the tractive system off, five more, off. A new run every 15 minutes, in real time.
 # An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
 
@@ -16,8 +17,8 @@ min_column_width = 84.0
 t0 = 51.0
 t0_when = "safety.state == READY_TO_DRIVE"
 period_s = 900.0
-site_zone = "EDT"
-site_utc_offset_h = -4.0
+site_zone = "PDT"
+site_utc_offset_h = -7.0
 
 [[sequence]]
 name = "Low voltage on"
@@ -93,16 +94,16 @@ row_height = 48.0
 
   [[page.widget]]
   kind = "map"
-  title = "Made-up lap near Brooklyn, Michigan"
+  title = "Blue Max Kart Club, Davis, California"
   lat = "gps.lat"
   lon = "gps.lon"
-  tiles = "tiles"
+  tiles = "imagery.pmtiles"
   color_by = "car.speed"
   heading = "gps.heading"
   lap = "lap.lap"
   lap_timer = "lap.lap_time"
-  centre = [42.0700, -84.2440]
-  radius_m = 260.0
+  centre = [38.57578, -121.73306]
+  radius_m = 75.0
   span = [6, 7]
   at = [3, 0]
 
@@ -193,13 +194,13 @@ row_height = 48.0
   title = "Speed round the lap"
   lat = "gps.lat"
   lon = "gps.lon"
-  tiles = "tiles"
+  tiles = "imagery.pmtiles"
   color_by = "car.speed"
   heading = "gps.heading"
   lap = "lap.lap"
   lap_timer = "lap.lap_time"
-  centre = [42.0700, -84.2440]
-  radius_m = 260.0
+  centre = [38.57578, -121.73306]
+  radius_m = 75.0
   span = [4, 9]
   at = [8, 0]
 

@@ -14,9 +14,11 @@ use downrange_flight::rng::Rng;
 
 pub const DEMO_CANSAT_MISSION_TOML: &str = include_str!("../../../missions/demo-cansat.toml");
 
-/// Near Monterey, Virginia, where the 2026 competition launches. The flight is made up.
-pub const SITE_LAT: f64 = 38.4130;
-pub const SITE_LON: f64 = -79.5810;
+/// Near Monterey, Virginia, where the 2026 competition launches. The flight is made up, and so
+/// is the pad: a pasture north-east of the town, placed so the drift east-north-east crosses
+/// open farmland in the USGS imagery the template uses.
+pub const SITE_LAT: f64 = 38.4194;
+pub const SITE_LON: f64 = -79.5784;
 pub const SITE_ALT_M: f64 = 880.0;
 pub const PERIOD_S: u64 = 360;
 pub const TEAM_ID: u16 = 1000;

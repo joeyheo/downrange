@@ -369,9 +369,12 @@ pub fn create_from_template(id: &str, parent: &Path) -> Result<PathBuf, String> 
     let t = TEMPLATES.iter().find(|t| t.id == id).ok_or(format!("no template called '{id}'"))?;
     let dir = free_dir(parent, t.id);
     write_all(&dir, t.files)?;
-    // Map imagery is too big to build into the program. It ships beside it, and is copied in
-    // when it is there. Without it the map says so and draws the coastline instead.
-    if let Some(src) = template_tiles(t.id) {
+    // Map imagery is too big to build into the program. It ships beside it as one pack per
+    // template, and is copied in when it is there. Without it the map says so and draws a grid
+    // or the coastline instead.
+    if let Some(src) = template_imagery(t.id) {
+        std::fs::copy(&src, dir.join("imagery.pmtiles")).map_err(|e| format!("cannot copy map imagery from {}: {e}", src.display()))?;
+    } else if let Some(src) = template_tiles(t.id) {
         copy_dir(&src, &dir.join("tiles")).map_err(|e| format!("cannot copy map tiles from {}: {e}", src.display()))?;
     }
     inspect(&dir)?;
@@ -393,6 +396,45 @@ pub fn template_tiles(id: &str) -> Option<PathBuf> {
     }
     places.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates").join(id).join("tiles"));
     places.into_iter().find(|p| p.join("source.toml").is_file())
+}
+
+/// Where the imagery pack for template `id` is, if this installation has it: `DOWNRANGE_TILES`
+/// (`<id>.pmtiles`), beside the program (`share/imagery`, or the app bundle's resources), or in
+/// the source tree this was built from (`templates/<id>/imagery.pmtiles`).
+pub fn template_imagery(id: &str) -> Option<PathBuf> {
+    let mut places = Vec::new();
+    if let Some(root) = std::env::var_os("DOWNRANGE_TILES") {
+        places.push(PathBuf::from(root).join(format!("{id}.pmtiles")));
+    }
+    if let Some(bin) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        for up in ["share/imagery", "../share/imagery", "../Resources/imagery"] {
+            places.push(bin.join(up).join(format!("{id}.pmtiles")));
+        }
+    }
+    places.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../templates")
+            .join(id)
+            .join("imagery.pmtiles"),
+    );
+    places.into_iter().find(|p| p.is_file())
+}
+
+/// The imagery library: packs and tile folders any map can draw from, kept for use offline.
+/// `downrange-tiles` and Map imagery... in the console put downloads here. `DOWNRANGE_IMAGERY`
+/// overrides it.
+pub fn imagery_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("DOWNRANGE_IMAGERY") {
+        return PathBuf::from(d);
+    }
+    if cfg!(any(target_os = "macos", windows)) {
+        return config_dir().join("imagery");
+    }
+    let home = home().unwrap_or_else(|| PathBuf::from("."));
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share"))
+        .join("downrange/imagery")
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {

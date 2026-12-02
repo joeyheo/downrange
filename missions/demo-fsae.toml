@@ -1,5 +1,5 @@
 # Mission schema for the Downrange Formula SAE template: `downrange-gen --scenario fsae`.
-# A 600 cc four-cylinder car through a 20 mm restrictor on a made-up lap of about a kilometre.
+# A 600 cc four-cylinder car through a 20 mm restrictor on the 666 m Blue Max Kart Club circuit in Davis.
 #
 # The channels are the ones Formula SAE teams log: the ECU's (rpm, throttle, manifold pressure,
 # lambda, gear, temperatures and pressures) and the chassis sensors a data logger adds (wheel

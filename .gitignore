@@ -7,3 +7,6 @@ site-dist/
 /dist
 /site-out
 /internal/
+# Loose tile folders from scripts/fetch-tiles.py. The templates ship one pack each instead
+# (templates/<id>/imagery.pmtiles, from scripts/build-template-imagery.sh).
+/templates/*/tiles/

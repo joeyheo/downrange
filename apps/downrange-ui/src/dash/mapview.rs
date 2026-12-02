@@ -186,15 +186,22 @@ pub(super) fn round_m(want: f64) -> f64 {
 
 pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, key: (usize, usize), state: &mut DashState) {
     let p = pal();
-    let meta = w.tiles.clone().and_then(|dir| {
-        state
-            .tile_meta
-            .entry(dir.clone())
-            .or_insert_with(|| tile_meta(&dir))
-            .clone()
-            .map(|m| (dir, m))
-    });
     let fx = fixes(cx, w, 60_000);
+    // The imagery: what `tiles` names, or else whatever the imagery library has round the
+    // vehicle (or the map's centre).
+    let spec = w.tiles.clone().or_else(|| {
+        let at = fx.first().map(|f| (f.1, f.2)).or(w.centre.map(|c| (c[0], c[1])))?;
+        library_for(at.0, at.1)
+    });
+    let meta = spec.and_then(|key| {
+        if !state.sources.contains_key(&key) {
+            // Kept once known; asked again each frame while a browser is still fetching it.
+            if let Some(found) = open_source(ui.ctx(), &key) {
+                state.sources.insert(key.clone(), found);
+            }
+        }
+        state.sources.get(&key).cloned().flatten().map(|(src, m)| (key, src, m))
+    });
     // Without imagery, a track spread over more than a city is better on the coastline map.
     if meta.is_none() {
         let wide = fx
@@ -203,13 +210,11 @@ pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &
         if (fx.is_empty() && w.centre.is_none()) || wide || w.predict {
             coast_map(painter, cx, w, r);
             if w.tiles.is_some() && !cfg!(target_arch = "wasm32") {
-                painter.text(
-                    r.left_top() + Vec2::new(4.0, 18.0),
-                    Align2::LEFT_TOP,
-                    "no imagery here yet: scripts/fetch-tiles.py fetches it",
-                    prop(10.0),
-                    p.dim,
-                );
+                // Short of the scale bar at the top right.
+                let font = prop(10.0);
+                let room = r.width() - 110.0;
+                let note = fit_text("no imagery yet: More, Map imagery...", room, |t| text_w(painter, t, &font));
+                painter.text(r.left_top() + Vec2::new(4.0, 18.0), Align2::LEFT_TOP, note, font, p.dim);
             }
             return;
         }
@@ -234,12 +239,12 @@ pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &
     let data_fit = fit();
     let centre0 = w
         .centre
-        .or(meta.as_ref().and_then(|m| m.1.centre))
+        .or(meta.as_ref().and_then(|m| m.2.centre))
         .or(data_fit.map(|f| f.0))
         .unwrap_or([0.0, 0.0]);
     let radius0 = w
         .radius_m
-        .or(meta.as_ref().and_then(|m| m.1.radius_km.map(|k| k * 1000.0)))
+        .or(meta.as_ref().and_then(|m| m.2.radius_km.map(|k| k * 1000.0)))
         .or(data_fit.map(|f| f.1))
         .unwrap_or(2000.0)
         .max(10.0);
@@ -269,7 +274,7 @@ pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &
     let cam = *cam;
     let painter = painter.with_clip_rect(r);
     let proj = match &meta {
-        Some((_, m)) => {
+        Some((_, _, m)) => {
             let [z_lo, z_hi] = m.zoom.unwrap_or([0, 18]);
             let m_per_px0 = 156_543.033_92 * centre[0].to_radians().cos();
             // The finest tiles that are still no sharper than the screen, within those on disk.
@@ -295,7 +300,7 @@ pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &
     };
     // The ground: imagery, or a grid that says it is only a grid.
     match (&meta, proj) {
-        (Some((dir, _)), Proj::Merc { z, s, cwx, cwy, .. }) => {
+        (Some((dir, src, _)), Proj::Merc { z, s, cwx, cwy, .. }) => {
             painter.rect_filled(r, 0.0, Color32::from_rgb(20, 24, 28));
             let span_x = (r.width() / 2.0 / s) as f64;
             let span_y = (r.height() / 2.0 / s) as f64;
@@ -305,17 +310,13 @@ pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &
             let mut drawn = 0;
             for ty in ty0.max(0)..=ty1.min(max_index) {
                 for tx in tx0.max(0)..=tx1.min(max_index) {
-                    let tex = state
-                        .tiles
-                        .entry((dir.clone(), z, tx as u32, ty as u32))
-                        .or_insert_with(|| {
-                            let path = std::path::Path::new(dir)
-                                .join(z.to_string())
-                                .join(tx.to_string())
-                                .join(format!("{ty}.jpg"));
-                            load_tile(ui.ctx(), &path)
-                        })
-                        .clone();
+                    let key = (dir.clone(), z, tx as u32, ty as u32);
+                    if !state.tiles.contains_key(&key) {
+                        if let Some(t) = tile_texture(ui.ctx(), src, dir, z, tx as u32, ty as u32) {
+                            state.tiles.insert(key.clone(), t);
+                        }
+                    }
+                    let tex = state.tiles.get(&key).cloned().flatten();
                     if let Some(tex) = tex {
                         let min = Pos2::new(
                             r.center().x + ((tx as f64 * 256.0 - cwx) as f32) * s,
@@ -375,7 +376,7 @@ pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &
             };
             // The browser version has no folder to fetch imagery into: no script to point at.
             let note = if w.tiles.is_some() && !cfg!(target_arch = "wasm32") {
-                format!("{size} grid, no imagery yet (scripts/fetch-tiles.py)")
+                format!("{size} grid, no imagery yet (More, Map imagery...)")
             } else {
                 format!("{size} grid, no imagery")
             };
@@ -695,7 +696,7 @@ pub(super) fn map(ui: &mut egui::Ui, painter: &egui::Painter, cx: &Ctx<'_>, w: &
         painter.line_segment([Pos2::new(x, y - 3.0), Pos2::new(x, y + 3.0)], Stroke::new(1.5, ink));
     }
     painter.text(Pos2::new(x0 + bar + 6.0, y), Align2::LEFT_CENTER, label, mono(10.0), ink);
-    if let Some(credit) = meta.as_ref().and_then(|m| m.1.credit.clone()) {
+    if let Some(credit) = meta.as_ref().and_then(|m| m.2.credit.clone()) {
         label_on(
             &painter,
             r.right_bottom() + Vec2::new(-4.0, -4.0),

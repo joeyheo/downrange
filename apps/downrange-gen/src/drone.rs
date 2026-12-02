@@ -16,9 +16,10 @@ use downrange_flight::rng::Rng;
 
 pub const DEMO_DRONE_MISSION_TOML: &str = include_str!("../../../missions/demo-drone.toml");
 
-/// Home: the corner of a field near Davis, California.
-pub const HOME_LAT: f64 = 38.5300;
-pub const HOME_LON: f64 = -121.7900;
+/// Home: the edge of a field west of Davis, California, 40 m south-west of the green field the
+/// survey covers in the USGS imagery the template uses.
+pub const HOME_LAT: f64 = 38.5336;
+pub const HOME_LON: f64 = -121.7995;
 const CRUISE: f64 = 8.0;
 const HEIGHT: f64 = 60.0;
 /// Wind from the west, m/s toward the east.

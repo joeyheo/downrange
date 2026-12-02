@@ -62,8 +62,8 @@ makes one. `downrange new --list` lists the templates. New ones go in
 
 All of them have clocks. All but the satellite and the pump loop also have a planned sequence
 and a procedure that ticks itself ([20-operations-time.md](20-operations-time.md)). Maps show
-satellite imagery once `scripts/fetch-template-tiles.sh` has been run; until then they draw
-the coastline and say so.
+satellite imagery from a pack each template ships (`imagery.pmtiles`, copied into the
+workspace); `scripts/build-template-imagery.sh` rebuilds the packs.
 
 Page 1 is three columns: state, a dense status table and two trends on the left; the big view
 in the middle; alarms, one more trend and raw telemetry on the right. It needs a window about
@@ -75,8 +75,12 @@ has one.
 
 The five competition templates (Formula SAE, Formula SAE Electric, Baja SAE, solar car and
 CanSat) have the channels those teams log and the limits their rules set, where the rules set
-one. Check the limits against this year's rules and your own parts. The laps, routes and
-flights are made up. The CanSat template follows the 2026 mission guide's telemetry packet;
+one. Check the limits against this year's rules and your own parts. The cars and flights are
+simulated; the ground is real. The Formula SAE cars lap Blue Max Kart Club in Davis,
+California (666 m), the Baja car a lap of the motocross lanes at Budds Creek, Maryland
+(1,291 m), and the solar car drives US-24 and I-70 west from Topeka. Each course was traced
+from public-domain USGS imagery or Natural Earth roads; how is written at the top of its file
+in `apps/downrange-gen/src/courses`. The CanSat template follows the 2026 mission guide's telemetry packet;
 the guide changes every year.
 
 Each template carries `simulator = "..."` in its `workspace.toml`, so it moves as soon as you

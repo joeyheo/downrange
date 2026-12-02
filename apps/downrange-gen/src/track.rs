@@ -7,6 +7,7 @@
 
 use std::f64::consts::TAU;
 
+#[derive(Clone, Debug)]
 pub struct Track {
     /// Metres east and north of the start, one point a metre along the course.
     pub pts: Vec<(f64, f64)>,
@@ -18,15 +19,18 @@ impl Track {
     /// A closed course from a polar outline: radius `r(t)` for `t` from 0 to 2 pi, then
     /// stretched by `sx`, `sy`. Smooth, closed by construction, as long as the outline is.
     pub fn polar(r: impl Fn(f64) -> f64, sx: f64, sy: f64) -> Track {
+        Track::outline(|t| {
+            let rr = r(t);
+            (sx * rr * t.cos(), sy * rr * t.sin())
+        })
+    }
+
+    /// A closed course from any outline: metres east and north for `t` from 0 to 2 pi, with
+    /// the end at the start.
+    pub fn outline(at: impl Fn(f64) -> (f64, f64)) -> Track {
         // Dense first, then resampled to one point a metre.
         let n = 20_000;
-        let dense: Vec<(f64, f64)> = (0..=n)
-            .map(|i| {
-                let t = i as f64 / n as f64 * TAU;
-                let rr = r(t);
-                (sx * rr * t.cos(), sy * rr * t.sin())
-            })
-            .collect();
+        let dense: Vec<(f64, f64)> = (0..=n).map(|i| at(i as f64 / n as f64 * TAU)).collect();
         let mut pts = vec![dense[0]];
         let mut carry = 0.0;
         for w in dense.windows(2) {
@@ -59,6 +63,68 @@ impl Track {
         Track { pts, curv }
     }
 
+    /// A course traced from imagery: `text` has one `lat,lon` per line (`#` starts a comment),
+    /// round a closed loop. Returns the course in metres east and north of the middle of its
+    /// extent, and that middle as (lat, lon). Curvature is measured over `span_m` either side,
+    /// since a traced line has a point every metre or two, and no corner counts as tighter than
+    /// `min_radius_m`: in a hairpin a driver uses the track's width.
+    pub fn traced(text: &str, span_m: usize, min_radius_m: f64) -> (Track, (f64, f64)) {
+        let ll: Vec<(f64, f64)> = text
+            .lines()
+            .map(|l| l.split('#').next().unwrap_or("").trim())
+            .filter(|l| !l.is_empty())
+            .filter_map(|l| {
+                let (a, b) = l.split_once(',')?;
+                Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+            })
+            .collect();
+        let (mut s, mut n, mut w, mut e) = (90.0f64, -90.0f64, 180.0f64, -180.0f64);
+        for &(lat, lon) in &ll {
+            s = s.min(lat);
+            n = n.max(lat);
+            w = w.min(lon);
+            e = e.max(lon);
+        }
+        let origin = ((s + n) / 2.0, (w + e) / 2.0);
+        let r = 6_371_000.0;
+        let en: Vec<(f64, f64)> = ll
+            .iter()
+            .map(|&(lat, lon)| {
+                (
+                    (lon - origin.1).to_radians() * r * origin.0.to_radians().cos(),
+                    (lat - origin.0).to_radians() * r,
+                )
+            })
+            .collect();
+        // Distance along the loop at each point, closing back to the first.
+        let mut along = vec![0.0];
+        for i in 1..=en.len() {
+            let (a, b) = (en[i - 1], en[i % en.len()]);
+            along.push(along[i - 1] + (b.0 - a.0).hypot(b.1 - a.1));
+        }
+        let total = *along.last().unwrap_or(&1.0);
+        let mut t = Track::outline(|t| {
+            let d = t / TAU * total;
+            let i = along.partition_point(|&x| x <= d).clamp(1, en.len());
+            let (a, b) = (en[i - 1], en[i % en.len()]);
+            let k = ((d - along[i - 1]) / (along[i] - along[i - 1]).max(1e-9)).clamp(0.0, 1.0);
+            (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)
+        });
+        let pts = &t.pts;
+        let m = pts.len();
+        let h = span_m.max(2);
+        t.curv = (0..m)
+            .map(|i| {
+                let (a, b, c) = (pts[(i + m - h) % m], pts[i], pts[(i + h) % m]);
+                let cross = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+                let (ab, bc, ca) = ((b.0 - a.0).hypot(b.1 - a.1), (c.0 - b.0).hypot(c.1 - b.1), (a.0 - c.0).hypot(a.1 - c.1));
+                let k = 2.0 * cross / (ab * bc * ca).max(1e-9);
+                k.clamp(-1.0 / min_radius_m, 1.0 / min_radius_m)
+            })
+            .collect();
+        (t, origin)
+    }
+
     pub fn len(&self) -> usize {
         self.pts.len()
     }
@@ -84,18 +150,20 @@ impl Track {
                 v
             })
             .collect();
-        // Two laps so the profile joins up where the lap starts and ends.
-        let mut v = vec![0.0; 2 * n];
+        // Three laps, keeping the middle one, so the profile joins up where the lap starts and
+        // ends: the first lap carries speed into it and the third brakes it for the corners
+        // just after the line.
+        let mut v = vec![0.0; 3 * n];
         v[0] = corner[0];
-        for i in 1..2 * n {
+        for i in 1..3 * n {
             let up = (v[i - 1] * v[i - 1] + 2.0 * accel(v[i - 1])).sqrt();
             v[i] = up.min(corner[i % n]);
         }
-        for i in (0..2 * n - 1).rev() {
+        for i in (0..3 * n - 1).rev() {
             let down = (v[i + 1] * v[i + 1] + 2.0 * brake).sqrt();
             v[i] = v[i].min(down);
         }
-        v[n..].to_vec()
+        v[n..2 * n].to_vec()
     }
 
     /// Heading at a point, degrees from north, clockwise.
@@ -148,8 +216,9 @@ impl Driver {
         let n = track.len();
         let i = (self.s as usize) % n;
         let target = if stop { 0.0 } else { profile[i] * want * self.pace };
-        // The car can't jump to the profile: limit how fast speed changes.
-        let dv = (target - self.v).clamp(-14.0 * dt, 9.0 * dt);
+        // The car can't jump to the profile: limit how fast speed changes. Braking reaches the
+        // 1.5 g the Formula SAE profiles plan for, so the car slows in time for each corner.
+        let dv = (target - self.v).clamp(-15.0 * dt, 9.0 * dt);
         let v0 = self.v;
         self.v = (self.v + dv).max(0.0);
         self.s += self.v * dt;

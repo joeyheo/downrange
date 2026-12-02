@@ -39,6 +39,8 @@ mod fonts;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod home;
 mod icon;
+#[cfg(not(target_arch = "wasm32"))]
+mod imagery;
 mod playback;
 mod sysview;
 #[cfg(target_arch = "wasm32")]
@@ -155,6 +157,8 @@ struct App {
     /// Widget open in the editor: (page index from 0, widget index).
     editing: Option<(usize, usize)>,
     show_view: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    imagery: imagery::ImageryWindow,
     /// T-0, the planned sequence and the clocks, from the layout. `plan_rev` changes when
     /// they do, so each vehicle's plan is built again.
     time: ops::TimeConfig,
@@ -521,6 +525,8 @@ impl App {
             edit: opts.edit,
             editing: None,
             show_view: opts.view,
+            #[cfg(not(target_arch = "wasm32"))]
+            imagery: Default::default(),
             dirty: true,
             fonts: (None, None),
             fullscreen: opts.kiosk,
@@ -772,6 +778,21 @@ impl App {
                     {
                         self.wall = true;
                         self.dirty = true;
+                        ui.close();
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if ui
+                        .button(tr("Map imagery..."))
+                        .on_hover_text("Satellite imagery kept on this computer for maps: download an area, or add a pack you have")
+                        .clicked()
+                    {
+                        let at = self
+                            .layout_now()
+                            .pages
+                            .iter()
+                            .flat_map(|p| p.widgets.iter())
+                            .find_map(|w| w.centre.map(|c| (c[0], c[1])));
+                        self.imagery.open_at(at);
                         ui.close();
                     }
                     if ui
@@ -3585,6 +3606,13 @@ impl eframe::App for App {
         }
         drop(models);
         self.view_window(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.imagery.show(&ctx);
+            if std::mem::take(&mut self.imagery.changed) {
+                dash::library_changed(&mut self.dash);
+            }
+        }
         self.clocks_window(&ctx);
         self.widget_window(&ctx, &channels, &units);
         self.limits_window(&ctx, &limit_channels);

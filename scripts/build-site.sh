@@ -37,4 +37,12 @@ have=$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')
 [ "$have" = "$want" ] || { echo "wasm-bindgen $want is needed (found: ${have:-none}); see the comment above"; exit 1; }
 wasm-bindgen --target web --no-typescript --out-dir "$OUT/app" --out-name downrange target/wasm32-unknown-unknown/web/downrange-ui.wasm
 cp site/app.html "$OUT/app/index.html"
+# Map imagery for the templates, one pack each (scripts/build-template-imagery.sh makes them).
+# The console fetches a template's pack from tiles/<template>.pmtiles beside the page.
+for p in templates/*/imagery.pmtiles; do
+  [ -f "$p" ] || continue
+  id=$(basename "$(dirname "$p")")
+  mkdir -p "$OUT/app/tiles"
+  cp "$p" "$OUT/app/tiles/$id.pmtiles"
+done
 ls -la "$OUT"

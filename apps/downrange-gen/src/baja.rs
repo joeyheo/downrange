@@ -21,9 +21,16 @@ use std::f64::consts::PI;
 
 pub const DEMO_BAJA_MISSION_TOML: &str = include_str!("../../../missions/demo-baja.toml");
 
-/// Open desert in western Nevada. The loop is made up.
-pub const SITE_LAT: f64 = 39.4800;
-pub const SITE_LON: f64 = -119.3300;
+/// The course: a lap of the motocross lanes at Budds Creek Motocross Park, Mechanicsville,
+/// Maryland, where Baja SAE Maryland is held. Traced from USGS imagery; see the file's header.
+const BUDDS_CREEK: &str = include_str!("courses/budds-creek.csv");
+
+/// The lap and the point its metres are measured from, (lat, lon). A Baja car turns tighter
+/// than a Formula SAE car; no corner counts as under 3 m.
+pub fn baja_course() -> &'static (Track, (f64, f64)) {
+    static COURSE: std::sync::OnceLock<(Track, (f64, f64))> = std::sync::OnceLock::new();
+    COURSE.get_or_init(|| Track::traced(BUDDS_CREEK, 5, 3.0))
+}
 pub const PERIOD_S: f64 = 1800.0;
 const MASS: f64 = 270.0;
 const WHEEL_R: f64 = 0.292;
@@ -69,11 +76,7 @@ pub struct Baja {
 
 impl Baja {
     pub fn new(seed: u64) -> Self {
-        let track = Track::polar(
-            |a| 170.0 * (1.0 + 0.22 * (2.0 * a + 0.5).sin() + 0.12 * (5.0 * a).sin() + 0.06 * (9.0 * a).cos()),
-            1.25,
-            1.0,
-        );
+        let track = baja_course().0.clone();
         let profile = track.profile(
             // Dirt: much less grip than a paved track.
             |_| 0.62 * 9.81,
@@ -277,7 +280,8 @@ impl Baja {
         }
         if self.tick.is_multiple_of(10) {
             let (e, nn) = self.track.pts[(m.s as usize) % n];
-            let (lat, lon) = to_latlon(SITE_LAT, SITE_LON, e, nn);
+            let (lat0, lon0) = baja_course().1;
+            let (lat, lon) = to_latlon(lat0, lon0, e, nn);
             let mut p = Vec::with_capacity(20);
             p.extend_from_slice(&lat.to_le_bytes());
             p.extend_from_slice(&lon.to_le_bytes());
@@ -319,7 +323,8 @@ mod tests {
         assert!(m.warnings.is_empty(), "{:?}", m.warnings);
         let mut car = Baja::new(7);
         let len = car.lap_length_m();
-        assert!((1200..2200).contains(&len), "loop {len} m");
+        // The lap of the Budds Creek motocross lanes, as traced: 1,291 m.
+        assert!((1250..1340).contains(&len), "loop {len} m");
         let (mut top_kmh, mut ratios, mut states, mut max_travel, mut min_travel) = (0.0f32, (9.0f32, 0.0f32), Vec::new(), 0.0f32, 999.0f32);
         while (car.tick as f64) * 0.02 < PERIOD_S - 1.0 {
             let p = car.next_packet();

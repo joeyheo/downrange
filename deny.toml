@@ -35,6 +35,13 @@ allow = [
 ]
 confidence-threshold = 0.9
 
+# The imagery downloader checks HTTPS servers against Mozilla's list of certificate authorities,
+# which webpki-roots ships as data under CDLA-Permissive-2.0 (a permissive data licence, no
+# copyleft). Allowed for that crate only.
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
 [licenses.private]
 # The workspace's own crates carry Downrange's licence and are never published.
 ignore = true
@@ -45,15 +52,20 @@ wildcards = "deny"
 allow-wildcard-paths = true
 # Offline-first is a property of the dependency tree, not only of our code. None of these may
 # appear: an HTTP or TLS client in the tree is how "phone home" features arrive unnoticed.
+#
+# One exception, scoped with `wrappers`: downrange-tiles, the separate program that downloads
+# map imagery when someone runs it (or asks the console to run it), uses ureq and ureq uses
+# rustls. Nothing else may depend on either, so the console, the daemon and the generator stay
+# without an HTTP client.
 deny = [
     { crate = "reqwest", reason = "no HTTP client in Downrange" },
     { crate = "hyper", reason = "no HTTP client or server in Downrange" },
-    { crate = "ureq", reason = "no HTTP client in Downrange" },
+    { crate = "ureq", wrappers = ["downrange-tiles"], reason = "no HTTP client in Downrange, except the imagery downloader" },
     { crate = "curl", reason = "no HTTP client in Downrange" },
     { crate = "isahc", reason = "no HTTP client in Downrange" },
     { crate = "openssl", reason = "no TLS client in Downrange" },
     { crate = "native-tls", reason = "no TLS client in Downrange" },
-    { crate = "rustls", reason = "no TLS client in Downrange" },
+    { crate = "rustls", wrappers = ["ureq"], reason = "no TLS client in Downrange, except under the imagery downloader's ureq" },
     { crate = "tungstenite", reason = "no WebSocket client in Downrange" },
     { crate = "webbrowser", reason = "Downrange does not open URLs" },
 ]

@@ -29,21 +29,21 @@ cd "$(dirname "$0")/.."
 what=${1:?usage: scripts/package.sh linux|windows|macos|macos-intel}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 tag="v$version"
-programs=(downrange downrange-app downranged downrange-ui downrange-gen downrange-feed downrange-update)
-crates=(-p downranged -p downrange-ui -p downrange-gen)
+programs=(downrange downrange-app downranged downrange-ui downrange-gen downrange-feed downrange-update downrange-tiles)
+crates=(-p downranged -p downrange-ui -p downrange-gen -p downrange-tiles)
 export CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=symbols
 mkdir -p dist
 
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
-# Copy templates/<id>/tiles to $1/<id> for each template that has them.
-tiles() {
+# Copy templates/<id>/imagery.pmtiles to $1/<id>.pmtiles for each template that has one.
+imagery() {
   local out=$1 t id
-  for t in templates/*/tiles; do
-    [ -f "$t/source.toml" ] || continue
+  for t in templates/*/imagery.pmtiles; do
+    [ -f "$t" ] || continue
     id=$(basename "$(dirname "$t")")
     mkdir -p "$out"
-    cp -r "$t" "$out/$id"
+    cp "$t" "$out/$id.pmtiles"
   done
 }
 
@@ -52,9 +52,9 @@ extras() {
   local dir=$1 start=$2 how=$3
   cp LICENSE LICENSING.md THIRD-PARTY-NOTICES.txt "$dir/"
   cp -r examples missions systems "$dir/"
-  # Map imagery for the templates, if scripts/fetch-template-tiles.sh has been run. The
-  # programs look for it in share/tiles beside bin/.
-  tiles "$dir/share/tiles"
+  # Map imagery for the templates, one pack each. The programs look for it in share/imagery
+  # beside bin/.
+  imagery "$dir/share/imagery"
   cat > "$dir/README.txt" <<EOF
 Downrange $version, early preview
 
@@ -72,7 +72,7 @@ What to try first
 Feedback
   The "feedback" button in the app opens https://github.com/joeyheo/downrange/issues/new/choose
   Nothing is sent from the app itself. Downrange makes no network connections unless you press
-  "Check for updates".
+  "Check for updates" or download map imagery (Map imagery..., which runs downrange-tiles).
 
 Not for flight
   This is experimental software. It is not certified and must not be used to make safety
@@ -163,7 +163,7 @@ macos | macos-intel)
   app="dist/$name/Downrange.app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp packaging/icon/downrange.icns "$app/Contents/Resources/Downrange.icns"
-  tiles "$app/Contents/Resources/tiles"
+  imagery "$app/Contents/Resources/imagery"
   for p in "${programs[@]}"; do [ "$p" = downrange-app ] || cp "$bin/$p" "$app/Contents/MacOS/"; done
   cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

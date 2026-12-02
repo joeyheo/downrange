@@ -335,3 +335,61 @@ pub mod serial {
             .unwrap_or_default()
     }
 }
+
+/// A file from the site that serves the page, by its address relative to the page.
+enum Fetch {
+    Pending,
+    Done(Vec<u8>),
+    /// Handed over, or failed: asking again gives nothing.
+    Gone,
+}
+
+thread_local! {
+    static FETCHED: std::cell::RefCell<std::collections::HashMap<String, Fetch>> = Default::default();
+}
+
+/// The bytes at `url`, fetched once from the page's own site. `None` while the fetch is under
+/// way (the window repaints when it ends), `Some(None)` if it failed or was already handed
+/// over, `Some(Some(bytes))` once, when it arrives. Used for map tiles, which are too many to
+/// build into the program.
+pub fn fetched(ctx: &egui::Context, url: &str) -> Option<Option<Vec<u8>>> {
+    let state = FETCHED.with(|m| {
+        let mut m = m.borrow_mut();
+        match m.get_mut(url) {
+            Some(Fetch::Pending) => Some(None),
+            Some(f @ Fetch::Done(_)) => match std::mem::replace(f, Fetch::Gone) {
+                Fetch::Done(b) => Some(Some(Some(b))),
+                _ => Some(Some(None)),
+            },
+            Some(Fetch::Gone) => Some(Some(None)),
+            None => {
+                m.insert(url.to_string(), Fetch::Pending);
+                None
+            }
+        }
+    });
+    match state {
+        Some(Some(b)) => Some(b),
+        Some(None) => None,
+        None => {
+            let (url, ctx) = (url.to_string(), ctx.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                let got = http_get(&url).await.ok();
+                FETCHED.with(|m| m.borrow_mut().insert(url, got.map(Fetch::Done).unwrap_or(Fetch::Gone)));
+                ctx.request_repaint();
+            });
+            None
+        }
+    }
+}
+
+async fn http_get(url: &str) -> Result<Vec<u8>, JsValue> {
+    use wasm_bindgen_futures::JsFuture;
+    let window = web_sys::window().ok_or("no window")?;
+    let resp: web_sys::Response = JsFuture::from(window.fetch_with_str(url)).await?.dyn_into()?;
+    if !resp.ok() {
+        return Err(JsValue::from_str("not found"));
+    }
+    let buf = JsFuture::from(resp.array_buffer()?).await?;
+    Ok(js_sys::Uint8Array::new(&buf).to_vec())
+}

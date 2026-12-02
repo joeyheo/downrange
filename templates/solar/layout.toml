@@ -1,5 +1,5 @@
 # Solar car: strategy in the chase car.
-# A simulated race day from 6:30 to 18:30 on a made-up route west across Kansas: morning
+# A simulated race day from 6:30 to 18:30 west from Topeka on US-24 and I-70: morning
 # charging, driving, a checkpoint at midday, driving, evening charging. Played 60 times fast.
 # An ordinary layout file. Edit it by hand or in the workstation's edit mode. docs/12-dashboards.md
 
@@ -135,9 +135,10 @@ row_height = 48.0
 
   [[page.widget]]
   kind = "map"
-  title = "Route west across Kansas (made up)"
+  title = "US-24 west from Topeka, Kansas"
   lat = "gps.lat"
   lon = "gps.lon"
+  tiles = "imagery.pmtiles"
   span = [3, 5]
   at = [9, 4]
 

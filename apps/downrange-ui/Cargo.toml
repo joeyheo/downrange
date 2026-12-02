@@ -12,6 +12,8 @@ publish = false
 [dependencies]
 downrange-core = { path = "../../crates/downrange-core" }
 downrange-setup = { path = "../../crates/downrange-setup" }
+# Map imagery: PMTiles packs and tile folders. No network.
+downrange-maps = { path = "../../crates/downrange-maps" }
 # Default features minus "links" (pulls in the `webbrowser` crate; Downrange never opens URLs) and
 # "web_screen_reader" (web only). deny.toml bans `webbrowser` so it cannot come back unnoticed.
 # The renderer is per target, below: wgpu on a computer, WebGL through glow in a browser.
@@ -22,7 +24,7 @@ egui_plot = "0.38"
 # because egui panics on a font it cannot read.
 skrifa = "0.44"
 # Already in the tree through eframe. Decodes camera frames and logos: PNG and JPEG only.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 # Instant and SystemTime that also work in a browser tab. Already in the tree through egui.
 web-time = "1.1"
 serde = { workspace = true }
@@ -36,12 +38,13 @@ serde_json.workspace = true
 downranged = { path = "../downranged" }
 downrange-gen = { path = "../downrange-gen" }
 # The browser build: start-up glue, the page's canvas,
-# browser storage for saved layouts and limits, and file downloads and uploads.
+# browser storage for saved layouts and limits, file downloads and uploads, and map tiles
+# fetched from the site that serves the page.
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "HtmlAnchorElement",
-    "Location", "Storage", "Blob", "BlobPropertyBag", "File", "FileList", "Url", "Event", "console",
+    "Location", "Storage", "Blob", "BlobPropertyBag", "File", "FileList", "Url", "Event", "console", "Response",
 ] }
 # WebGL 2 through glow. wgpu's WebGL path would also compile WGSL shaders in the page, which
 # takes naga and wgpu with it: about 1.4 MB of the download for the same pictures.

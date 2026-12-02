@@ -71,6 +71,7 @@ const TABLE: &[(&str, &str)] = &[
     ("all steps", "전체 단계"),
     ("Procedure done", "절차 완료"),
     ("done", "완료"),
+    ("Map imagery...", "지도 영상..."),
     ("Interface scale", "화면 배율"),
     ("Text size", "글자 크기"),
     ("Language", "언어"),
