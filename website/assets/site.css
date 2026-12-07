@@ -75,7 +75,7 @@ code, pre, kbd { font-family: var(--code); font-size: 0.9em; }
 .hero { position: relative; overflow: hidden; background: var(--sky); color: var(--sky-ink); box-shadow: inset 0 -2px 0 var(--horizon); }
 /* The drawing is the whole background: the text sits in its sky, the range sits below. */
 .hero .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
-.hero .wrap { position: relative; z-index: 1; padding-top: 6.5rem; padding-bottom: calc(110px + 150px); display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 3rem; align-items: end; }
+.hero .wrap { position: relative; z-index: 1; padding-top: 4rem; padding-bottom: calc(110px + 96px); display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 2rem 3rem; align-items: end; }
 /* The banner the plane tows: the drawing shows it, this makes it a link. Text kept for screen
    readers and search, drawn by the canvas for everyone else. */
 .hero .tow { position: absolute; z-index: 2; left: -999px; top: 0; color: transparent; font-size: 1px; overflow: hidden; white-space: nowrap; border-radius: 2px; }
@@ -299,44 +299,17 @@ code, pre, kbd { font-family: var(--code); font-size: 0.9em; }
 .ways .term { font-size: 0.82rem; padding: 0.9rem 1rem; margin-top: auto; }
 @media (max-width: 960px) { .figures, .licences, .ways { grid-template-columns: minmax(0, 1fr); } .notyet th { width: auto; } }
 
-/* What people have said: the words large, who said it under, an orange rule down the side. */
-.quotes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2.2rem 3rem; margin-top: 2.4rem; align-items: start; }
-.quotes figure { margin: 0; border-left: 3px solid var(--plume); padding: 0.2rem 0 0.2rem 1.3rem; display: flex; flex-direction: column; gap: 0.7rem; }
-.quotes blockquote { margin: 0; }
-.quotes blockquote p { font-family: var(--display); font-size: clamp(1.15rem, 1.8vw, 1.4rem); line-height: 1.3; letter-spacing: -0.015em; color: var(--ink); margin: 0; }
-.quotes blockquote p::before { content: "\201C"; }
-.quotes blockquote p::after { content: "\201D"; }
-.quotes figcaption { font-size: 0.92rem; color: var(--ink-2); }
-@media (max-width: 760px) { .quotes { grid-template-columns: minmax(0, 1fr); } }
-.launch .button.quiet { background: none; color: var(--sky-ink); border-color: var(--sky-ink); }
-.notyet th, .notyet td { border-top-color: var(--rule); }
-.prose .header-anchor { color: var(--rule); text-decoration: none; margin-left: 0.3em; font-weight: 400; }
-.prose h2:hover .header-anchor, .prose h3:hover .header-anchor, .prose .header-anchor:focus { color: var(--sky); }
-.ways > div { border-radius: 10px; }
-.missioncard .mc-head { align-items: center; white-space: nowrap; gap: 1rem; }
-
-/* Link cards (docs index): title on its own line, the blurb under it, no underline. */
-.prose .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 1rem; }
-.prose .cards > a { display: flex; flex-direction: column; gap: 0.45rem; text-decoration: none; color: var(--ink); }
-.prose .cards > a b { font-family: var(--display); font-weight: 500; font-size: 1.12rem; line-height: 1.3; color: var(--ink); }
-.prose .cards > a span { color: var(--ink-2); font-size: 0.95rem; line-height: 1.55; }
-.prose .cards > a:hover { border-color: var(--link); }
-.prose .cards > a:hover b { color: var(--link); }
-@media (max-width: 640px) { .prose .cards { grid-template-columns: minmax(0, 1fr); } }
-
-/* Comparison page. */
-.compare-scroll { overflow-x: auto; border: 1px solid var(--rule); border-radius: 10px; background: #fff; }
-.compare { border-collapse: collapse; width: 100%; min-width: 980px; font-size: 0.94rem; line-height: 1.5; }
-.compare th, .compare td { text-align: left; vertical-align: top; padding: 0.95rem 1.1rem; border-top: 1px solid var(--rule); }
-.compare thead th { border-top: 0; font-weight: 500; font-size: 0.86rem; color: var(--ink-2); background: var(--panel); }
-.compare tbody th { font-family: var(--display); font-weight: 500; font-size: 1.02rem; white-space: nowrap; }
-.compare tbody th a { color: var(--ink); }
-.compare td { color: var(--ink-2); }
-.compare tr.us th, .compare tr.us td { background: #fff6ef; color: var(--ink); }
-.compare tr.us th { box-shadow: inset 3px 0 0 var(--plume); }
-.reasons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.2rem 2.5rem; }
-.reasons h3 { margin-bottom: 0.5rem; }
-.reasons p { color: var(--ink-2); }
-@media (max-width: 960px) { .reasons { grid-template-columns: minmax(0, 1fr); } }
-.figures .screen img { aspect-ratio: 1000 / 560; object-fit: cover; object-position: left top; }
-@media (max-width: 960px) { .hero .wrap { padding-bottom: calc(110px + 120px); } }
+/* Early feedback across the foot of the hero, on the mission card's dark glass so it reads
+   over the dusk. A row of four; on a phone, a row you swipe. */
+.hero .voices { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: rgba(15, 11, 44, 0.72); border: 1px solid rgba(251, 250, 255, 0.14); border-radius: 10px; backdrop-filter: blur(6px); }
+.voices figure { margin: 0; padding: 1rem 1.2rem 1.05rem; display: flex; flex-direction: column; gap: 0.55rem; }
+.voices figure + figure { border-left: 1px solid rgba(251, 250, 255, 0.1); }
+.voices blockquote { margin: 0; }
+.voices blockquote p { margin: 0; font-size: 0.95rem; line-height: 1.42; color: var(--sky-ink); }
+.voices blockquote p::before { content: "\201C"; }
+.voices blockquote p::after { content: "\201D"; }
+.voices figcaption { margin-top: auto; font-size: 0.78rem; line-height: 1.35; color: var(--sky-dim); }
+@media (max-width: 760px) {
+  .hero .voices { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 80%; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .voices figure { scroll-snap-align: start; }
+}
