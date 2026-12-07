@@ -16,4 +16,5 @@ pub mod mesh;
 pub mod ops;
 pub mod orbit;
 pub mod sysedit;
+pub mod vehicle;
 pub mod view;

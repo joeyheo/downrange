@@ -1693,11 +1693,12 @@ impl App {
                             });
                             ui.end_row();
                         }
-                        Kind::Horizon | Kind::Sky => {
-                            let names: &[&str] = if w.kind == Kind::Sky {
-                                &["azimuth", "elevation"]
-                            } else {
-                                &["roll", "pitch", "heading"]
+                        Kind::Horizon | Kind::Sky | Kind::Attitude => {
+                            let names: &[&str] = match w.kind {
+                                Kind::Sky => &["azimuth", "elevation"],
+                                // Without a quaternion: Euler angles in degrees (or rad).
+                                Kind::Attitude => &["roll", "pitch", "yaw"],
+                                _ => &["roll", "pitch", "heading"],
                             };
                             let mut a = w.angles.clone().unwrap_or_default();
                             a.resize(names.len(), String::new());
@@ -1714,7 +1715,7 @@ impl App {
                             w.angles = (!a.is_empty()).then_some(a);
                         }
                         // A schematic's symbols are placed in the layout file. A system diagram is edited on the diagram.
-                        Kind::Alarms | Kind::Log | Kind::Attitude | Kind::Schematic | Kind::System | Kind::Status => {}
+                        Kind::Alarms | Kind::Log | Kind::Schematic | Kind::System | Kind::Status => {}
                     }
                     if w.kind == Kind::Map {
                         ui.label("imagery folder");
@@ -1782,7 +1783,7 @@ impl App {
                                 .add(
                                     egui::TextEdit::singleline(&mut t)
                                         .desired_width(220.0)
-                                        .hint_text("rocket, satellite, axes, or /path/model.stl"),
+                                        .hint_text("rocket, satellite, axes, none, or /path/model.stl"),
                                 )
                                 .changed()
                             {
@@ -1871,6 +1872,9 @@ impl App {
                     });
                     ui.end_row();
                 });
+                if w.kind == Kind::Attitude {
+                    dash::partedit::editor(ui, w, channels);
+                }
             });
         if let Some(path) = reload {
             self.dash.reload_model(&path);

@@ -82,6 +82,10 @@ than read the header for those:
   least 50. T-0 is set where it left the pad, and the plots show the flight, from 10 s before
   liftoff to 20 s after landing, instead of the last two minutes of a log that ran for an hour
   on the pad. The layout says where it found it and how high apogee was.
+- **Moving parts.** With an attitude, columns named for a rocket's systems (`servo1`,
+  `fin`, `canard`, `airbrake`, `fairing`, `chute`, `camera`) are put on the attitude view as
+  parts that move and light up with them, and three speeds named for x, y and z as a velocity
+  arrow. See "Parts that move" in [dashboards](12-dashboards.md).
 - **Mixed units.** Channels in metres beside channels in feet, or a battery in mV, set the
   console to show one system (`units` under `[ui]`, see [dashboards](12-dashboards.md)). The
   data isn't changed. Settings, Units switches between as recorded, metric and imperial.

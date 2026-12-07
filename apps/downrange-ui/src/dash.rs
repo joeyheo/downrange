@@ -18,6 +18,7 @@ use downrange_ui::link::Model;
 use downrange_ui::mesh::{self, Mesh};
 use downrange_ui::ops;
 use downrange_ui::orbit;
+use downrange_ui::vehicle;
 use downrange_ui::view::{self, STALE_US};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use egui_plot::{GridMark, HLine, Line, LineStyle, Plot, PlotBounds, PlotPoint, Points, Text, VLine};
@@ -25,6 +26,7 @@ use egui_plot::{GridMark, HLine, Line, LineStyle, Plot, PlotBounds, PlotPoint, P
 mod lapview;
 mod logview;
 mod mapview;
+pub mod partedit;
 mod trajview;
 
 static LIGHT: AtomicBool = AtomicBool::new(false);
@@ -1017,7 +1019,13 @@ fn widget(ui: &mut egui::Ui, cx: &Ctx<'_>, w: &Widget, rect: Rect, key: (usize, 
                             .or_insert_with(|| mesh::load(std::path::Path::new(path)))
                             .clone()
                     });
-                    attitude(&painter, cx, w, body, cam, mesh)
+                    for part in w.parts.iter().filter(|p| p.is_file()) {
+                        state
+                            .meshes
+                            .entry(part.shape.clone())
+                            .or_insert_with(|| mesh::load(std::path::Path::new(&part.shape)));
+                    }
+                    attitude(&painter, cx, w, body, cam, mesh, &state.meshes)
                 }
                 Kind::Trajectory => trajview::trajectory(ui, &painter, cx, w, body, cam, key, state),
                 _ => globe(&painter, cx, w, body, cam),
@@ -3159,7 +3167,7 @@ fn model_lines(model: &str) -> Vec<Vec<V3>> {
             out.push(ring(c + 0.35, 0.12));
             out
         }
-        "axes" => Vec::new(),
+        "axes" | "none" => Vec::new(),
         _ => {
             // Rocket: body tube, nose cone, four fins. Long axis is body z.
             let (rad, z0, z1, tip) = (0.14, -0.9, 0.55, 1.0);
@@ -3200,7 +3208,40 @@ fn body_axes(painter: &egui::Painter, r: Rect, cam: &Camera, origin: V3, q: [f64
     }
 }
 
-fn attitude(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Camera, mesh: Option<Result<Mesh, String>>) {
+/// The vehicle's attitude: from its quaternion, from roll, pitch and yaw, or upright when the
+/// widget has neither and only shows its parts. Err: there are channels but no good sample.
+fn orientation(cx: &Ctx<'_>, w: &Widget) -> Result<Option<[f64; 4]>, &'static str> {
+    if w.quat.is_some() {
+        return quat_of(cx, w).map(Some).ok_or("no attitude data");
+    }
+    if let Some(a) = w.angles.as_ref().filter(|a| a.len() == 3) {
+        let mut deg = [0.0; 3];
+        for (k, n) in a.iter().enumerate() {
+            let v = cx.latest(n).ok_or("no attitude data")?.1;
+            let rad = cx.ch(n).is_some_and(|i| cx.hello.channels[i].unit == "rad");
+            deg[k] = if rad { v.to_degrees() } else { v };
+        }
+        return Ok(Some(geo::euler_deg_to_quat(deg[0], deg[1], deg[2])));
+    }
+    Ok(None)
+}
+
+fn part_colour(part: &layout::Part, fallback: Color32) -> Color32 {
+    part.color
+        .as_deref()
+        .and_then(layout::parse_hex)
+        .map_or(fallback, |c| Color32::from_rgb(c[0], c[1], c[2]))
+}
+
+fn attitude(
+    painter: &egui::Painter,
+    cx: &Ctx<'_>,
+    w: &Widget,
+    r: Rect,
+    cam: Camera,
+    mesh: Option<Result<Mesh, String>>,
+    meshes: &HashMap<String, Result<Mesh, String>>,
+) {
     let p = pal();
     // Reference frame: a ground ring and dim axes that do not move.
     let ring: Vec<V3> = (0..=48)
@@ -3213,14 +3254,27 @@ fn attitude(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Cam
     for axis in [[1.5, 0.0, 0.0], [0.0, 1.5, 0.0], [0.0, 0.0, 1.5]] {
         line3(painter, r, &cam, [0.0; 3], axis, Stroke::new(1.0, p.grid));
     }
-    let Some(q) = quat_of(cx, w) else {
-        painter.text(r.center(), Align2::CENTER_CENTER, tr("no attitude data"), prop(13.0), p.dim);
-        return;
+    let q = match orientation(cx, w) {
+        Ok(Some(q)) => q,
+        Ok(None) => [1.0, 0.0, 0.0, 0.0],
+        Err(why) => {
+            painter.text(r.center(), Align2::CENTER_CENTER, tr(why), prop(13.0), p.dim);
+            return;
+        }
     };
     let Some(e) = geo::quat_to_euler_deg(q) else {
         painter.text(r.center(), Align2::CENTER_CENTER, "attitude quaternion is not valid", prop(13.0), p.bad);
         return;
     };
+    let mesh_of = |path: &str| meshes.get(path).and_then(|m| m.as_ref().ok());
+    // The vehicle's frame to the view's: the body model's own, or the parts' when they are
+    // the whole vehicle.
+    let fit = match (&mesh, w.model.as_deref()) {
+        (Some(Ok(m)), _) => vehicle::Fit::of_mesh(m),
+        (_, Some("none")) if !w.parts.is_empty() => vehicle::Fit::of_parts(&w.parts, &mesh_of),
+        _ => vehicle::Fit::SAME,
+    };
+    let view = |v: V3| geo::quat_rotate(q, fit.apply(v));
     match &mesh {
         Some(Ok(m)) => {
             // The user's own model, drawn as its feature edges.
@@ -3266,14 +3320,167 @@ fn attitude(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, r: Rect, cam: Cam
             }
         }
     }
+    // The parts, each as its channel has it at the moment being read.
+    let read = |name: &str| {
+        let (_, value, state) = cx.lookup(name)?;
+        let unit = cx.ch(name).map(|i| cx.hello.channels[i].unit.clone()).unwrap_or_default();
+        Some(vehicle::Reading { value, state, unit })
+    };
+    let placed = vehicle::place_all(&w.parts, &read, &mesh_of);
+    for pl in placed.iter().filter(|pl| pl.visible) {
+        let part = &w.parts[pl.part];
+        let waiting = part.channel_of(pl.copy).is_some() && pl.reading.is_none();
+        let stroke = match pl.on {
+            Some(true) => Stroke::new(2.4, part_colour(part, p.good)),
+            _ if waiting => Stroke::new(1.2, p.dim),
+            _ => Stroke::new(1.3, part_colour(part, p.text)),
+        };
+        for strip in &pl.strips {
+            let pts: Vec<V3> = strip.iter().filter_map(|v| view(*v)).collect();
+            poly3(painter, r, &cam, &pts, stroke);
+        }
+    }
+    for (k, a) in w.vectors.iter().enumerate() {
+        arrow(painter, cx, w, a, k, r, &cam, q, &fit);
+    }
     body_axes(painter, r, &cam, [0.0; 3], q, 1.3);
-    painter.text(
-        r.left_bottom(),
+    if w.quat.is_some() || w.angles.is_some() {
+        painter.text(
+            r.left_bottom(),
+            Align2::LEFT_BOTTOM,
+            format!("roll {:>7.1}  pitch {:>7.1}  yaw {:>7.1} deg", e[0], e[1], e[2]),
+            mono(11.0),
+            p.text,
+        );
+    }
+    parts_legend(painter, cx, w, &placed, r);
+}
+
+/// One `vector` arrow from the vehicle, scaled to its `full` size or the largest in view.
+#[allow(clippy::too_many_arguments)]
+fn arrow(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, a: &layout::Arrow, k: usize, r: Rect, cam: &Camera, q: [f64; 4], fit: &vehicle::Fit) {
+    let mut v = [0.0; 3];
+    for (c, n) in a.channels.iter().enumerate() {
+        let Some(s) = cx.latest(n) else { return };
+        v[c] = s.1;
+    }
+    let dir = match a.frame {
+        layout::Frame::Body => geo::quat_rotate(q, v),
+        layout::Frame::World => Some(v),
+    };
+    let Some(dir) = dir else { return };
+    let mag = geo::norm(dir);
+    let full = a.full.unwrap_or_else(|| {
+        let s: Vec<Vec<(i64, f64)>> = a.channels.iter().map(|n| cx.series(n, w.window_s, 400)).collect();
+        let n = s.iter().map(Vec::len).min().unwrap_or(0);
+        (0..n)
+            .map(|i| (s[0][i].1.powi(2) + s[1][i].1.powi(2) + s[2][i].1.powi(2)).sqrt())
+            .fold(mag, f64::max)
+    });
+    let (len, held) = vehicle::arrow_length(mag, full);
+    let colour = a
+        .color
+        .as_deref()
+        .and_then(layout::parse_hex)
+        .map_or(series_color(k + 2), |c| Color32::from_rgb(c[0], c[1], c[2]));
+    let origin = a.at.map_or(Some([0.0; 3]), |at| geo::quat_rotate(q, fit.apply(at)));
+    let Some(origin) = origin else { return };
+    let tip = geo::add(origin, geo::scale(dir, len / mag.max(1e-12)));
+    let (Some((pa, _)), Some((pb, _))) = (to_px(r, cam, origin), to_px(r, cam, tip)) else {
+        return;
+    };
+    if len > 0.0 {
+        painter.arrow(pa, pb - pa, Stroke::new(2.5, colour));
+    }
+    let unit = cx.ch(&a.channels[0]).map(|i| cx.hello.channels[i].unit.clone()).unwrap_or_default();
+    let name = if a.name.is_empty() {
+        format!("vector {}", k + 1)
+    } else {
+        a.name.clone()
+    };
+    let more = if held { "+" } else { "" };
+    label_on(
+        painter,
+        pb + Vec2::new(6.0, -4.0),
         Align2::LEFT_BOTTOM,
-        format!("roll {:>7.1}  pitch {:>7.1}  yaw {:>7.1} deg", e[0], e[1], e[2]),
-        mono(11.0),
-        p.text,
+        format!("{name} {mag:.1}{more} {unit}"),
+        prop(11.0),
+        colour,
     );
+}
+
+/// Each part with a channel, its reading and whether it is on, at the right of the view.
+/// Copies with their own channels are listed one by one.
+fn parts_legend(painter: &egui::Painter, cx: &Ctx<'_>, w: &Widget, placed: &[vehicle::Placed], r: Rect) {
+    let p = pal();
+    let rows: Vec<&vehicle::Placed> = placed
+        .iter()
+        .filter(|pl| {
+            let part = &w.parts[pl.part];
+            part.channel_of(pl.copy).is_some() && (pl.copy == 0 || !part.channels.is_empty())
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    if r.width() < 300.0 {
+        let on = rows.iter().filter(|pl| pl.on == Some(true)).count();
+        let ruled = rows.iter().filter(|pl| w.parts[pl.part].active.is_some()).count();
+        if ruled > 0 {
+            painter.text(
+                r.right_top(),
+                Align2::RIGHT_TOP,
+                format!("{on} of {ruled} on"),
+                mono(11.0),
+                if on > 0 { p.good } else { p.dim },
+            );
+        }
+        return;
+    }
+    let font = mono(10.5);
+    let line = 14.0;
+    let mut y = r.top() + 16.0;
+    for pl in rows.iter().take(((r.height() - 40.0) / line).max(1.0) as usize) {
+        let part = &w.parts[pl.part];
+        let mut name = if part.name.is_empty() {
+            format!("part {}", pl.part + 1)
+        } else {
+            part.name.clone()
+        };
+        if !part.channels.is_empty() {
+            name = format!("{name} {}", pl.copy + 1);
+        }
+        let channel = part.channel_of(pl.copy).unwrap_or_default();
+        let value = match &pl.reading {
+            None => "--".to_string(),
+            Some(_) => {
+                let (text, unit, _) = cx.reading(channel);
+                // A mapped turn also says how far it has turned: 1527 us is +1.1 degrees.
+                let turned = match (part.motion, part.input, pl.amount) {
+                    (layout::Motion::Turn, Some(_), Some(deg)) => format!("  {deg:+.1}°"),
+                    _ => String::new(),
+                };
+                format!("{text} {unit}{turned}").trim().to_string()
+            }
+        };
+        let (tag, colour) = match pl.on {
+            Some(true) => ("ON ", p.good),
+            Some(false) => ("off", p.dim),
+            None if pl.reading.is_none() => ("   ", p.dim),
+            None => ("   ", p.text),
+        };
+        let x = r.right() - 6.0;
+        painter.text(Pos2::new(x, y), Align2::RIGHT_TOP, tag, font.clone(), colour);
+        painter.text(
+            Pos2::new(x - 30.0, y),
+            Align2::RIGHT_TOP,
+            value,
+            font.clone(),
+            if pl.reading.is_some() { p.text } else { p.dim },
+        );
+        painter.text(Pos2::new(x - 150.0, y), Align2::RIGHT_TOP, name, font.clone(), part_colour(part, p.text));
+        y += line;
+    }
 }
 
 /// The track as (lat, lon, height) with the height in metres, and the newest point's time.

@@ -36,6 +36,19 @@ pub fn quat_rotate(q: [f64; 4], v: V3) -> Option<V3> {
     ])
 }
 
+/// The quaternion (w, x, y, z) of roll, pitch and yaw in degrees, aerospace Z-Y-X: the
+/// inverse of `quat_to_euler_deg`.
+pub fn euler_deg_to_quat(roll: f64, pitch: f64, yaw: f64) -> [f64; 4] {
+    let (r, p, y) = (roll.to_radians() / 2.0, pitch.to_radians() / 2.0, yaw.to_radians() / 2.0);
+    let (cr, sr, cp, sp, cy, sy) = (r.cos(), r.sin(), p.cos(), p.sin(), y.cos(), y.sin());
+    [
+        cr * cp * cy + sr * sp * sy,
+        sr * cp * cy - cr * sp * sy,
+        cr * sp * cy + sr * cp * sy,
+        cr * cp * sy - sr * sp * cy,
+    ]
+}
+
 /// Roll, pitch, yaw in degrees (aerospace Z-Y-X) from a quaternion (w, x, y, z).
 pub fn quat_to_euler_deg(q: [f64; 4]) -> Option<[f64; 3]> {
     let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
@@ -237,6 +250,14 @@ pub fn scale_bar(width_km: f64) -> (f64, String) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn euler_angles_and_quaternions_go_both_ways() {
+        for (r, p, y) in [(10.0, 20.0, 30.0), (-170.0, 45.0, 90.0), (0.0, -80.0, -120.0)] {
+            let e = super::quat_to_euler_deg(super::euler_deg_to_quat(r, p, y)).unwrap();
+            assert!((e[0] - r).abs() < 1e-9 && (e[1] - p).abs() < 1e-9 && (e[2] - y).abs() < 1e-9, "{e:?}");
+        }
+    }
+
     use super::*;
 
     fn close(a: V3, b: V3) -> bool {

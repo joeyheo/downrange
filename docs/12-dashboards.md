@@ -116,7 +116,7 @@ Widgets fill the grid left to right, top to bottom, each in the first free space
 | `alarms` | Channels outside limits now, then the log of changes. | |
 | `status` | The overview: one tile per page with the worst limit state on it and the channels out of limits, out-of-limits pages first. In limits, a tile is grey and says so. Click a tile to open its page. Pages with a `status` widget of their own don't get a tile. | `channels` (page names, to show only those) |
 | `log` | The run log, as a terminal shows it: every alarm and return to limits (from the daemon's own log, so a replay gives the same lines), each sequence step as it started, procedure ticks and notes from the as-run record, and link trouble (frames that failed CRC or decoding, never arrived, or were dropped, and silences of 2 s or more), timestamped to the hundredth, newest at the bottom. Filters for alarms, steps, procedure and link; "copy" puts the lines shown on the clipboard as tab-separated text. Link trouble is what this console has seen since it connected. | |
-| `attitude` | A 3-D body turned by a quaternion, with roll, pitch and yaw. Drag to orbit, scroll to zoom. | `quat = [w, x, y, z]`, `model = "rocket"`, `"satellite"`, `"axes"`, or a path to your own `.stl` or `.obj` file |
+| `attitude` | A 3-D body turned by a quaternion, with roll, pitch and yaw, and the parts you give it moved by their channels. Drag to orbit, scroll to zoom. | `quat = [w, x, y, z]` or `angles = [roll, pitch, yaw]`, `model = "rocket"`, `"satellite"`, `"axes"`, `"none"`, or a path to your own `.stl` or `.obj` file, and `[[page.widget.part]]`, `[[page.widget.vector]]` (see "Parts that move") |
 | `map` | Ground track. With `tiles`, over satellite imagery kept in the workspace. Without, a plain grid in metres that says it is only a grid; a track spread over more than about 40 km goes on a world map with coastlines instead. The view is `centre` and `radius_m`, or fitted to the data. It shows north, a scale bar, the vehicle as an arrow along `heading` (or along its last stretch), and the last fix's distance and bearing from `station` (else `centre`, else the first fix) with its age, in the warning colour from 30 s. `color_by` paints a channel along the path, blue for low to red for high, with a legend in its unit. `lap` and `lap_timer` mark the start/finish line and sector starts and fade laps before this one. `impact = true` adds the impact point (below). `predict` and `footprint_el` show an orbit on a world map (below). Corners are numbered T1, T2 and so on where `color_by` is lowest on the reference lap, the same numbers the lap chart uses. Analysing: scroll zooms, drag pans, double-click resets, and the pointer shows coordinates, the nearest fix's time and painted value, and marks that moment in every plot. | `lat`, `lon`, `alt`, `station`, `tiles`, `centre`, `radius_m`, `window_s`, `color_by`, `heading`, `lap`, `lap_timer`, `sectors`, `impact`, `predict`, `footprint_el` |
 | `laps` | Laps compared by distance round the lap. A list of laps with lap and sector times and, with room, each lap's gap to the best, the fastest in purple. Lap A (the lap being driven, or the last) against lap B (the fastest other lap): the time gained or lost at every point, then each channel for both laps, the lowest point through each corner marked T1, T2 (as on the map) with both laps' values. Each strip's name and range sit in a line above its trace. Analysing: click a lap for A, right-click for B; the pointer reads both laps at that point and marks it on the map and in the plots. | `lat`, `lon`, `lap`, `lap_timer`, `channels` (the first is the one corners are found on, usually speed), `sectors`, `window_s` |
 | `horizon` | An attitude indicator: sky over ground, pitch ladder, bank scale, heading tape. | `quat`, or `angles = [roll, pitch, heading]` |
@@ -429,7 +429,73 @@ What it does not do: no RTSP, H.264 or HTTPS by itself (bridge with ffmpeg as ab
 
 STL (binary or text) and Wavefront OBJ load. Export one from your CAD tool. The model's own x, y, z are used as the body axes, so export it in body axes. It is centred and scaled to fit.
 
-It is drawn as lines, not as a shaded solid: outline edges, edges where the surface bends by more than 25 degrees, and the silhouette of curved surfaces from where you look. No hidden-line removal, no colours, no textures, no moving parts. Limits: 256 MB file, 4 million triangles, 60,000 edges drawn (a larger model is sampled, and the widget says so). A file that does not parse shows the reason and the built-in rocket.
+It is drawn as lines, not as a shaded solid: outline edges, edges where the surface bends by more than 25 degrees, and the silhouette of curved surfaces from where you look. No hidden-line removal, no colours, no textures. Moving parts are added as parts, below. Limits: 256 MB file, 4 million triangles, 60,000 edges drawn (a larger model is sampled, and the widget says so). A file that does not parse shows the reason and the built-in rocket.
+
+## Parts that move
+
+An attitude widget can carry the vehicle's own parts: fins on servos, canards, airbrakes, fairing halves, a parachute, a camera. Each is drawn where you put it, turned or slid by its channel, and lit when its system is on. A list at the right of the view gives each one's reading and ON or off at the moment you're looking at, so in analyze mode, pointing at a plot shows what every part was doing then.
+
+```toml
+  [[page.widget]]
+  kind = "attitude"
+  quat = ["fc.qw", "fc.qx", "fc.qy", "fc.qz"]
+
+  [[page.widget.part]]
+  name = "Fins"
+  shape = "fin"
+  at = [0.14, 0.0, -0.9]          # root on the body, at the tail
+  size = [0.3, 0.0, 0.32]         # span, thickness, root chord
+  copies = 4                      # round the long axis
+  channels = ["fc.servo1", "fc.servo2", "fc.servo3", "fc.servo4"]
+  move = "turn"                   # about its span, x
+  pivot = [0.14, 0.0, -0.74]
+  input = [1000.0, 2000.0]        # servo pulse, microseconds
+  output = [-20.0, 20.0]          # degrees
+
+  [[page.widget.part]]
+  name = "Airbrakes"
+  shape = "plate"
+  at = [0.12, 0.0, -0.35]
+  size = [0.0, 0.1, 0.16]
+  roll = 45.0
+  copies = 4
+  channel = "fc.airbrake"
+  move = "slide"                  # outward, x
+  input = [0.0, 100.0]
+  output = [0.0, 0.12]
+  active = "> 5"
+
+  [[page.widget.part]]
+  name = "Parachute"
+  shape = "cone"
+  at = [0.0, 0.0, 1.35]
+  size = [1.0, 0.0, 0.3]
+  channel = "fc.state"
+  move = "show"
+  active = "MAIN"                 # a state name
+
+  [[page.widget.vector]]
+  name = "velocity"
+  channels = ["nav.vx", "nav.vy", "nav.vz"]
+```
+
+**Where things go.** Positions and sizes are in the vehicle's units. On the built-in rocket that's its own: radius 0.14, tail at z = -0.9, nose tip at z = 1.0, z up the long axis. With `model` a file, they're the file's own units, so a part exported from the same CAD assembly lands where it was drawn. With `model = "none"` the parts are the whole vehicle, in any unit you like (millimetres are fine), and the view fits them.
+
+**Shapes.** `box` (centred), `cylinder` and `cone` (standing on their base, x is the diameter), `fin` (root on the z axis from 0 up to the chord, spanning +x, a swept tip), `plate` (lying across x, facing out along +x, from z = 0 up), `ring`, or a `.stl` or `.obj` file. `arc = 180` draws half a cylinder, cone or ring, centred on +x: a fairing half. `roll` turns the part, and everything it does, about the long axis. `copies` repeats it evenly round that axis, and `channels` gives each copy its own.
+
+**Moving.** `move = "turn"` turns it about `axis` (default x, a fin's span) through `pivot` (default `at`) by the value in degrees. A channel in rad is turned into degrees. `move = "slide"` moves it along `axis` (default x, outward) by the value. `input` and `output` map the value first, held at the ends: servo microseconds to degrees, 0 to 100 % to a distance. With `active` and `output` but no `input`, the part rests at the first output and goes to the second while active. `move = "show"` draws it only while active, `"hide"` only while not. `"fixed"`, the default, doesn't move.
+
+**On and off.** `active` is when the part counts as on: `"> 0.5"`, `">= 1"`, `"< 0"`, `"== 3"`, `"!= 0"`, a bare number, or a state name such as `"DEPLOYED"` (letter case doesn't matter). An active part is drawn thicker, in green or its own `color`, and listed as ON. A part with no sample yet is drawn dim, at rest.
+
+**Arrows.** `[[page.widget.vector]]` draws an arrow from the vehicle: velocity, acceleration, a force. `channels` are its x, y and z. `frame = "world"` (the default) is the frame the attitude is measured from, usually the pad's with z up; `frame = "body"` turns with the vehicle. The largest seen in the window is drawn full length unless `full` sets it. Past a third more than `full`, the arrow stops growing and its label gets a "+". `at` moves its start, in the vehicle's units.
+
+**Without a quaternion.** `angles = [roll, pitch, yaw]` in degrees (or rad) turns the vehicle instead. With neither, it's drawn upright, which suits a servo or deployment test on the bench.
+
+**In the widget window.** Layout, Edit this page, then edit on the widget: Add part offers movable fins, canards, airbrakes, fairing halves, a parachute, a camera, a servo horn, a box or your own model file, each placed on the built-in rocket. Set its channel, then adjust where it sits and which way it moves while the data plays. A part that can't work says why there, as it would on loading.
+
+**From an import.** When a log has an attitude and columns named for these systems (`servo1` to `servo8`, `fin`, `canard`, `airbrake`, `fairing`, `chute`, `parachute`, `drogue`, `camera`), the import puts them on its attitude view, with the rest of the rocket as parts too, and velocity as an arrow when there are three speeds named for x, y and z. A flight state with a phase named for a parachute shows the parachute in it. Whole words only: `final_alt` isn't a fin. Servo columns in microseconds (or reading between 800 and 2200) are mapped 1000 to 2000 to -20 to 20 degrees; others are taken as degrees. Check that, and which way each part moves, against your rocket. `examples/active-rocket` is a made-up flight that uses all of this.
+
+What it doesn't do: no shaded solids, no collisions between parts, no forces worked out for you (give the arrow channels you've measured or estimated), and the view doesn't know your control law, only the channels. A turn is about one axis; a part that moves two ways needs two parts.
 
 ## How it looks: the `[ui]` table and the view window
 

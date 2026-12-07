@@ -26,6 +26,10 @@ pub struct Mesh {
     pub vertices: usize,
     /// Feature edges found before the `MAX_EDGES` cap.
     pub edges_found: usize,
+    /// Where the file's own coordinates had their centre, and the half-extent they were
+    /// divided by: a point p in the file is at (p - centre) / half here.
+    pub centre: V3,
+    pub half: f64,
 }
 
 type Tris = (Vec<V3>, Vec<[u32; 3]>);
@@ -221,6 +225,8 @@ pub fn build(verts: &[V3], faces: &[[u32; 3]], sharp_deg: f64) -> Result<Mesh, S
         triangles,
         vertices: pts.len(),
         edges_found,
+        centre,
+        half,
     })
 }
 

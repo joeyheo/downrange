@@ -29,6 +29,8 @@ struct W {
     channels: Vec<String>,
     span: [usize; 2],
     extra: Vec<(&'static str, String)>,
+    /// Sub-tables written after the keys, such as an attitude widget's parts.
+    after: String,
 }
 
 impl W {
@@ -66,7 +68,138 @@ impl W {
         for (k, v) in &self.extra {
             out.push_str(&format!("  {k} = {v}\n"));
         }
+        out.push_str(&self.after);
     }
+}
+
+/// What a name says a part is, from its words: servo1, fin_2, canard3, air_brake, fairing.
+/// Whole words only, so final_alt isn't a fin and brake_pressure isn't an airbrake.
+fn named(c: &Column, words: &[&str]) -> bool {
+    let n = c.name.to_ascii_lowercase();
+    let n = n.replace("air_brake", "airbrake");
+    words.iter().any(|w| n.split(|ch: char| !ch.is_ascii_alphabetic()).any(|part| part == *w))
+}
+
+/// Parts for the attitude view, from columns that look like a rocket's moving systems:
+/// servos or fins (one fin each, up to 8), airbrakes, a fairing, a parachute and a camera.
+/// The numbers place them on the built-in rocket, as the widget window's presets do. Returns
+/// the TOML and what was found, for the page's reason.
+fn proposed_parts(p: &Proposal) -> (String, Vec<String>) {
+    let mut out = String::new();
+    let mut said = Vec::new();
+    let live = |c: &&Column| !idle(c) && c.stats.is_some();
+    let pick = |words: &[&str]| -> Vec<&Column> {
+        let mut v: Vec<&Column> = p.used().filter(live).filter(|c| named(c, words)).collect();
+        v.sort_by(|a, b| a.name.cmp(&b.name));
+        v
+    };
+    let list = |cs: &[&Column]| cs.iter().map(|c| q(&c.channel())).collect::<Vec<_>>().join(", ");
+    let servos = pick(&["servo", "fin", "canard"]);
+    if (1..=8).contains(&servos.len()) {
+        let canard = servos.iter().all(|c| named(c, &["canard"]));
+        let pulse = servos
+            .iter()
+            .all(|c| c.unit == "us" || c.stats.as_ref().is_some_and(|s| s.min >= 800.0 && s.max <= 2200.0));
+        let (z, size, pivot, roll) = if canard {
+            (0.3, "[0.14, 0.0, 0.12]", 0.36, "\n  roll = 45.0")
+        } else {
+            (-0.9, "[0.3, 0.0, 0.32]", -0.74, "")
+        };
+        let map = if pulse {
+            "\n  input = [1000.0, 2000.0]\n  output = [-20.0, 20.0]"
+        } else {
+            ""
+        };
+        let chans = if servos.len() == 1 {
+            format!("channel = {}", q(&servos[0].channel()))
+        } else {
+            format!("channels = [{}]", list(&servos))
+        };
+        out.push_str(&format!(
+            "\n  [[page.widget.part]]\n  name = \"{}\"\n  shape = \"fin\"\n  at = [0.14, 0.0, {z}]\n  size = {size}{roll}\n  copies = {}\n  {chans}\n  move = \"turn\"\n  pivot = [0.14, 0.0, {pivot}]{map}\n",
+            if canard { "Canards" } else { "Fins" },
+            servos.len()
+        ));
+        said.push(format!(
+            "{} {} turning {}",
+            servos.len(),
+            if canard { "canards" } else { "fins" },
+            if pulse {
+                "with 1000 to 2000 us as -20 to 20 degrees"
+            } else {
+                "by their value in degrees"
+            }
+        ));
+    }
+    if let Some(b) = pick(&["airbrake", "airbrakes"]).first() {
+        let s = b.stats.as_ref().unwrap();
+        let (lo, hi) = if b.unit == "%" { (0.0, 100.0) } else { (s.min, s.max) };
+        if hi > lo {
+            out.push_str(&format!(
+                "\n  [[page.widget.part]]\n  name = \"Airbrakes\"\n  shape = \"plate\"\n  at = [0.12, 0.0, -0.35]\n  size = [0.0, 0.1, 0.16]\n  roll = 45.0\n  copies = 4\n  channel = {}\n  move = \"slide\"\n  input = [{}, {}]\n  output = [0.0, 0.12]\n  active = \"> {}\"\n",
+                q(&b.channel()),
+                crate::emit::num(lo),
+                crate::emit::num(hi),
+                crate::emit::num(lo + (hi - lo) * 0.05)
+            ));
+            said.push("airbrakes".into());
+        }
+    }
+    if let Some(f) = pick(&["fairing"]).first() {
+        out.push_str(&format!(
+            "\n  [[page.widget.part]]\n  name = \"Fairing\"\n  shape = \"cone\"\n  at = [0.0, 0.0, 0.55]\n  size = [0.29, 0.0, 0.45]\n  arc = 180.0\n  copies = 2\n  channel = {}\n  move = \"slide\"\n  output = [0.0, 0.4]\n  active = \"> 0\"\n",
+            q(&f.channel())
+        ));
+        said.push("a fairing".into());
+    }
+    // A parachute: its own flag, or a flight state named for it.
+    let chute = pick(&["chute", "parachute", "drogue"])
+        .first()
+        .map(|c| (c.channel(), "> 0".to_string()))
+        .or_else(|| {
+            of(p, &[Role::State]).into_iter().find_map(|c| {
+                c.states
+                    .iter()
+                    .find(|(_, n)| ["CHUTE", "DROGUE", "MAIN", "DESCENT"].iter().any(|w| n.to_ascii_uppercase().contains(w)))
+                    .map(|(_, n)| (c.channel(), n.clone()))
+            })
+        });
+    if let Some((ch, rule)) = chute {
+        out.push_str(&format!(
+            "\n  [[page.widget.part]]\n  name = \"Parachute\"\n  shape = \"cone\"\n  at = [0.0, 0.0, 1.35]\n  size = [1.0, 0.0, 0.3]\n  channel = {}\n  move = \"show\"\n  active = {}\n",
+            q(&ch),
+            q(&rule)
+        ));
+        said.push("a parachute".into());
+    }
+    let fairing = said.iter().any(|x| x == "a fairing");
+    let moving_fins = !servos.is_empty() && servos.len() <= 8 && !servos.iter().all(|c| named(c, &["canard"]));
+    if let Some(c) = pick(&["camera", "cam", "recording"]).first() {
+        out.push_str(&format!(
+            "\n  [[page.widget.part]]\n  name = \"Camera\"\n  shape = \"box\"\n  at = [0.17, 0.0, 0.1]\n  size = [0.06, 0.05, 0.08]\n  channel = {}\n  active = \"> 0\"\n",
+            q(&c.channel())
+        ));
+        said.push("a camera".into());
+    }
+    if out.is_empty() {
+        return (out, said);
+    }
+    // The rest of the rocket as parts too, so every piece can be changed: a body tube, the
+    // nose (or a payload under the fairing), and fixed fins when none move.
+    let mut body = String::from(
+        "\n  [[page.widget.part]]\n  name = \"Body tube\"\n  shape = \"cylinder\"\n  at = [0.0, 0.0, -0.9]\n  size = [0.28, 0.0, 1.45]\n",
+    );
+    body.push_str(if fairing {
+        "\n  [[page.widget.part]]\n  name = \"Payload\"\n  shape = \"cylinder\"\n  at = [0.0, 0.0, 0.55]\n  size = [0.16, 0.0, 0.26]\n"
+    } else {
+        "\n  [[page.widget.part]]\n  name = \"Nose\"\n  shape = \"cone\"\n  at = [0.0, 0.0, 0.55]\n  size = [0.28, 0.0, 0.45]\n"
+    });
+    if !moving_fins {
+        body.push_str(
+            "\n  [[page.widget.part]]\n  name = \"Fins\"\n  shape = \"fin\"\n  at = [0.14, 0.0, -0.9]\n  size = [0.3, 0.0, 0.32]\n  copies = 4\n",
+        );
+    }
+    (body + &out, said)
 }
 
 struct Built {
@@ -354,9 +487,17 @@ fn build(p: &Proposal, id: &str) -> Built {
                         });
                     }
                 }
-                if let Some((parts, _)) = &quat {
-                    let names: Vec<String> = parts.iter().map(|c| q(&c.channel())).collect();
-                    let estimated = parts[0].name.starts_with("att_q");
+                if let Some((quat_parts, _)) = &quat {
+                    let names: Vec<String> = quat_parts.iter().map(|c| q(&c.channel())).collect();
+                    let estimated = quat_parts[0].name.starts_with("att_q");
+                    let (mut after, _) = proposed_parts(p);
+                    // Velocity as an arrow, from three speeds named for x, y and z.
+                    let axis = |e: &str| sp.iter().find(|c| c.name.ends_with(e)).map(|c| q(&c.channel()));
+                    if let (Some(x), Some(y), Some(z)) = (axis("x"), axis("y"), axis("z")) {
+                        after.push_str(&format!(
+                            "\n  [[page.widget.vector]]\n  name = \"velocity\"\n  channels = [{x}, {y}, {z}]\n"
+                        ));
+                    }
                     w.push(W {
                         kind: "attitude",
                         title: Some(
@@ -368,7 +509,12 @@ fn build(p: &Proposal, id: &str) -> Built {
                             .into(),
                         ),
                         span: [6, 4],
-                        extra: vec![("quat", format!("[{}]", names.join(", ")))],
+                        extra: if after.is_empty() {
+                            vec![("quat", format!("[{}]", names.join(", ")))]
+                        } else {
+                            vec![("quat", format!("[{}]", names.join(", "))), ("model", q("none"))]
+                        },
+                        after,
                         ..Default::default()
                     });
                 }
@@ -388,6 +534,13 @@ fn build(p: &Proposal, id: &str) -> Built {
             ]);
             if matches!(quat, Some((_, true))) {
                 r.push_str(" The quaternion's first numbered part is taken as the scalar. Check that.");
+            }
+            let (_, said) = proposed_parts(p);
+            if quat.is_some() && !said.is_empty() {
+                r.push_str(&format!(
+                    " On the attitude view: {}. Check where they sit and which way they move in the widget window.",
+                    said.join(", ")
+                ));
             }
             reason = r;
         }
@@ -739,6 +892,65 @@ mod tests {
             "{layout}"
         );
         assert!(!offer(&o, "fluids").offered && !offer(&o, "power").offered);
+    }
+
+    /// A made-up active rocket's log: four fin servos, airbrakes, a fairing, a camera, a
+    /// flight state with a parachute phase, an attitude and a velocity.
+    fn active_rocket() -> String {
+        let mut t = String::from(
+            "time [s],qw,qx,qy,qz,vx [m/s],vy [m/s],vz [m/s],servo1 [us],servo2 [us],servo3 [us],servo4 [us],airbrake [%],fairing,camera,phase\n",
+        );
+        for k in 0..40 {
+            let phase = ["PAD", "BOOST", "COAST", "CHUTE"][k / 10];
+            t.push_str(&format!(
+                "{}.0,1,0,0,0,1,0,{},{},{},{},{},{},{},{},{phase}\n",
+                k,
+                100 - k,
+                1500 + k * 5,
+                1500 - k * 5,
+                1500 + k,
+                1500 - k,
+                k * 2,
+                (k > 30) as u8,
+                (k > 2) as u8
+            ));
+        }
+        t
+    }
+
+    #[test]
+    fn a_rocket_with_servos_and_airbrakes_gets_them_on_its_attitude_view() {
+        let p = propose(&parse(&active_rocket()).unwrap(), "fc");
+        let f = offer(&offers(&p), "flight").reason.clone();
+        assert!(
+            f.contains("4 fins turning with 1000 to 2000 us") && f.contains("airbrakes") && f.contains("a parachute"),
+            "{f}"
+        );
+        let layout = layout_toml(&p, &["flight"]);
+        let attitude = &layout[layout.find("kind = \"attitude\"").unwrap()..];
+        for want in [
+            "model = \"none\"",
+            "name = \"Body tube\"",
+            "name = \"Payload\"",
+            "channels = [\"tm.servo1\", \"tm.servo2\", \"tm.servo3\", \"tm.servo4\"]",
+            "input = [0.0, 100.0]",
+            "name = \"Fairing\"",
+            "active = \"CHUTE\"",
+            "channel = \"tm.camera\"",
+            "channels = [\"tm.vx\", \"tm.vy\", \"tm.vz\"]",
+        ] {
+            assert!(attitude.contains(want), "{want}\n{attitude}");
+        }
+        toml::from_str::<toml::Value>(&layout).unwrap();
+    }
+
+    #[test]
+    fn only_whole_words_make_parts() {
+        // final_alt is not a fin and brake_pressure is not an airbrake.
+        let text = "time [s],qw,qx,qy,qz,final_alt [m],brake_pressure [kPa]\n0,1,0,0,0,1,2\n1,1,0,0,0,3,4\n2,1,0,0,0,5,6\n";
+        let p = propose(&parse(text).unwrap(), "x");
+        let layout = layout_toml(&p, &["flight"]);
+        assert!(!layout.contains("page.widget.part") && !layout.contains("model = \"none\""), "{layout}");
     }
 
     #[test]

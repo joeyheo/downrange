@@ -339,6 +339,193 @@ fn one_by_one() -> [usize; 2] {
     [1, 1]
 }
 
+/// How a part moves with its channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    /// It doesn't: a body tube, a fixed fin, a camera that only lights up.
+    #[default]
+    Fixed,
+    /// Turns about `axis` through `pivot` by the channel's value in degrees: a servo, a fin,
+    /// a canard, an airbrake flap on a hinge.
+    Turn,
+    /// Moves along `axis` by the channel's value: airbrake tabs, fairing halves, a slider.
+    Slide,
+    /// Drawn only while `active`: a parachute, a camera that is recording, a flame.
+    Show,
+    /// Drawn only while not `active`: a fairing that has gone, a stage that has separated.
+    Hide,
+}
+
+impl Motion {
+    pub const ALL: [Motion; 5] = [Motion::Fixed, Motion::Turn, Motion::Slide, Motion::Show, Motion::Hide];
+    pub fn name(self) -> &'static str {
+        match self {
+            Motion::Fixed => "fixed",
+            Motion::Turn => "turn",
+            Motion::Slide => "slide",
+            Motion::Show => "show",
+            Motion::Hide => "hide",
+        }
+    }
+}
+
+fn is_fixed(m: &Motion) -> bool {
+    *m == Motion::Fixed
+}
+fn default_shape() -> String {
+    "box".into()
+}
+fn unit_size() -> [f64; 3] {
+    [0.1, 0.1, 0.1]
+}
+fn one_copy() -> u8 {
+    1
+}
+fn is_one(n: &u8) -> bool {
+    *n == 1
+}
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
+}
+fn is_origin(v: &[f64; 3]) -> bool {
+    *v == [0.0; 3]
+}
+
+/// attitude: one part of the vehicle, drawn in the 3-D view and, if it has a channel, moved
+/// or lit by it. Positions and sizes are in the vehicle's units: the built-in rocket's (1.9
+/// long, 0.28 across, z up its long axis), the model file's own units when `model` is a file,
+/// or any unit you like with `model = "none"`, when the parts are the whole vehicle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// box, cylinder, cone, fin, plate, ring, or the path of a .stl or .obj file in the
+    /// vehicle's units. Cylinders and cones stand on their base along +z; a fin's root is on
+    /// the z axis and it spans along +x; a plate lies across x, facing out along +x.
+    #[serde(default = "default_shape")]
+    pub shape: String,
+    /// Where its base or centre goes, before `roll`.
+    #[serde(default, skip_serializing_if = "is_origin")]
+    pub at: [f64; 3],
+    /// [x, y, z] extents. A cylinder's or cone's x is its diameter; a fin's is its span and its
+    /// z its root chord. Not used by a model file.
+    #[serde(default = "unit_size")]
+    pub size: [f64; 3],
+    /// Turned this many degrees about the vehicle's long axis (z), with everything it does.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub roll: f64,
+    /// Cylinder, cone, ring: only this many degrees of it, centred on +x. 180 is a fairing half.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arc: Option<f64>,
+    /// Repeated this many times evenly round the long axis: 4 fins, 2 fairing halves.
+    #[serde(default = "one_copy", skip_serializing_if = "is_one")]
+    pub copies: u8,
+    /// The channel that moves or lights it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// One channel per copy, in order round the axis, when each has its own: four fin servos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<String>,
+    #[serde(default, rename = "move", skip_serializing_if = "is_fixed")]
+    pub motion: Motion,
+    /// The axis it turns about or slides along, in its own frame before `roll`. Default x:
+    /// outward from the long axis, which is a fin's span and the way an airbrake opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis: Option<[f64; 3]>,
+    /// The point it turns about, in its own frame before `roll`. Default: `at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<[f64; 3]>,
+    /// Channel values that map to `output`, such as a servo's [1000, 2000] microseconds.
+    /// Values outside are held at the ends. Without it the value is used as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<[f64; 2]>,
+    /// What `input` maps to: degrees for a turn, vehicle units for a slide. With `active` and
+    /// no `input`: where it rests and where it goes when active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<[f64; 2]>,
+    /// When the part counts as on, lit in the view and listed as ON: "> 0.5", "!= 0", "== 3",
+    /// or a state name such as "DEPLOYED".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<String>,
+    /// "#rrggbb". Default: the text colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+impl Part {
+    pub fn new(shape: &str) -> Self {
+        Part {
+            name: String::new(),
+            shape: shape.into(),
+            at: [0.0; 3],
+            size: unit_size(),
+            roll: 0.0,
+            arc: None,
+            copies: 1,
+            channel: None,
+            channels: Vec::new(),
+            motion: Motion::Fixed,
+            axis: None,
+            pivot: None,
+            input: None,
+            output: None,
+            active: None,
+            color: None,
+        }
+    }
+
+    /// A shape that is a model file rather than a built-in one.
+    pub fn is_file(&self) -> bool {
+        let l = self.shape.to_ascii_lowercase();
+        l.ends_with(".stl") || l.ends_with(".obj")
+    }
+
+    /// The channel of copy `k`.
+    pub fn channel_of(&self, k: usize) -> Option<&str> {
+        self.channels.get(k).or(self.channel.as_ref()).map(String::as_str)
+    }
+}
+
+/// The shapes a part can be, besides a model file.
+pub const PART_SHAPES: [&str; 6] = ["box", "cylinder", "cone", "fin", "plate", "ring"];
+
+/// Which axes an arrow's three channels are in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Frame {
+    /// The frame the attitude is measured from, usually the pad's: z up.
+    #[default]
+    World,
+    /// The vehicle's own axes: it turns with the vehicle.
+    Body,
+}
+
+fn is_world(f: &Frame) -> bool {
+    *f == Frame::World
+}
+
+/// attitude: an arrow drawn from the vehicle, such as its velocity or the thrust.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Arrow {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// x, y and z components.
+    pub channels: [String; 3],
+    #[serde(default, skip_serializing_if = "is_world")]
+    pub frame: Frame,
+    /// Where it starts, in the vehicle's units. Default: the middle of the vehicle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 3]>,
+    /// The size drawn full length, in the channels' unit. Default: the largest in the window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Widget {
@@ -480,6 +667,95 @@ pub struct Widget {
     /// the horizon. Needs `alt`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footprint_el: Option<f64>,
+    /// attitude: the vehicle's parts, drawn on or instead of `model`, and moved by channels.
+    #[serde(default, rename = "part", skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
+    /// attitude: arrows such as velocity, acceleration or a force.
+    #[serde(default, rename = "vector", skip_serializing_if = "Vec::is_empty")]
+    pub vectors: Vec<Arrow>,
+}
+
+/// What a parts list must get right, named by part, so a typo says where it is.
+pub fn check_parts(w: &Widget) -> Result<(), String> {
+    if w.parts.len() > 64 {
+        return Err("an attitude widget takes at most 64 parts".into());
+    }
+    for (k, p) in w.parts.iter().enumerate() {
+        let who = if p.name.is_empty() {
+            format!("part {}", k + 1)
+        } else {
+            format!("part '{}'", p.name)
+        };
+        if !p.is_file() && !PART_SHAPES.contains(&p.shape.as_str()) {
+            return Err(format!(
+                "{who}: shape '{}' isn't one of {} or a .stl or .obj file",
+                p.shape,
+                PART_SHAPES.join(", ")
+            ));
+        }
+        let finite = |v: &[f64]| v.iter().all(|x| x.is_finite());
+        if !finite(&p.at) || !finite(&p.size) || !p.roll.is_finite() || p.size.iter().any(|x| *x < 0.0) {
+            return Err(format!("{who}: at, size and roll must be numbers, and size not negative"));
+        }
+        if !(1..=16).contains(&p.copies) {
+            return Err(format!("{who}: copies must be 1 to 16"));
+        }
+        if !p.channels.is_empty() && p.channels.len() != p.copies as usize {
+            return Err(format!(
+                "{who}: channels lists {} but there are {} copies; give one each, or one channel",
+                p.channels.len(),
+                p.copies
+            ));
+        }
+        if p.arc.is_some_and(|a| !(a > 0.0 && a <= 360.0)) {
+            return Err(format!("{who}: arc is degrees, more than 0 and up to 360"));
+        }
+        if p.axis.is_some_and(|a| !finite(&a) || a.iter().map(|x| x * x).sum::<f64>() < 1e-12) {
+            return Err(format!("{who}: axis must be a direction, such as [0, 1, 0]"));
+        }
+        if p.input.is_some_and(|i| !finite(&i) || i[0] == i[1]) || p.output.is_some_and(|o| !finite(&o)) {
+            return Err(format!("{who}: input must be two different numbers, and output two numbers"));
+        }
+        if p.input.is_some() && p.output.is_none() {
+            return Err(format!("{who}: input needs output, what those values become"));
+        }
+        let has_channel = p.channel.is_some() || !p.channels.is_empty();
+        if p.motion != Motion::Fixed && !has_channel {
+            return Err(format!("{who}: move = \"{}\" needs a channel", p.motion.name()));
+        }
+        if matches!(p.motion, Motion::Show | Motion::Hide) && p.active.is_none() {
+            return Err(format!(
+                "{who}: move = \"{}\" needs active, the rule for when it is on, such as \"> 0.5\"",
+                p.motion.name()
+            ));
+        }
+        if p.active.is_some() && !has_channel {
+            return Err(format!("{who}: active needs a channel"));
+        }
+        if let Some(a) = &p.active {
+            crate::vehicle::Rule::parse(a).map_err(|e| format!("{who}: active = \"{a}\": {e}"))?;
+        }
+        if p.color.as_deref().is_some_and(|c| parse_hex(c).is_none()) {
+            return Err(format!("{who}: color must be \"#rrggbb\""));
+        }
+    }
+    for (k, a) in w.vectors.iter().enumerate() {
+        let who = if a.name.is_empty() {
+            format!("vector {}", k + 1)
+        } else {
+            format!("vector '{}'", a.name)
+        };
+        if a.channels.iter().any(|c| c.trim().is_empty()) {
+            return Err(format!("{who}: channels needs the x, y and z channels"));
+        }
+        if a.full.is_some_and(|f| !(f > 0.0 && f.is_finite())) {
+            return Err(format!("{who}: full must be more than 0"));
+        }
+        if a.color.as_deref().is_some_and(|c| parse_hex(c).is_none()) {
+            return Err(format!("{who}: color must be \"#rrggbb\""));
+        }
+    }
+    Ok(())
 }
 
 impl Widget {
@@ -531,6 +807,8 @@ impl Widget {
         .chain(self.items.iter().filter_map(|i| i.channel.clone()))
         .chain(self.angles.iter().flatten().cloned())
         .chain(self.quat.iter().flatten().cloned())
+        .chain(self.parts.iter().flat_map(|p| p.channel.iter().chain(&p.channels).cloned()))
+        .chain(self.vectors.iter().flat_map(|v| v.channels.clone()))
         .collect();
         // An overview's `channels` names pages, not channels.
         let lists: &[String] = if self.kind == Kind::Status { &[] } else { &self.channels };
@@ -591,6 +869,8 @@ impl Widget {
             side: false,
             predict: false,
             footprint_el: None,
+            parts: Vec::new(),
+            vectors: Vec::new(),
         }
     }
     pub fn on(mut self, channel: &str) -> Self {
@@ -1012,7 +1292,13 @@ impl Layout {
                         need(!w.channels.is_empty(), "channels = [...] to compare, such as speed")?;
                     }
                     Kind::Trajectory | Kind::Globe => need(w.lat.is_some() && w.lon.is_some() && w.alt.is_some(), "lat, lon and alt")?,
-                    Kind::Attitude => need(w.quat.is_some(), "quat = [w, x, y, z]")?,
+                    Kind::Attitude => {
+                        need(
+                            w.quat.is_some() || w.angles.as_ref().is_some_and(|a| a.len() == 3) || !w.parts.is_empty(),
+                            "quat = [w, x, y, z], angles = [roll, pitch, yaw], or parts to show",
+                        )?;
+                        check_parts(w).map_err(|e| format!("page '{}': {e}", p.name))?;
+                    }
                     Kind::Text => need(w.text.is_some(), "text = \"...\"")?,
                     Kind::Alarms | Kind::Log | Kind::Status => {}
                     Kind::Camera => {
@@ -1088,6 +1374,9 @@ impl Layout {
             }
             if let Some(s) = w.source.as_mut().filter(|s| !s.contains("://")) {
                 fix(s);
+            }
+            for part in w.parts.iter_mut().filter(|p| p.is_file()) {
+                fix(&mut part.shape);
             }
             if let Some(s) = w.system.as_mut() {
                 fix(s);
@@ -1353,6 +1642,78 @@ pub fn rollup(page: &Page, all: &[&str], level_of: impl Fn(&str) -> u8) -> (u8, 
 
 #[cfg(test)]
 mod tests {
+
+    const PARTS: &str = r##"
+[[page]]
+name = "Vehicle"
+
+  [[page.widget]]
+  kind = "attitude"
+  quat = ["att.qw", "att.qx", "att.qy", "att.qz"]
+  model = "none"
+
+  [[page.widget.part]]
+  name = "Body"
+  shape = "cylinder"
+  at = [0.0, 0.0, -0.9]
+  size = [0.28, 0.0, 1.45]
+
+  [[page.widget.part]]
+  name = "Fins"
+  shape = "fin"
+  at = [0.14, 0.0, -0.9]
+  size = [0.3, 0.0, 0.32]
+  copies = 4
+  channels = ["fc.s1", "fc.s2", "fc.s3", "fc.s4"]
+  move = "turn"
+  input = [1000.0, 2000.0]
+  output = [-20.0, 20.0]
+
+  [[page.widget.part]]
+  name = "Chute"
+  shape = "cone"
+  channel = "fc.state"
+  move = "show"
+  active = "MAIN"
+  color = "#f0a030"
+
+  [[page.widget.vector]]
+  name = "velocity"
+  channels = ["nav.vx", "nav.vy", "nav.vz"]
+  frame = "body"
+"##;
+
+    #[test]
+    fn parts_and_arrows_load_check_and_save_back() {
+        let l = Layout::from_toml(PARTS).unwrap();
+        let w = &l.pages[0].widgets[0];
+        assert_eq!((w.parts.len(), w.vectors.len()), (3, 1));
+        assert_eq!(
+            (w.parts[1].copies, w.parts[1].motion, w.parts[1].channel_of(2)),
+            (4, Motion::Turn, Some("fc.s3"))
+        );
+        assert_eq!(w.vectors[0].frame, Frame::Body);
+        let names = w.channel_names(&[]);
+        assert!(names.contains(&"fc.s4".to_string()) && names.contains(&"fc.state".to_string()) && names.contains(&"nav.vz".to_string()));
+        let again = Layout::from_toml(&l.to_toml()).unwrap();
+        assert_eq!(again.pages[0].widgets[0], *w);
+        // Parts alone are enough for an attitude widget: a servo bench with no attitude.
+        let bench = PARTS.replace("  quat = [\"att.qw\", \"att.qx\", \"att.qy\", \"att.qz\"]\n", "");
+        assert!(Layout::from_toml(&bench).is_ok());
+    }
+
+    #[test]
+    fn a_part_that_cant_work_says_which_and_why() {
+        let bad = |from: &str, to: &str| Layout::from_toml(&PARTS.replacen(from, to, 1)).unwrap_err();
+        assert!(bad("shape = \"fin\"", "shape = \"wing\"").contains("part 'Fins': shape 'wing'"));
+        assert!(bad("copies = 4", "copies = 3").contains("channels lists 4 but there are 3 copies"));
+        assert!(bad("active = \"MAIN\"", "active = \"> fast\"").contains("isn't a number"));
+        assert!(bad("  active = \"MAIN\"\n", "").contains("needs active"));
+        assert!(bad("  input = [1000.0, 2000.0]\n", "  input = [1000.0, 1000.0]\n").contains("two different numbers"));
+        assert!(bad("color = \"#f0a030\"", "color = \"orange\"").contains("#rrggbb"));
+        assert!(bad("move = \"turn\"", "move = \"spin\"").contains("spin"));
+        assert!(bad("  channels = [\"fc.s1\", \"fc.s2\", \"fc.s3\", \"fc.s4\"]\n", "").contains("needs a channel"));
+    }
     #[test]
     fn a_page_rolls_up_to_its_worst_channel() {
         let toml = r#"
